@@ -27,6 +27,7 @@ from backend.app.business_facts import (
 )
 from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryReader
+from backend.app.procurement import SupplierReader, restock_plan
 from backend.app.workflows import RULES as WORKFLOW_RULES
 from backend.app.workflows import WorkflowStore, describe, run_workflows
 
@@ -53,6 +54,7 @@ class AgentServices:
     customer_value: CustomerValueReader | None = None
     stock_history: StockHistoryReader | None = None
     workflows: WorkflowStore | None = None
+    suppliers: SupplierReader | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -318,6 +320,9 @@ _FIELD_HELP = {
     "create_task": "title 3-200 chars; category one of operations, growth, finance, general; "
                    "priority one of critical, high, medium, low; assignee 2-80 chars or omit; "
                    "due_in_days 0-90 or omit.",
+    "draft_purchase_order": "supplier_key like SUP-001 from supplier_overview; lines optional "
+                            "[{sku, quantity 1-10000}] using that supplier's SKUs; omit lines "
+                            "to use the low-stock plan.",
     "set_workflow_rule": "rule_type one of low_stock_task, unpaid_reminder (value = minimum "
                          "unpaid days 0-90), inactive_winback (value = inactive days 7-180); "
                          "enabled true or false.",
@@ -471,6 +476,88 @@ def _run_workflow_rules(ctx: ToolContext, _args: dict) -> ToolResult:
          "note": "Each result is a proposal waiting for approval. Nothing was executed or sent."},
         f"Workflows: {len(run.proposals)} proposals from {len(run.results)} rules",
     )
+
+
+def _bdt(minor: int) -> int:
+    return minor // 100
+
+
+def _supplier_overview(ctx: ToolContext, _args: dict) -> ToolResult:
+    suppliers = ctx.need("suppliers")(ctx.authority)
+    return ToolResult(
+        {"count": len(suppliers), "suppliers": [
+            {"supplier_key": s.supplier_key, "name": s.name, "phone": s.phone,
+             "lead_time_days": s.lead_time_days, "payment_terms": s.payment_terms,
+             "products": [{"sku": p.sku, "product": f"{p.product} {p.variant}",
+                           "unit_cost_bdt": _bdt(p.unit_cost_minor), "min_order_qty": p.min_order_qty,
+                           "preferred": p.preferred, "in_stock": p.quantity}
+                          for p in s.products[:MAX_LIST_ROWS]]}
+            for s in suppliers[:MAX_LIST_ROWS]]},
+        f"Suppliers: {len(suppliers)}",
+    )
+
+
+def _plan_view(plan) -> dict:
+    return {"supplier_key": plan.supplier_key, "supplier": plan.supplier,
+            "lead_time_days": plan.lead_time_days, "total_bdt": _bdt(plan.total_minor),
+            "units": sum(line.order_units for line in plan.lines),
+            "lines": [{"sku": line.sku, "product": line.product, "in_stock": line.quantity_now,
+                       "suggested_units": line.suggested_units, "order_units": line.order_units,
+                       "unit_cost_bdt": _bdt(line.unit_cost_minor),
+                       "line_total_bdt": _bdt(line.line_total_minor)} for line in plan.lines]}
+
+
+def _restock_by_supplier(ctx: ToolContext, _args: dict) -> ToolResult:
+    plans, missing = restock_plan(ctx.need("suppliers")(ctx.authority))
+    total = sum(plan.total_minor for plan in plans)
+    return ToolResult(
+        {"rule": "order_units = max(suggested restock, supplier minimum order); "
+                 "suggested = max(0, 2*threshold - quantity)",
+         "supplier_count": len(plans), "grand_total_bdt": _bdt(total),
+         "plans": [_plan_view(plan) for plan in plans],
+         "low_stock_without_supplier": missing},
+        f"Restock plan: {len(plans)} suppliers, BDT {_bdt(total):,}",
+    )
+
+
+def _propose_purchase_order(ctx: ToolContext, args: dict) -> ToolResult:
+    key = str(args.get("supplier_key", "")).strip().upper()
+    suppliers = {s.supplier_key.upper(): s for s in ctx.need("suppliers")(ctx.authority)}
+    supplier = suppliers.get(key)
+    if supplier is None:
+        return ToolResult({"error": f"{key or 'That supplier'} is not a supplier.",
+                           "supplier_keys": sorted(suppliers)}, "Proposal: draft_purchase_order rejected")
+    costs = {p.sku.upper(): p for p in supplier.products}
+    requested = args.get("lines") or []
+    if requested:
+        lines = []
+        for item in requested[:30]:
+            sku = str((item or {}).get("sku", "")).strip().upper()
+            product = costs.get(sku)
+            quantity = _int_arg(item or {}, "quantity")
+            if product is None or quantity is None:
+                return ToolResult(
+                    {"error": f"{sku or 'A line'} needs a SKU this supplier sells and a quantity.",
+                     "supplier_skus": sorted(costs)}, "Proposal: draft_purchase_order rejected")
+            lines.append({"sku": product.sku, "quantity": quantity,
+                          "unit_cost_minor": product.unit_cost_minor})
+    else:
+        plan = next((p for p in restock_plan([supplier])[0]), None)
+        if plan is None:
+            return ToolResult({"note": f"Nothing from {supplier.name} is low on stock. "
+                                       "Give lines to order anyway."},
+                              f"Restock plan: nothing low for {supplier.supplier_key}")
+        lines = [{"sku": line.sku, "quantity": line.order_units,
+                  "unit_cost_minor": line.unit_cost_minor} for line in plan.lines]
+    total = sum(line["quantity"] * line["unit_cost_minor"] for line in lines)
+    result = _propose(ctx, "draft_purchase_order", {
+        "supplier_key": supplier.supplier_key, "supplier_name": supplier.name, "lines": lines,
+        "total_minor": total, "note": str(args.get("note") or "")[:200]})
+    if "proposal_id" in result.data:
+        result.data.update({"supplier": supplier.name, "lines": len(lines),
+                            "units": sum(line["quantity"] for line in lines),
+                            "total_bdt": _bdt(total)})
+    return result
 
 
 def _stock_history(ctx: ToolContext, args: dict) -> ToolResult:
@@ -648,6 +735,27 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
               "Run all switched-on workflow rules now against today's data. Creates proposals "
               "(tasks, drafts) that wait for approval; never executes or sends anything.",
               _params(), _run_workflow_rules, writes_proposal=True),
+    AgentTool("supplier_overview",
+              "List suppliers with phone, lead time, payment terms and the SKUs they supply "
+              "with unit cost (BDT), minimum order and current stock.",
+              _params(), _supplier_overview),
+    AgentTool("restock_by_supplier",
+              "Low-stock variants grouped by preferred supplier with order units (respecting "
+              "minimum order), unit cost and totals in BDT. Use before proposing purchase orders.",
+              _params(), _restock_by_supplier),
+    AgentTool("propose_purchase_order",
+              "Propose a purchase-order DRAFT for one supplier for approval. Costs come from the "
+              "supplier list. Never sent to the supplier and never paid.",
+              _params({
+                  "supplier_key": {"type": "string", "description": "e.g. SUP-001"},
+                  "lines": {"type": "array", "items": {"type": "object", "properties": {
+                      "sku": {"type": "string"},
+                      "quantity": {"type": "integer", "minimum": 1, "maximum": 10000}},
+                      "required": ["sku", "quantity"]},
+                      "description": "Omit to use the low-stock plan for this supplier"},
+                  "note": {"type": "string"},
+              }, ["supplier_key"]),
+              _propose_purchase_order, writes_proposal=True),
     AgentTool("stock_history",
               "Recent recorded stock changes for one variant (who/why/when, newest first).",
               _params({"product": {"type": "string", "description": "SKU or product + variant"}},

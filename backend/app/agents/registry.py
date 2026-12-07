@@ -192,9 +192,18 @@ AGENTS: tuple[AgentSpec, ...] = (
     ),
     AgentSpec(
         "procurement", AgentGroup.OPERATIONS, "Procurement Agent", "প্রকিউরমেন্ট এজেন্ট",
-        "Will prepare purchase-order drafts per supplier.",
-        AgentStatus.PLANNED, Permission.INVENTORY_READ,
-        data_needed="Supplier list and purchase history.",
+        "Plans restock by supplier with real costs and prepares purchase-order drafts.",
+        AgentStatus.LIVE, Permission.PRODUCTS_MANAGE,
+        ("restock_by_supplier", "supplier_overview", "low_stock_items", "propose_purchase_order"),
+        "Plan purchases from verified data. For what to order, call restock_by_supplier and "
+        "report per supplier: SKUs, order units, unit cost and the tool's total_bdt, plus "
+        "the grand total and lead time; mention low-stock SKUs without a supplier. When the "
+        "owner wants purchase orders, call propose_purchase_order once per supplier (omit "
+        "lines to use the plan; give lines only when the owner names SKUs and quantities). "
+        "Drafts are never sent or paid; say the owner sends them. Never invent costs, "
+        "discounts or suppliers.",
+        ("Kon supplier theke ki order korbo?", "SUP-001 er jonno purchase order draft banao",
+         "Which supplier has the shortest lead time?"),
     ),
     AgentSpec(
         "appointment", AgentGroup.OPERATIONS, "Appointment Agent", "অ্যাপয়েন্টমেন্ট এজেন্ট",

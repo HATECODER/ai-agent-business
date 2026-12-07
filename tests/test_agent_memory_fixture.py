@@ -69,3 +69,18 @@ def test_workflow_rules_fixture_is_valid():
     assert set(rules) == {"low_stock_task", "unpaid_reminder", "inactive_winback"}
     # Win-back starts off so the demo can show the agent proposing it.
     assert rules["low_stock_task"]["enabled"] and not rules["inactive_winback"]["enabled"]
+
+
+def test_supplier_fixtures_cover_the_catalog_with_one_preferred_supplier_each():
+    from scripts.seed_agent_demo_data import EXPECTED_SUPPLIER_LINKS, supplier_products, suppliers
+
+    keys = {r["supplier_key"] for r in suppliers()}
+    catalog = {r["sku"]: r for r in _rows("inventory.csv")}
+    links = supplier_products()
+    assert len(links) == EXPECTED_SUPPLIER_LINKS
+    assert all(r["supplier_key"] in keys and r["sku"] in catalog for r in links)
+    preferred = [r["sku"] for r in links if r["preferred"] == "true"]
+    assert sorted(preferred) == sorted(catalog)  # exactly one preferred supplier per SKU
+    for r in links:  # purchase cost is always below the selling price
+        assert 0 < int(r["unit_cost_bdt"]) < float(catalog[r["sku"]]["base_price_bdt"])
+    assert all("(demo)" in r["name"] for r in suppliers())

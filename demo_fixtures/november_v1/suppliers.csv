@@ -1,0 +1,4 @@
+supplier_key,name,phone,lead_time_days,payment_terms
+SUP-001,Fabric Wholesaler (demo),01800-000001,3,Cash on delivery
+SUP-002,Footwear & Leather Supplier (demo),01800-000002,5,50% advance
+SUP-003,Trousers & Accessories Supplier (demo),01800-000003,4,7 days credit

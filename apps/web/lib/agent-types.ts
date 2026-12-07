@@ -13,7 +13,7 @@ export interface AgentCard {
   data_needed: string;
 }
 
-export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule";
+export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order";
 
 /** The permission the API requires to approve each action (mirrors backend actions.py). */
 export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
@@ -22,6 +22,7 @@ export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
   save_draft: "approvals.campaign_draft.approve",
   adjust_stock: "inventory.adjust",
   set_workflow_rule: "approvals.operations.approve",
+  draft_purchase_order: "approvals.operations.approve",
 };
 
 export function approvableActions(permissions: string[]): ProposalAction[] {
@@ -255,4 +256,32 @@ export function parseWorkflowRuleBody(payload: unknown): WorkflowRuleBody | null
     }
   }
   return { enabled, params: clean };
+}
+
+// ── purchases ────────────────────────────────────────────────────────────────
+
+export interface SupplierProduct {
+  sku: string; product: string; variant: string; unit_cost_minor: number; min_order_qty: number;
+  preferred: boolean; quantity: number; low_stock_threshold: number;
+}
+
+export interface Supplier {
+  supplier_key: string; name: string; phone: string; lead_time_days: number; payment_terms: string;
+  products: SupplierProduct[];
+}
+
+export interface PurchaseDraftLine {
+  line_no: number; sku: string; product_name: string; quantity: number; unit_cost_minor: number; line_total_minor: number;
+}
+
+export interface PurchaseDraft {
+  id: string; po_key: string; supplier_key: string; supplier: string; supplier_phone: string;
+  status: "draft" | "archived"; note: string; total_minor: number; created_at: string;
+  lines: PurchaseDraftLine[]; text: string;
+}
+
+export interface PurchasesView { suppliers: Supplier[]; drafts: PurchaseDraft[]; }
+
+export function bdt(minor: number): string {
+  return `BDT ${Math.round(minor / 100).toLocaleString("en-US")}`;
 }

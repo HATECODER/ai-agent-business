@@ -3,7 +3,7 @@ import "server-only";
 import { merchantInventoryItem, type InventoryItem } from "./inventory";
 import { getAuth0Client } from "./auth0";
 import { hasCompleteBffConfiguration, readBffConfig } from "./bff-config";
-import type { AgentCard, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
+import type { AgentCard, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
 
 export interface WorkspaceSession {
   workspace_id: string;
@@ -388,4 +388,40 @@ export function forwardWorkflowSave(ruleType: WorkflowRuleType, body: WorkflowRu
 
 export function forwardWorkflowRun(): Promise<Response> {
   return forwardJson("/api/v1/workflows/run", undefined, "Workflows unavailable.");
+}
+
+export type PurchasesLoad =
+  | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; view: PurchasesView };
+
+export async function loadPurchasesWorkspace(): Promise<PurchasesLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration", workspaceName: "Merchant workspace" };
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration", workspaceName: config.workspaceName };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const { token } = await auth0.getAccessToken();
+    const [workspaceResponse, viewResponse] = await Promise.all([
+      apiFetch("/api/v1/workspace", token, config.workspaceId),
+      apiFetch("/api/v1/purchases?include_archived=true", token, config.workspaceId),
+    ]);
+    if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(viewResponse.status)) {
+      return { state: "denied", workspaceName: config.workspaceName };
+    }
+    if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: config.workspaceName };
+    return {
+      state: "ready",
+      workspaceName: config.workspaceName,
+      workspace: (await workspaceResponse.json()) as WorkspaceSession,
+      view: (await viewResponse.json()) as PurchasesView,
+    };
+  } catch {
+    return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}
+
+export function forwardPurchaseArchive(draftId: string): Promise<Response> {
+  return forwardJson(`/api/v1/purchases/${encodeURIComponent(draftId)}/archive`, undefined, "Purchases unavailable.");
 }

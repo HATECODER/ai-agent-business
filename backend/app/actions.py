@@ -134,12 +134,40 @@ class SetWorkflowRulePayload(BaseModel):
         return self
 
 
+class PurchaseLinePayload(BaseModel):
+    sku: str = Field(min_length=1, max_length=120)
+    quantity: int = Field(ge=1, le=10_000)
+    unit_cost_minor: int = Field(gt=0)
+
+
+class DraftPurchaseOrderPayload(BaseModel):
+    """A purchase-order draft for one supplier; costs are re-checked when approved."""
+
+    supplier_key: str = Field(min_length=1, max_length=40)
+    supplier_name: str = Field(default="", max_length=120)
+    lines: list[PurchaseLinePayload] = Field(min_length=1, max_length=30)
+    total_minor: int = Field(gt=0)
+    note: str = Field(default="", max_length=200)
+
+    _note = field_validator("note", mode="before")(lambda v: " ".join(str(v or "").split()))
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "DraftPurchaseOrderPayload":
+        skus = [line.sku.upper() for line in self.lines]
+        if len(set(skus)) != len(skus):
+            raise ValueError("each SKU may appear once")
+        if self.total_minor != sum(line.quantity * line.unit_cost_minor for line in self.lines):
+            raise ValueError("total does not match the lines")
+        return self
+
+
 ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "create_task": TaskPayload,
     "save_draft": DraftPayload,
     "update_task": UpdateTaskPayload,
     "adjust_stock": AdjustStockPayload,
     "set_workflow_rule": SetWorkflowRulePayload,
+    "draft_purchase_order": DraftPurchaseOrderPayload,
 }
 
 ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
@@ -148,6 +176,7 @@ ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
     "update_task": Permission.APPROVE_OPERATIONS,
     "adjust_stock": Permission.INVENTORY_ADJUST,
     "set_workflow_rule": Permission.APPROVE_OPERATIONS,
+    "draft_purchase_order": Permission.APPROVE_OPERATIONS,
 }
 
 
@@ -362,12 +391,75 @@ def _execute_set_workflow_rule(connection: Connection, authority: TenantAuthorit
             "note": "Rules run only when you click Run now; their results are proposals."}
 
 
+def _execute_draft_purchase_order(connection: Connection, authority: TenantAuthority,
+                                  proposal: Proposal) -> dict:
+    payload = DraftPurchaseOrderPayload.model_validate(proposal.payload)
+    tenant = UUID(authority.tenant_id)
+    supplier = connection.execute(
+        text("SELECT id, name FROM suppliers WHERE tenant_id = :t AND supplier_key = :k AND active"),
+        {"t": tenant, "k": payload.supplier_key},
+    ).mappings().one_or_none()
+    if supplier is None:
+        raise ProposalRejected(f"Supplier {payload.supplier_key} was not found. Nothing was saved.")
+    current = {
+        row["sku"].upper(): row
+        for row in connection.execute(
+            text("""
+                SELECT v.id AS variant_id, v.sku, p.name || ' ' || v.name AS product_name,
+                    sp.unit_cost_minor
+                FROM supplier_products sp
+                JOIN product_variants v ON v.tenant_id = sp.tenant_id AND v.id = sp.variant_id
+                JOIN products p ON p.tenant_id = v.tenant_id AND p.id = v.product_id
+                WHERE sp.tenant_id = :t AND sp.supplier_id = :s
+            """),
+            {"t": tenant, "s": supplier["id"]},
+        ).mappings()
+    }
+    for line in payload.lines:
+        row = current.get(line.sku.upper())
+        if row is None:
+            raise ProposalRejected(
+                f"{line.sku} is not supplied by {supplier['name']}. Nothing was saved.")
+        if row["unit_cost_minor"] != line.unit_cost_minor:
+            raise ProposalRejected(
+                f"{line.sku} cost changed from BDT {line.unit_cost_minor // 100:,} to "
+                f"BDT {row['unit_cost_minor'] // 100:,} since this was proposed. Reject it and "
+                "ask again. Nothing was saved.")
+    po_id = uuid4()
+    po_key = f"PO-{str(proposal.id)[:8].upper()}"
+    connection.execute(
+        text("""
+            INSERT INTO purchase_order_drafts (id, tenant_id, po_key, proposal_id, supplier_id,
+                note, total_minor, created_by_membership_id)
+            VALUES (:id, :t, :k, :p, :s, :note, :total, :m)
+        """),
+        {"id": po_id, "t": tenant, "k": po_key, "p": proposal.id, "s": supplier["id"],
+         "note": payload.note, "total": payload.total_minor, "m": UUID(authority.membership_id)},
+    )
+    for number, line in enumerate(payload.lines, start=1):
+        row = current[line.sku.upper()]
+        connection.execute(
+            text("""
+                INSERT INTO purchase_order_draft_lines (tenant_id, po_id, line_no, variant_id,
+                    sku, product_name, quantity, unit_cost_minor, line_total_minor)
+                VALUES (:t, :po, :n, :v, :sku, :name, :q, :c, :total)
+            """),
+            {"t": tenant, "po": po_id, "n": number, "v": row["variant_id"], "sku": row["sku"],
+             "name": row["product_name"][:240], "q": line.quantity, "c": line.unit_cost_minor,
+             "total": line.quantity * line.unit_cost_minor},
+        )
+    return {"po_key": po_key, "supplier": supplier["name"], "lines": len(payload.lines),
+            "total_bdt": payload.total_minor // 100,
+            "note": "Draft only. BizPilot did not send or pay anything."}
+
+
 EXECUTORS: dict[str, Executor] = {
     "create_task": _execute_create_task,
     "save_draft": _execute_save_draft,
     "update_task": _execute_update_task,
     "adjust_stock": _execute_adjust_stock,
     "set_workflow_rule": _execute_set_workflow_rule,
+    "draft_purchase_order": _execute_draft_purchase_order,
 }
 
 

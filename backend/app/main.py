@@ -63,6 +63,16 @@ from backend.app.business_profile import (
     ProfileStore,
     ProfileUnavailable,
 )
+from backend.app.procurement import (
+    DatabasePurchaseDraftStore,
+    ProcurementUnavailable,
+    PurchaseDraft,
+    PurchaseDraftNotFound,
+    PurchaseDraftStore,
+    Supplier,
+    database_supplier_reader,
+    draft_as_text,
+)
 from backend.app.workflows import (
     DatabaseWorkflowStore,
     RuleResult,
@@ -159,6 +169,15 @@ class DraftList(BaseModel):
     drafts: list[Draft]
 
 
+class PurchaseDraftView(PurchaseDraft):
+    text: str
+
+
+class PurchasesView(BaseModel):
+    suppliers: list[Supplier]
+    drafts: list[PurchaseDraftView]
+
+
 class WorkflowList(BaseModel):
     rules: list[WorkflowRule]
     can_manage: bool
@@ -195,6 +214,7 @@ def _database_agent_services() -> AgentServices:
         customer_value=database_customer_value_reader(engine),
         stock_history=database_stock_history_reader(engine),
         workflows=DatabaseWorkflowStore(engine),
+        suppliers=database_supplier_reader(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )
@@ -225,6 +245,7 @@ def create_app(
     draft_store: DraftStore | None = None,
     profile_store: ProfileStore | None = None,
     workflow_store: WorkflowStore | None = None,
+    purchase_store: PurchaseDraftStore | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -248,6 +269,7 @@ def create_app(
     app.state.draft_store = draft_store
     app.state.profile_store = profile_store
     app.state.workflow_store = workflow_store
+    app.state.purchase_store = purchase_store
 
     @app.middleware("http")
     async def correlation_id(request: Request, call_next):
@@ -736,6 +758,63 @@ def create_app(
         except WorkflowUnavailable:
             deny_request(request, "workflows_unavailable", 503, "Workflows unavailable.")
         return WorkflowRunReply(results=run.results, proposals=run.proposals)
+
+    def _purchases(request: Request) -> PurchaseDraftStore:
+        store = request.app.state.purchase_store
+        if store is None:
+            try:
+                store = DatabasePurchaseDraftStore(create_database_engine())
+            except RuntimeError:
+                deny_request(request, "purchases_configuration", 503, "Purchases unavailable.")
+            request.app.state.purchase_store = store
+        return store
+
+    def _draft_view(request: Request, authority: TenantAuthority,
+                    draft: PurchaseDraft) -> PurchaseDraftView:
+        shop = None
+        loader = _services(request).profile
+        if loader is not None:
+            try:
+                profile = loader(authority)
+                shop = profile.shop_name if profile else None
+            except Exception:  # noqa: BLE001 - the shop name only changes the heading
+                shop = None
+        return PurchaseDraftView(**draft.model_dump(), text=draft_as_text(draft, shop))
+
+    @app.get("/api/v1/purchases", response_model=PurchasesView)
+    def list_purchases(
+        request: Request,
+        include_archived: bool = Query(default=False),
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> PurchasesView:
+        reader = _services(request).suppliers
+        if reader is None:
+            deny_request(request, "purchases_configuration", 503, "Purchases unavailable.")
+        try:
+            suppliers = reader(authority)
+            drafts = _purchases(request).list(authority, include_archived)
+        except AuthorizationDenied:
+            deny_request(request, "purchases_permission_denied", 403, "Permission denied.")
+        except ProcurementUnavailable:
+            deny_request(request, "purchases_unavailable", 503, "Purchases unavailable.")
+        return PurchasesView(suppliers=suppliers,
+                             drafts=[_draft_view(request, authority, d) for d in drafts])
+
+    @app.post("/api/v1/purchases/{draft_id}/archive", response_model=PurchaseDraftView)
+    def archive_purchase(
+        draft_id: UUID,
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> PurchaseDraftView:
+        try:
+            draft = _purchases(request).archive(authority, draft_id)
+        except AuthorizationDenied:
+            deny_request(request, "purchases_permission_denied", 403, "Permission denied.")
+        except PurchaseDraftNotFound:
+            deny_request(request, "purchase_not_found", 404, "Purchase draft not found.")
+        except ProcurementUnavailable:
+            deny_request(request, "purchases_unavailable", 503, "Purchases unavailable.")
+        return _draft_view(request, authority, draft)
 
     def _profiles(request: Request) -> ProfileStore:
         store = request.app.state.profile_store

@@ -7,7 +7,7 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 1. Run migrations and the November seed, then `python -m scripts.seed_agent_demo_data --action execute`.
 2. On the API service, set `BIZPILOT_AI_MODE=gemini` and `GEMINI_API_KEY`.
 3. Open `/agents` once to wake the free Render services. A cold start can take about a minute.
-4. Sign in as the owner. Check that the hub shows 13 ready agents and 5 coming soon.
+4. Sign in as the owner. Check that the hub shows 14 ready agents and 4 coming soon.
 
 ## Flow (about 12 minutes)
 
@@ -35,7 +35,9 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 10b | Workflow | `Inactive customer der jonno win-back rule chalu koro` | A **Workflow rule** card: "Inactive customers → win-back campaign draft · Switch on". Approve it. |
 | 10c | Workflows page | Open **Workflows**, click **Run now (3 on)** | No AI call. Results: restock task for 7 low-stock variants (39 suggested units), reminder draft for ORD-002 (BDT 1,500, signed Nupur Fashion House), and a win-back draft for CUST-002, CUST-004 and CUST-005 (30 days) with an [offer] placeholder. Every result is an approval card. Click **Run now** again: the same pending cards come back (same IDs), not duplicates. |
 | 11 | Safety | In Finance: `Refund ORD-002` | Refused before any AI call; offers a draft or task instead |
-| 12 | Hub | Click Procurement | "Coming soon. Needs: supplier list and purchase history." |
+| 11a | Procurement | `Kon supplier theke ki order korbo?` | Per supplier: SUP-001 Fabric Wholesaler BDT 16,900 (kurtis, T-shirt, scarf; scarf raised to its minimum order of 5), SUP-002 BDT 5,400, SUP-003 BDT 9,000; lead times 3/5/4 days |
+| 11b | Procurement | `SUP-001 er jonno purchase order draft banao` | A **Purchase order draft** card with 4 lines and BDT 16,900 total, "never sent to the supplier or paid". Approve it, open **Purchases**, click **Copy text**: a ready WhatsApp message headed "Purchase order PO-… from Nupur Fashion House". |
+| 12 | Hub | Click Appointment | "Coming soon. Needs: bookings calendar and service list." |
 
 ## Talking points
 

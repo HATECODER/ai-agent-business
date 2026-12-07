@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import type { AgentProposal } from "@/lib/agent-types";
+import { bdt } from "@/lib/agent-types";
 
 const ACTION_LABELS: Record<AgentProposal["action_type"], string> = {
   create_task: "Create task",
@@ -10,6 +11,7 @@ const ACTION_LABELS: Record<AgentProposal["action_type"], string> = {
   update_task: "Update task",
   adjust_stock: "Adjust stock",
   set_workflow_rule: "Workflow rule",
+  draft_purchase_order: "Purchase order draft",
 };
 
 const WORKFLOW_NAMES: Record<string, string> = {
@@ -44,6 +46,18 @@ function proposalSummary(proposal: AgentProposal): { title: string; detail: stri
     const owner = typeof payload.assignee === "string" && payload.assignee ? payload.assignee : "Unassigned";
     return { title, detail: `Priority: ${String(payload.priority ?? "medium")} · Category: ${String(payload.category ?? "general")}
 Assignee: ${owner} · ${dueText(payload.due_date)}` };
+  }
+  if (proposal.action_type === "draft_purchase_order") {
+    const lines = Array.isArray(payload.lines) ? payload.lines as { sku?: unknown; quantity?: unknown; unit_cost_minor?: unknown }[] : [];
+    const body = lines.map(line => {
+      const quantity = Number(line.quantity ?? 0);
+      const cost = Number(line.unit_cost_minor ?? 0);
+      return `${String(line.sku ?? "")} × ${quantity} @ ${bdt(cost)} = ${bdt(quantity * cost)}`;
+    }).join("\n");
+    return {
+      title: `${String(payload.supplier_name || payload.supplier_key || "Supplier")} · ${lines.length} lines`,
+      detail: `${body}\nTotal: ${bdt(Number(payload.total_minor ?? 0))}${payload.note ? `\nNote: ${String(payload.note)}` : ""}\nDraft only: never sent to the supplier or paid.`,
+    };
   }
   if (proposal.action_type === "set_workflow_rule") {
     const params = (payload.params ?? {}) as Record<string, unknown>;
@@ -102,7 +116,7 @@ export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; 
     </div>
     <strong>{summary.title}</strong>
     <pre className="proposal-body">{summary.detail}</pre>
-    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : proposal.action_type === "set_workflow_rule" ? "The rule was saved." : ""}</p>}
+    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : proposal.action_type === "set_workflow_rule" ? "The rule was saved." : proposal.action_type === "draft_purchase_order" ? "Saved in Purchases as a draft. Nothing was sent or paid." : ""}</p>}
     {proposal.status === "rejected" && <p className="proposal-done">Rejected. Nothing was changed.</p>}
     {error && <p className="proposal-error" role="alert">{error}</p>}
     {proposal.status === "pending" && (canApprove

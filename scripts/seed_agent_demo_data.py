@@ -1,6 +1,6 @@
 """Seed synthetic agent demo data (after November facts): Business Memory interactions,
 order line items for product-level sales, the demo business profile, task
-assignees/due dates and starting workflow rules.
+assignees/due dates, starting workflow rules, and suppliers with purchase costs.
 
 Run after ``seed_november_demo_business_facts.py --action execute``. Uses the same
 TLS Supabase migration URL rules and removes the migration credential afterwards.
@@ -28,6 +28,7 @@ from scripts.seed_november_demo_business_facts import (
 EXPECTED_INTERACTIONS = 8
 EXPECTED_ORDER_ITEMS = 14
 EXPECTED_ASSIGNED_TASKS = 3
+EXPECTED_SUPPLIER_LINKS = 13
 
 
 def _interactions() -> list[dict[str, str]]:
@@ -99,6 +100,62 @@ def _assigned_count(connection: psycopg.Connection, workspace_id) -> int:
     return connection.execute(
         "SELECT COUNT(*) FROM tasks WHERE tenant_id = %s AND task_key = ANY(%s) AND assignee IS NOT NULL",
         (workspace_id, keys),
+    ).fetchone()[0]
+
+
+def suppliers() -> list[dict[str, str]]:
+    with (FIXTURE_DIR / "suppliers.csv").open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def supplier_products() -> list[dict[str, str]]:
+    with (FIXTURE_DIR / "supplier_products.csv").open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def seed_suppliers(connection: psycopg.Connection, workspace_id, version: str) -> int:
+    for row in suppliers():
+        connection.execute(
+            """
+            INSERT INTO suppliers (id, tenant_id, supplier_key, name, phone, lead_time_days,
+                payment_terms, source_reference, source_version)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, supplier_key) DO UPDATE SET
+                name = EXCLUDED.name, phone = EXCLUDED.phone,
+                lead_time_days = EXCLUDED.lead_time_days, payment_terms = EXCLUDED.payment_terms,
+                source_version = EXCLUDED.source_version
+            """,
+            (_stable_id(workspace_id, "supplier", row["supplier_key"]), workspace_id,
+             row["supplier_key"], row["name"], row["phone"], int(row["lead_time_days"]),
+             row["payment_terms"], SOURCE_REFERENCE, version),
+        )
+    for row in supplier_products():
+        variant = connection.execute(
+            "SELECT id FROM product_variants WHERE tenant_id = %s AND sku = %s",
+            (workspace_id, row["sku"]),
+        ).fetchone()
+        if variant is None:
+            raise RuntimeError(f"Unknown SKU in supplier_products.csv: {row['sku']}.")
+        connection.execute(
+            """
+            INSERT INTO supplier_products (tenant_id, supplier_id, variant_id, unit_cost_minor,
+                min_order_qty, preferred)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, supplier_id, variant_id) DO UPDATE SET
+                unit_cost_minor = EXCLUDED.unit_cost_minor,
+                min_order_qty = EXCLUDED.min_order_qty, preferred = EXCLUDED.preferred,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (workspace_id, _stable_id(workspace_id, "supplier", row["supplier_key"]), variant[0],
+             int(row["unit_cost_bdt"]) * 100, int(row["min_order_qty"]),
+             row["preferred"].strip().lower() == "true"),
+        )
+    return _supplier_link_count(connection, workspace_id)
+
+
+def _supplier_link_count(connection: psycopg.Connection, workspace_id) -> int:
+    return connection.execute(
+        "SELECT COUNT(*) FROM supplier_products WHERE tenant_id = %s", (workspace_id,),
     ).fetchone()[0]
 
 
@@ -207,10 +264,14 @@ def main(argv: list[str] | None = None) -> int:
                 shop = seed_profile(connection, workspace_id)
                 assigned = seed_task_assignments(connection, workspace_id)
                 rules = seed_workflow_rules(connection, workspace_id)
+                links = seed_suppliers(connection, workspace_id, version)
             else:
+                links = _supplier_link_count(connection, workspace_id)
                 rules = _rule_count(connection, workspace_id)
                 shop = _profile_name(connection, workspace_id)
                 assigned = _assigned_count(connection, workspace_id)
+            if links != EXPECTED_SUPPLIER_LINKS:
+                raise RuntimeError(f"Expected {EXPECTED_SUPPLIER_LINKS} supplier links, found {links}.")
             if rules != len(demo_workflow_rules()):
                 raise RuntimeError(f"Expected {len(demo_workflow_rules())} workflow rules, found {rules}.")
             if assigned != EXPECTED_ASSIGNED_TASKS:
@@ -235,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
         if remove_credential:
             _remove_migration_credential()
     print(f"Agent demo data {args.action} completed: {count} interactions, {items} order items, "
-          f"profile '{shop}', {assigned} assigned tasks, {rules} workflow rules.")
+          f"profile '{shop}', {assigned} assigned tasks, {rules} workflow rules, {links} supplier links.")
     return 0
 
 

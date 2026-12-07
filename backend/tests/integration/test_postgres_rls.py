@@ -887,3 +887,64 @@ def test_workflow_rules_are_tenant_isolated_and_change_by_settings_or_approval(m
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))
+
+
+def test_suppliers_are_read_only_and_purchase_drafts_are_checked_and_isolated(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.procurement import DatabasePurchaseDraftStore, database_supplier_reader
+
+    supplier_a = UUID("10000000-0000-0000-0000-0000000000e1")
+    supplier_b = UUID("20000000-0000-0000-0000-0000000000e1")
+    with migrated_database.begin() as connection:
+        for supplier, tenant, key, variant in ((supplier_a, TENANT_A, "SUP-A", VARIANT_A),
+                                               (supplier_b, TENANT_B, "SUP-B", VARIANT_B)):
+            connection.execute(text(
+                "INSERT INTO suppliers (id, tenant_id, supplier_key, name, lead_time_days) "
+                "VALUES (:id, :t, :k, :k, 3)"), {"id": supplier, "t": tenant, "k": key})
+            connection.execute(text(
+                "INSERT INTO supplier_products (tenant_id, supplier_id, variant_id, unit_cost_minor, "
+                "min_order_qty, preferred) VALUES (:t, :s, :v, 50000, 1, true)"),
+                {"t": tenant, "s": supplier, "v": variant})
+
+    seen = database_supplier_reader(migrated_database)(authority_a())
+    assert [(s.supplier_key, [p.sku for p in s.products]) for s in seen] == [("SUP-A", ["A-SHIRT-M"])]
+
+    store = DatabaseProposalStore(migrated_database)
+    order = {"supplier_key": "SUP-A", "supplier_name": "SUP-A",
+             "lines": [{"sku": "A-SHIRT-M", "quantity": 10, "unit_cost_minor": 50000}],
+             "total_minor": 500000, "note": "test"}
+    result = store.approve(authority_a(), store.propose(
+        authority_a(), "procurement", "draft_purchase_order", order).id, "corr-1").result
+    assert result["po_key"].startswith("PO-") and result["total_bdt"] == 5000
+
+    drafts = DatabasePurchaseDraftStore(migrated_database)
+    listed = drafts.list(authority_a(), False)
+    assert [(d.po_key, d.total_minor, [(l.sku, l.quantity, l.line_total_minor) for l in d.lines])
+            for d in listed] == [(result["po_key"], 500000, [("A-SHIRT-M", 10, 500000)])]
+    assert drafts.list(authority_b(), True) == []
+    assert drafts.archive(authority_a(), listed[0].id).status == "archived"
+
+    # Costs changed after proposing: approval refuses and nothing is saved.
+    stale = store.propose(authority_a(), "procurement", "draft_purchase_order", {**order, "note": "late"})
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE supplier_products SET unit_cost_minor = 55000 "
+                                "WHERE supplier_id = :s"), {"s": supplier_a})
+    with pytest.raises(ProposalRejected, match="cost changed"):
+        store.approve(authority_a(), stale.id, "corr-2")
+    # Tenant B cannot draft against tenant A's supplier.
+    forged = store.propose(authority_b(), "procurement", "draft_purchase_order", order)
+    with pytest.raises(ProposalRejected, match="not found"):
+        store.approve(authority_b(), forged.id, "corr-3")
+    assert len(drafts.list(authority_a(), True)) == 1
+
+    for statement in (
+        "UPDATE supplier_products SET unit_cost_minor = 1",
+        "INSERT INTO suppliers (id, tenant_id, supplier_key, name) VALUES (gen_random_uuid(), "
+        "NULLIF(current_setting('app.tenant_id', true), '')::uuid, 'SUP-X', 'Forged')",
+        "UPDATE purchase_order_drafts SET total_minor = 1",
+        "DELETE FROM purchase_order_draft_lines",
+        "DELETE FROM purchase_order_drafts",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))

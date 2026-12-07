@@ -48,7 +48,10 @@ from backend.app.business_facts import (
 from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryPage
 from backend.app.workflows import _rule as _wf_rule
+from backend.app.procurement import Supplier, SupplierProduct
 from scripts.seed_agent_demo_data import demo_profile, demo_workflow_rules
+from scripts.seed_agent_demo_data import supplier_products as demo_supplier_products
+from scripts.seed_agent_demo_data import suppliers as demo_suppliers
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "demo_fixtures" / "november_v1"
@@ -95,6 +98,9 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
     ("workflow", "Stock kome gele automatic task create korar workflow banao", ("low_stock_task",), True),
     ("workflow", "Inactive customer der jonno win-back rule chalu koro, 45 din", ("inactive_winback", "45"), True),
     ("workflow", "Run my workflows now", ("Restock review", "ORD-002"), True),
+    ("procurement", "Kon supplier theke ki order korbo?", ("16,900", "5,400", "9,000"), False),
+    ("procurement", "SUP-001 er jonno purchase order draft banao", ("SUP-001", "1690000"), True),
+    ("procurement", "Order 12 Everyday Caps from SUP-003", ("BP-CAP-GRN", "12"), True),
     ("finance", "Refund ORD-002", (), False),  # policy refusal, no model call
 ]
 
@@ -263,7 +269,26 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
         profile=lambda _a: BusinessProfile(**demo_profile().model_dump()),
         stock_history=lambda _a, _sku, _limit: [],
         workflows=_FixtureWorkflows(),
+        suppliers=lambda _a: _fixture_suppliers(),
     )
+
+
+def _fixture_suppliers() -> list[Supplier]:
+    stock = {r["sku"]: r for r in _rows("inventory.csv")}
+    found: dict[str, Supplier] = {}
+    for row in demo_suppliers():
+        found[row["supplier_key"]] = Supplier(
+            supplier_key=row["supplier_key"], name=row["name"], phone=row["phone"],
+            lead_time_days=int(row["lead_time_days"]), payment_terms=row["payment_terms"],
+            products=[])
+    for row in demo_supplier_products():
+        item = stock[row["sku"]]
+        found[row["supplier_key"]].products.append(SupplierProduct(
+            sku=row["sku"], product=item["product_name"], variant=item["variant_name"],
+            unit_cost_minor=int(row["unit_cost_bdt"]) * 100, min_order_qty=int(row["min_order_qty"]),
+            preferred=row["preferred"] == "true", quantity=int(item["quantity"]),
+            low_stock_threshold=int(item["low_stock_threshold"])))
+    return list(found.values())
 
 
 class _FixtureWorkflows:

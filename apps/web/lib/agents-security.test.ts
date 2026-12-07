@@ -121,3 +121,15 @@ test("workflow mutations check origin before forwarding", () => {
   assert.match(workflowSaveRoute, /isWorkflowRuleType/);
   assert.match(workflowSaveRoute, /parseWorkflowRuleBody/);
 });
+
+const purchaseArchiveRoute = readFileSync(new URL("../app/api/bff/purchases/[draftId]/archive/route.ts", import.meta.url), "utf8");
+const purchasesBoard = readFileSync(new URL("../components/PurchasesBoard.tsx", import.meta.url), "utf8");
+
+test("purchase drafts are never sent or paid and archive is origin-checked", () => {
+  assert.match(purchaseArchiveRoute, /isTrustedMutationOrigin/);
+  assert.match(purchaseArchiveRoute, /UUID_PATTERN/);
+  assert.doesNotMatch(purchasesBoard, /dangerouslySetInnerHTML/);
+  assert.match(purchasesBoard, /never sends orders to suppliers and never pays/);
+  assert.doesNotMatch(purchasesBoard, /Send now|Pay now|Place order/);
+  assert.match(card, /never sent to the supplier or paid/);
+});

@@ -211,3 +211,11 @@ a.agent-card:hover { border-color: var(--green); transform: translateY(-2px); }
 .workflow-card p { margin: 0; }
 .workflow-run { padding: 18px; display: grid; gap: 12px; }
 .workflow-results { margin: 0; padding-left: 18px; display: grid; gap: 8px; }
+
+/* purchases */
+.purchase-section { padding: 18px; margin-bottom: 18px; display: grid; gap: 12px; }
+.purchase-section h2 { margin: 0; font-size: 18px; }
+.supplier-block h3 { font-size: 15px; margin: 0 0 8px; }
+.supplier-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.supplier-table th, .supplier-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e3e8e5; }
+.supplier-table tr.low td { color: #9a3b12; }
