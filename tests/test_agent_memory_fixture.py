@@ -60,3 +60,12 @@ def test_task_assignments_fixture_tells_the_demo_story():
     due = {r["task_key"]: r["due_date"] for r in rows}
     # On the demo date 2026-11-01: TASK-001 due today, TASK-002 overdue.
     assert due["TASK-001"] == "2026-11-01" and due["TASK-002"] < "2026-11-01"
+
+
+def test_workflow_rules_fixture_is_valid():
+    from scripts.seed_agent_demo_data import demo_workflow_rules
+
+    rules = {r["rule_type"]: r for r in demo_workflow_rules()}
+    assert set(rules) == {"low_stock_task", "unpaid_reminder", "inactive_winback"}
+    # Win-back starts off so the demo can show the agent proposing it.
+    assert rules["low_stock_task"]["enabled"] and not rules["inactive_winback"]["enabled"]

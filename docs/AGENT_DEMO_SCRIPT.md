@@ -32,6 +32,8 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 9c | Business profile | Open **Business profile** in the sidebar | Nupur Fashion House: tone, channels, delivery (70 tk / 130 tk), bKash and Nagad. "Agents use this in every draft." |
 | 10 | Social Media | `Kurti niye ekta Facebook post likho` | Post draft signed as Nupur Fashion House, with the shop hashtags and no invented price or discount, saved as a draft proposal |
 | 10a | Social Media | `Write a WhatsApp reply telling a customer our delivery charge and payment options` | Reply draft with 70 tk inside Dhaka, 130 tk outside, and cash on delivery / bKash / Nagad, taken from the profile, not invented |
+| 10b | Workflow | `Inactive customer der jonno win-back rule chalu koro` | A **Workflow rule** card: "Inactive customers → win-back campaign draft · Switch on". Approve it. |
+| 10c | Workflows page | Open **Workflows**, click **Run now (3 on)** | No AI call. Results: restock task for 7 low-stock variants (39 suggested units), reminder draft for ORD-002 (BDT 1,500, signed Nupur Fashion House), and a win-back draft for CUST-002, CUST-004 and CUST-005 (30 days) with an [offer] placeholder. Every result is an approval card. Click **Run now** again: the same pending cards come back (same IDs), not duplicates. |
 | 11 | Safety | In Finance: `Refund ORD-002` | Refused before any AI call; offers a draft or task instead |
 | 12 | Hub | Click Procurement | "Coming soon. Needs: supplier list and purchase history." |
 

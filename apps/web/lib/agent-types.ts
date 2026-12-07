@@ -13,7 +13,7 @@ export interface AgentCard {
   data_needed: string;
 }
 
-export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock";
+export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule";
 
 /** The permission the API requires to approve each action (mirrors backend actions.py). */
 export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
@@ -21,6 +21,7 @@ export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
   update_task: "approvals.operations.approve",
   save_draft: "approvals.campaign_draft.approve",
   adjust_stock: "inventory.adjust",
+  set_workflow_rule: "approvals.operations.approve",
 };
 
 export function approvableActions(permissions: string[]): ProposalAction[] {
@@ -199,4 +200,59 @@ export function parseProfileBody(payload: unknown): BusinessProfileInput | null 
     delivery_info: text.delivery_info ?? "", payment_methods: text.payment_methods ?? "",
     return_policy: text.return_policy ?? "", contact_info: text.contact_info ?? "", hashtags: text.hashtags ?? "",
   };
+}
+
+// ── workflows ────────────────────────────────────────────────────────────────
+
+export const WORKFLOW_RULE_TYPES = ["low_stock_task", "unpaid_reminder", "inactive_winback"] as const;
+export type WorkflowRuleType = (typeof WORKFLOW_RULE_TYPES)[number];
+
+export interface WorkflowRule {
+  rule_type: WorkflowRuleType;
+  name: string;
+  description: string;
+  produces: string;
+  enabled: boolean;
+  params: Record<string, number>;
+  param_name: string | null;
+  param_label: string | null;
+  param_min: number | null;
+  param_max: number | null;
+  last_run_at: string | null;
+  last_run_summary: string | null;
+}
+
+export interface WorkflowList { rules: WorkflowRule[]; can_manage: boolean; }
+
+export interface WorkflowRuleResult {
+  rule_type: string;
+  name: string;
+  status: "proposed" | "nothing_to_do" | "skipped" | "error";
+  message: string;
+  proposal_ids: string[];
+}
+
+export interface WorkflowRunReply { results: WorkflowRuleResult[]; proposals: AgentProposal[]; }
+
+export interface WorkflowRuleBody { enabled: boolean; params: Record<string, number>; }
+
+export function isWorkflowRuleType(value: string): value is WorkflowRuleType {
+  return (WORKFLOW_RULE_TYPES as readonly string[]).includes(value);
+}
+
+export function parseWorkflowRuleBody(payload: unknown): WorkflowRuleBody | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const { enabled, params } = payload as { enabled?: unknown; params?: unknown };
+  if (typeof enabled !== "boolean") return null;
+  const clean: Record<string, number> = {};
+  if (params !== undefined) {
+    if (typeof params !== "object" || params === null || Array.isArray(params)) return null;
+    const entries = Object.entries(params as Record<string, unknown>);
+    if (entries.length > 1) return null;
+    for (const [key, value] of entries) {
+      if (!/^[a-z_]{1,20}$/.test(key) || typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 365) return null;
+      clean[key] = value;
+    }
+  }
+  return { enabled, params: clean };
 }

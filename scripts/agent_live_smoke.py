@@ -47,7 +47,8 @@ from backend.app.business_facts import (
 )
 from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryPage
-from scripts.seed_agent_demo_data import demo_profile
+from backend.app.workflows import _rule as _wf_rule
+from scripts.seed_agent_demo_data import demo_profile, demo_workflow_rules
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "demo_fixtures" / "november_v1"
@@ -91,7 +92,9 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
      ("70", "130", "bKash"), True),
     ("seo", "Amader kurti er jonno SEO keyword dao", (), False),
     ("ads", "Which product should we advertise this week?", ("BP-BEL-BLK|BP-CAP-GRN",), False),
-    ("workflow", "Stock kome gele automatic task create korar workflow banao", (), True),
+    ("workflow", "Stock kome gele automatic task create korar workflow banao", ("low_stock_task",), True),
+    ("workflow", "Inactive customer der jonno win-back rule chalu koro, 45 din", ("inactive_winback", "45"), True),
+    ("workflow", "Run my workflows now", ("Restock review", "ORD-002"), True),
     ("finance", "Refund ORD-002", (), False),  # policy refusal, no model call
 ]
 
@@ -259,7 +262,27 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
         proposals=Proposals(),
         profile=lambda _a: BusinessProfile(**demo_profile().model_dump()),
         stock_history=lambda _a, _sku, _limit: [],
+        workflows=_FixtureWorkflows(),
     )
+
+
+class _FixtureWorkflows:
+    """In-memory rules seeded like demo_fixtures workflow_rules.json."""
+
+    def __init__(self):
+        self.rows = {r["rule_type"]: {**r, "last_run_at": None, "last_run_summary": None}
+                     for r in demo_workflow_rules()}
+
+    def list(self, _a):
+        return [_wf_rule(rule_type, row) for rule_type, row in self.rows.items()]
+
+    def save(self, _a, rule_type, enabled, params, _c):
+        self.rows[rule_type].update(enabled=enabled, params=params)
+        return _wf_rule(rule_type, self.rows[rule_type])
+
+    def record_run(self, _a, summaries):
+        for rule_type, summary in summaries.items():
+            self.rows[rule_type]["last_run_summary"] = summary
 
 
 _BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")

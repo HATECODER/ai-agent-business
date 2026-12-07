@@ -1,0 +1,115 @@
+"use client";
+
+import { useState } from "react";
+
+import type { AgentProposal } from "@/lib/agent-types";
+
+const ACTION_LABELS: Record<AgentProposal["action_type"], string> = {
+  create_task: "Create task",
+  save_draft: "Save draft",
+  update_task: "Update task",
+  adjust_stock: "Adjust stock",
+  set_workflow_rule: "Workflow rule",
+};
+
+const WORKFLOW_NAMES: Record<string, string> = {
+  low_stock_task: "Low stock → restock task",
+  unpaid_reminder: "Unpaid order → payment reminder draft",
+  inactive_winback: "Inactive customers → win-back campaign draft",
+};
+
+const STOCK_REASON_LABELS: Record<string, string> = {
+  restock_received: "Restock received",
+  customer_return: "Customer return",
+  damaged: "Damaged",
+  lost: "Lost or missing",
+  count_correction: "Stock count correction",
+};
+
+const TASK_CHANGE_LABELS: Record<string, string> = {
+  complete: "Mark as completed",
+  start: "Mark as in progress",
+  reassign: "Reassign",
+  reschedule: "Change due date",
+};
+
+function dueText(value: unknown): string {
+  return typeof value === "string" && value ? `Due: ${value}` : "No due date";
+}
+
+function proposalSummary(proposal: AgentProposal): { title: string; detail: string } {
+  const payload = proposal.payload;
+  const title = typeof payload.title === "string" ? payload.title : ACTION_LABELS[proposal.action_type];
+  if (proposal.action_type === "create_task") {
+    const owner = typeof payload.assignee === "string" && payload.assignee ? payload.assignee : "Unassigned";
+    return { title, detail: `Priority: ${String(payload.priority ?? "medium")} · Category: ${String(payload.category ?? "general")}
+Assignee: ${owner} · ${dueText(payload.due_date)}` };
+  }
+  if (proposal.action_type === "set_workflow_rule") {
+    const params = (payload.params ?? {}) as Record<string, unknown>;
+    const setting = Object.entries(params).map(([key, value]) => `${key.replace("_", " ")}: ${String(value)}`).join(", ");
+    return {
+      title: WORKFLOW_NAMES[String(payload.rule_type)] ?? String(payload.rule_type ?? "Workflow rule"),
+      detail: `${payload.enabled ? "Switch on" : "Switch off"}${setting ? ` · ${setting}` : ""}
+Runs only when you click Run now; results are proposals.`,
+    };
+  }
+  if (proposal.action_type === "adjust_stock") {
+    const before = Number(payload.quantity_before ?? 0);
+    const change = Number(payload.quantity_change ?? 0);
+    return {
+      title: `${String(payload.sku ?? "Stock")}${payload.location ? ` · ${String(payload.location)}` : ""}`,
+      detail: `${STOCK_REASON_LABELS[String(payload.reason)] ?? String(payload.reason ?? "")}: ${change > 0 ? "+" : ""}${change} units
+Stock ${before} → ${before + change}${payload.note ? `
+Note: ${String(payload.note)}` : ""}`,
+    };
+  }
+  if (proposal.action_type === "update_task") {
+    const change = String(payload.change ?? "");
+    const what = change === "reassign" ? ` → ${String(payload.assignee ?? "")}`
+      : change === "reschedule" ? ` → ${String(payload.due_date ?? "")}` : "";
+    return {
+      title: `${String(payload.task_key ?? "Task")}${payload.task_title ? ` · ${String(payload.task_title)}` : ""}`,
+      detail: `${TASK_CHANGE_LABELS[change] ?? change}${what}`,
+    };
+  }
+  return { title, detail: `${String(payload.kind ?? "draft")}${payload.channel ? ` · ${String(payload.channel)}` : ""}\n\n${String(payload.body ?? "")}` };
+}
+
+export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; canApprove: boolean }) {
+  const [proposal, setProposal] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const summary = proposalSummary(proposal);
+
+  async function decide(decision: "approve" | "reject") {
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(`/api/bff/proposals/${proposal.id}/${decision}`, { method: "POST", credentials: "same-origin" });
+      const payload = await response.json() as AgentProposal | { detail?: string };
+      if (!response.ok || !("status" in payload)) {
+        setError("detail" in payload && payload.detail ? payload.detail : "Decision failed.");
+        return;
+      }
+      setProposal(payload);
+    } catch { setError("Decision failed."); } finally { setBusy(false); }
+  }
+
+  return <div className={`proposal-card ${proposal.status}`}>
+    <div className="proposal-card-head">
+      <span className="eyebrow">{ACTION_LABELS[proposal.action_type]} · waiting for approval</span>
+      <span className={`status-pill ${proposal.status}`}>{proposal.status}</span>
+    </div>
+    <strong>{summary.title}</strong>
+    <pre className="proposal-body">{summary.detail}</pre>
+    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : proposal.action_type === "set_workflow_rule" ? "The rule was saved." : ""}</p>}
+    {proposal.status === "rejected" && <p className="proposal-done">Rejected. Nothing was changed.</p>}
+    {error && <p className="proposal-error" role="alert">{error}</p>}
+    {proposal.status === "pending" && (canApprove
+      ? <div className="proposal-actions">
+          <button type="button" className="primary-button" disabled={busy} onClick={() => decide("approve")}>Approve</button>
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => decide("reject")}>Reject</button>
+        </div>
+      : <p className="proposal-done">An owner or manager must approve this.</p>)}
+  </div>;
+}

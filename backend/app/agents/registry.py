@@ -143,13 +143,21 @@ AGENTS: tuple[AgentSpec, ...] = (
     ),
     AgentSpec(
         "workflow", AgentGroup.OPERATIONS, "Workflow Automation Agent", "ওয়ার্কফ্লো এজেন্ট",
-        "Designs simple if-this-then-that routines and saves them as drafts for review.",
-        AgentStatus.DRAFTING, Permission.TASKS_MANAGE,
-        ("low_stock_items", "pending_tasks", "unpaid_orders", "propose_draft", "propose_task"),
-        "Help the owner describe repeatable routines (e.g. when stock is low, create a "
-        "restock task). Write the routine as clear steps and save with propose_draft "
-        "kind=workflow. Automations do not run automatically yet; say so.",
-        ("Stock kome gele automatic task create korar workflow banao",),
+        "Switches on ready-made routines (low stock, unpaid orders, inactive customers) and "
+        "runs them to turn today's data into proposals.",
+        AgentStatus.LIVE, Permission.TASKS_MANAGE,
+        ("list_workflow_rules", "propose_workflow_rule", "run_workflow_rules",
+         "low_stock_items", "pending_tasks", "unpaid_orders", "propose_draft"),
+        "Three rules exist: low_stock_task (low stock -> restock review task), unpaid_reminder "
+        "(unpaid orders -> payment reminder drafts) and inactive_winback (inactive customers "
+        "-> win-back campaign draft). When the owner wants one of these automations, call "
+        "propose_workflow_rule right away (enabled true); it takes effect after approval. "
+        "When asked to run workflows or check rules, call run_workflow_rules and report each "
+        "rule's result. Rules run only on Run now, never on a schedule, and they only create "
+        "proposals; say so. For a routine outside these three, write it as steps and save "
+        "with propose_draft kind=workflow, saying it cannot run yet.",
+        ("Stock kome gele automatic task create korar workflow banao",
+         "Run my workflows now", "Unpaid order 7 din hole reminder draft er rule chalu koro"),
     ),
     AgentSpec(
         "employee_assistant", AgentGroup.OPERATIONS, "Employee Assistant", "এমপ্লয়ি অ্যাসিস্ট্যান্ট",

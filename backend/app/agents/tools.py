@@ -6,6 +6,7 @@ language. Write tools never write: they create a pending proposal that a
 member must approve.
 """
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -26,7 +27,10 @@ from backend.app.business_facts import (
 )
 from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryReader
+from backend.app.workflows import RULES as WORKFLOW_RULES
+from backend.app.workflows import WorkflowStore, describe, run_workflows
 
+logger = logging.getLogger(__name__)
 MAX_LIST_ROWS = 25
 
 
@@ -48,6 +52,7 @@ class AgentServices:
     product_sales: ProductSalesReader | None = None
     customer_value: CustomerValueReader | None = None
     stock_history: StockHistoryReader | None = None
+    workflows: WorkflowStore | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -313,6 +318,9 @@ _FIELD_HELP = {
     "create_task": "title 3-200 chars; category one of operations, growth, finance, general; "
                    "priority one of critical, high, medium, low; assignee 2-80 chars or omit; "
                    "due_in_days 0-90 or omit.",
+    "set_workflow_rule": "rule_type one of low_stock_task, unpaid_reminder (value = minimum "
+                         "unpaid days 0-90), inactive_winback (value = inactive days 7-180); "
+                         "enabled true or false.",
     "adjust_stock": "product is a SKU like BP-KUR-BLU-M; reason one of restock_received, "
                     "customer_return, damaged, lost, count_correction; quantity_change is "
                     "+added/-removed units, or counted_quantity for a physical count.",
@@ -421,6 +429,48 @@ def _propose_stock_adjustment(ctx: ToolContext, args: dict) -> ToolResult:
         result.data.update({"sku": item.sku, "quantity_before": item.quantity,
                             "quantity_after_if_approved": item.quantity + change})
     return result
+
+
+def _list_workflow_rules(ctx: ToolContext, _args: dict) -> ToolResult:
+    rules = ctx.need("workflows").list(ctx.authority)
+    on = sum(r.enabled for r in rules)
+    return ToolResult({"rules": [describe(r) for r in rules],
+                       "note": "Rules run only on Run now (Workflows page or run_workflow_rules); "
+                               "results are proposals awaiting approval."},
+                      f"Workflows: {on} of {len(rules)} rules on")
+
+
+def _propose_workflow_rule(ctx: ToolContext, args: dict) -> ToolResult:
+    rule_type = str(args.get("rule_type", ""))
+    template = WORKFLOW_RULES.get(rule_type)
+    if template is None:
+        return ToolResult({"error": "Unknown rule.", "fix": _FIELD_HELP["set_workflow_rule"]},
+                          "Proposal: set_workflow_rule rejected")
+    params = {}
+    value = _int_arg(args, "value")
+    if template.param is not None and value is not None:
+        params[template.param.name] = value
+    return _propose(ctx, "set_workflow_rule", {
+        "rule_type": rule_type, "enabled": bool(args.get("enabled", True)), "params": params})
+
+
+def _run_workflow_rules(ctx: ToolContext, _args: dict) -> ToolResult:
+    store = ctx.need("workflows")
+    rules = store.list(ctx.authority)
+    if not any(r.enabled for r in rules):
+        return ToolResult({"note": "No rules are switched on. Offer to propose turning one on.",
+                           "rules": [describe(r) for r in rules]}, "Workflows: none on")
+    run = run_workflows(ctx.authority, ctx.services, ctx.reference_date, rules)
+    try:
+        store.record_run(ctx.authority, run.summaries)
+    except Exception:  # noqa: BLE001 - the run itself succeeded; history is best effort
+        logger.warning("Workflow run history could not be saved.")
+    ctx.proposals.extend(run.proposals)
+    return ToolResult(
+        {"results": [r.model_dump() for r in run.results], "proposals_created": len(run.proposals),
+         "note": "Each result is a proposal waiting for approval. Nothing was executed or sent."},
+        f"Workflows: {len(run.proposals)} proposals from {len(run.results)} rules",
+    )
 
 
 def _stock_history(ctx: ToolContext, args: dict) -> ToolResult:
@@ -581,6 +631,23 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
                   "note": {"type": "string", "description": "Short note, e.g. supplier or invoice"},
               }, ["product", "reason"]),
               _propose_stock_adjustment, writes_proposal=True),
+    AgentTool("list_workflow_rules",
+              "List the shop's workflow rules (low stock → task, unpaid → reminder draft, "
+              "inactive → win-back draft), whether each is on, its setting and last run.",
+              _params(), _list_workflow_rules),
+    AgentTool("propose_workflow_rule",
+              "Propose switching a workflow rule on or off (and its day setting) for approval.",
+              _params({
+                  "rule_type": {"type": "string", "enum": sorted(WORKFLOW_RULES)},
+                  "enabled": {"type": "boolean"},
+                  "value": {"type": "integer", "minimum": 0, "maximum": 180,
+                            "description": "Days setting, only if the user gave one"},
+              }, ["rule_type", "enabled"]),
+              _propose_workflow_rule, writes_proposal=True),
+    AgentTool("run_workflow_rules",
+              "Run all switched-on workflow rules now against today's data. Creates proposals "
+              "(tasks, drafts) that wait for approval; never executes or sends anything.",
+              _params(), _run_workflow_rules, writes_proposal=True),
     AgentTool("stock_history",
               "Recent recorded stock changes for one variant (who/why/when, newest first).",
               _params({"product": {"type": "string", "description": "SKU or product + variant"}},

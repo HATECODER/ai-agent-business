@@ -28,7 +28,7 @@ Working rule: one todo at a time. After each todo I post a summary (what changed
 | 4 | Business profile (brand voice) | Social Media, Content, SEO, Ads | `business_profile` (shop name, tone, channels, delivery and payment info) used by drafting agents; finish the Growth group | Done (2026-12-07) |
 | 5 | Tasks that move | Task Manager, Employee Assistant | Task assignee and due date; proposals to complete or reassign a task | Done (2026-12-07) |
 | 6 | Stock adjustments | Inventory | Approved stock-adjust proposal writing `inventory_movements` (checkpoint C09) | Done (2026-12-07) |
-| 7 | Workflow rules that run | Workflow Automation | Stored rules (low stock → task, unpaid > 7 days → reminder draft, inactive → campaign draft) plus a "Run now" executor; results are proposals | Not started |
+| 7 | Workflow rules that run | Workflow Automation | Stored rules (low stock → task, unpaid > 7 days → reminder draft, inactive → campaign draft) plus a "Run now" executor; results are proposals | Done (2026-12-07) |
 | 8 | Suppliers and purchase drafts | Procurement | `suppliers`, product-supplier link, purchase-order **drafts** (never sent or paid) | Not started |
 | 9 | Bookings | Appointment | `services`, `appointments`; book or reschedule proposals; reminder drafts | Not started |
 | 10 | Real cash flow and profit | Finance, Cash-flow | `payments` table (payment dates) and variant cost price → profit and true cash-in/out | Not started |

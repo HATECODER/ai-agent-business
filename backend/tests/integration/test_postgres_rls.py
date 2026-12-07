@@ -845,3 +845,45 @@ def test_approved_stock_adjustment_updates_balance_and_appends_movement(migrated
         assert connection.execute(text(
             "SELECT quantity FROM inventory_balances WHERE id = :id"), {"id": BALANCE_A}
         ).scalar_one() == 13
+
+
+def test_workflow_rules_are_tenant_isolated_and_change_by_settings_or_approval(migrated_database):
+    from backend.app.actions import DatabaseProposalStore
+    from backend.app.workflows import DatabaseWorkflowStore, WorkflowRuleInvalid
+
+    rules = DatabaseWorkflowStore(migrated_database)
+    assert [r.enabled for r in rules.list(authority_a())] == [False, False, False]
+    saved = rules.save(authority_a(), "inactive_winback", True, {"days": 45}, "corr-1")
+    assert saved.enabled and saved.params == {"days": 45}
+    with pytest.raises(WorkflowRuleInvalid):
+        rules.save(authority_a(), "inactive_winback", True, {"days": 2}, "corr-2")
+    assert [r.enabled for r in rules.list(authority_b())] == [False, False, False]
+
+    store = DatabaseProposalStore(migrated_database)
+    proposal = store.propose(authority_a(), "workflow", "set_workflow_rule",
+                             {"rule_type": "unpaid_reminder", "enabled": True,
+                              "params": {"min_days": 7}})
+    assert not next(r for r in rules.list(authority_a()) if r.rule_type == "unpaid_reminder").enabled
+    assert store.approve(authority_a(), proposal.id, "corr-3").result["enabled"] is True
+    rules.record_run(authority_a(), {"unpaid_reminder": "1 unpaid order"})
+    unpaid = next(r for r in rules.list(authority_a()) if r.rule_type == "unpaid_reminder")
+    assert unpaid.enabled and unpaid.params == {"min_days": 7}
+    assert unpaid.last_run_summary == "1 unpaid order" and unpaid.last_run_at is not None
+
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM workflow_rules")).scalar_one() == 0
+        assert connection.execute(text(
+            "UPDATE workflow_rules SET enabled = false")).rowcount == 0
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_b()) as connection:
+            connection.execute(text(
+                "INSERT INTO workflow_rules (tenant_id, rule_type, enabled) "
+                "VALUES (:t, 'low_stock_task', true)"), {"t": TENANT_A})
+    for statement in (
+        "DELETE FROM workflow_rules",
+        "INSERT INTO workflow_rules (tenant_id, rule_type) VALUES "
+        "(NULLIF(current_setting('app.tenant_id', true), '')::uuid, 'run_shell')",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))

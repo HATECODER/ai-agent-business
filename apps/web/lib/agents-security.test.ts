@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { AGENT_ID_PATTERN, UUID_PATTERN, parseChatBody, parseProfileBody } from "./agent-types.ts";
+import { AGENT_ID_PATTERN, UUID_PATTERN, isWorkflowRuleType, parseChatBody, parseProfileBody, parseWorkflowRuleBody } from "./agent-types.ts";
 
 const chatRoute = readFileSync(new URL("../app/api/bff/agents/[agentId]/chat/route.ts", import.meta.url), "utf8");
 const decisionRoute = readFileSync(new URL("../app/api/bff/proposals/[proposalId]/[decision]/route.ts", import.meta.url), "utf8");
 const chat = readFileSync(new URL("../components/AgentChat.tsx", import.meta.url), "utf8");
 const hub = readFileSync(new URL("../components/AgentsHub.tsx", import.meta.url), "utf8");
+const card = readFileSync(new URL("../components/ProposalCard.tsx", import.meta.url), "utf8");
+const workflowsBoard = readFileSync(new URL("../components/WorkflowsBoard.tsx", import.meta.url), "utf8");
 const bff = readFileSync(new URL("bff.ts", import.meta.url), "utf8");
 
 test("chat body validation bounds message and history", () => {
@@ -42,12 +44,13 @@ test("agent BFF routes keep same-origin, validation, and server-side auth", () =
 });
 
 test("agent UI renders text safely and never holds tokens", () => {
-  for (const component of [chat, hub]) {
+  for (const component of [chat, hub, card, workflowsBoard]) {
     assert.doesNotMatch(component, /dangerouslySetInnerHTML/);
     assert.doesNotMatch(component, /Authorization/);
   }
-  assert.match(chat, /nothing was sent or published/);
-  assert.match(chat, /credentials: "same-origin"/);
+  assert.match(card, /nothing was sent or published/);
+  for (const component of [chat, card, workflowsBoard]) assert.match(component, /credentials: "same-origin"/);
+  assert.match(workflowsBoard, /nothing is ever sent/);
 });
 
 const conversationRoute = readFileSync(new URL("../app/api/bff/conversations/[conversationId]/route.ts", import.meta.url), "utf8");
@@ -96,4 +99,25 @@ test("business profile save checks origin and size before forwarding", () => {
   assert.match(profileRoute, /MAX_BODY_CHARS/);
   assert.match(profileRoute, /parseProfileBody/);
   assert.match(bff, /"\/api\/v1\/business-profile", body, "Business profile unavailable.", "PUT"/);
+});
+
+const workflowSaveRoute = readFileSync(new URL("../app/api/bff/workflows/[ruleType]/route.ts", import.meta.url), "utf8");
+const workflowRunRoute = readFileSync(new URL("../app/api/bff/workflows/run/route.ts", import.meta.url), "utf8");
+
+test("workflow rule bodies and rule types are allow-listed", () => {
+  assert.ok(isWorkflowRuleType("unpaid_reminder"));
+  assert.ok(!isWorkflowRuleType("../run"));
+  assert.deepEqual(parseWorkflowRuleBody({ enabled: true, params: { min_days: 7 } }), { enabled: true, params: { min_days: 7 } });
+  assert.deepEqual(parseWorkflowRuleBody({ enabled: false }), { enabled: false, params: {} });
+  assert.equal(parseWorkflowRuleBody({ enabled: "yes" }), null);
+  assert.equal(parseWorkflowRuleBody({ enabled: true, params: { min_days: 1.5 } }), null);
+  assert.equal(parseWorkflowRuleBody({ enabled: true, params: { a: 1, b: 2 } }), null);
+  assert.equal(parseWorkflowRuleBody({ enabled: true, params: { "x;drop": 1 } }), null);
+  assert.equal(parseWorkflowRuleBody({ enabled: true, params: [7] }), null);
+});
+
+test("workflow mutations check origin before forwarding", () => {
+  for (const route of [workflowSaveRoute, workflowRunRoute]) assert.match(route, /isTrustedMutationOrigin/);
+  assert.match(workflowSaveRoute, /isWorkflowRuleType/);
+  assert.match(workflowSaveRoute, /parseWorkflowRuleBody/);
 });

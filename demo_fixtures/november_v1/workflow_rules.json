@@ -1,0 +1,5 @@
+[
+  {"rule_type": "low_stock_task", "enabled": true, "params": {}},
+  {"rule_type": "unpaid_reminder", "enabled": true, "params": {"min_days": 0}},
+  {"rule_type": "inactive_winback", "enabled": false, "params": {"days": 30}}
+]

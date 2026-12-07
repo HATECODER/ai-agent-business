@@ -1,6 +1,6 @@
 """Seed synthetic agent demo data (after November facts): Business Memory interactions,
-order line items for product-level sales, the demo business profile and task
-assignees/due dates.
+order line items for product-level sales, the demo business profile, task
+assignees/due dates and starting workflow rules.
 
 Run after ``seed_november_demo_business_facts.py --action execute``. Uses the same
 TLS Supabase migration URL rules and removes the migration credential afterwards.
@@ -15,6 +15,7 @@ import json
 import psycopg
 
 from backend.app.business_profile import BusinessProfileInput
+from backend.app.workflows import validate_params
 from scripts.seed_november_demo_business_facts import (
     FIXTURE_DIR,
     SOURCE_REFERENCE,
@@ -101,6 +102,33 @@ def _assigned_count(connection: psycopg.Connection, workspace_id) -> int:
     ).fetchone()[0]
 
 
+def demo_workflow_rules() -> list[dict]:
+    rules = json.loads((FIXTURE_DIR / "workflow_rules.json").read_text(encoding="utf-8"))
+    for rule in rules:
+        rule["params"] = validate_params(rule["rule_type"], rule["params"])
+    return rules
+
+
+def seed_workflow_rules(connection: psycopg.Connection, workspace_id) -> int:
+    """Insert starting rules only where the shop has none, so owner choices survive reseeding."""
+    for rule in demo_workflow_rules():
+        connection.execute(
+            """
+            INSERT INTO workflow_rules (tenant_id, rule_type, enabled, params)
+            VALUES (%s, %s, %s, %s::jsonb)
+            ON CONFLICT (tenant_id, rule_type) DO NOTHING
+            """,
+            (workspace_id, rule["rule_type"], rule["enabled"], json.dumps(rule["params"])),
+        )
+    return _rule_count(connection, workspace_id)
+
+
+def _rule_count(connection: psycopg.Connection, workspace_id) -> int:
+    return connection.execute(
+        "SELECT COUNT(*) FROM workflow_rules WHERE tenant_id = %s", (workspace_id,),
+    ).fetchone()[0]
+
+
 def demo_profile() -> BusinessProfileInput:
     raw = json.loads((FIXTURE_DIR / "business_profile.json").read_text(encoding="utf-8"))
     return BusinessProfileInput.model_validate(raw)
@@ -178,9 +206,13 @@ def main(argv: list[str] | None = None) -> int:
                 items = seed_order_items(connection, workspace_id, version)
                 shop = seed_profile(connection, workspace_id)
                 assigned = seed_task_assignments(connection, workspace_id)
+                rules = seed_workflow_rules(connection, workspace_id)
             else:
+                rules = _rule_count(connection, workspace_id)
                 shop = _profile_name(connection, workspace_id)
                 assigned = _assigned_count(connection, workspace_id)
+            if rules != len(demo_workflow_rules()):
+                raise RuntimeError(f"Expected {len(demo_workflow_rules())} workflow rules, found {rules}.")
             if assigned != EXPECTED_ASSIGNED_TASKS:
                 raise RuntimeError(f"Expected {EXPECTED_ASSIGNED_TASKS} assigned tasks, found {assigned}.")
                 count = connection.execute(
@@ -203,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
         if remove_credential:
             _remove_migration_credential()
     print(f"Agent demo data {args.action} completed: {count} interactions, {items} order items, "
-          f"profile '{shop}', {assigned} assigned tasks.")
+          f"profile '{shop}', {assigned} assigned tasks, {rules} workflow rules.")
     return 0
 
 

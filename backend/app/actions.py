@@ -24,6 +24,8 @@ from backend.app.authorization import (
     require_permission,
 )
 from backend.app.database import tenant_transaction
+from backend.app.workflows import RULES as WORKFLOW_RULES
+from backend.app.workflows import WorkflowRuleInvalid, upsert_rule, validate_params
 
 PROPOSAL_TTL = timedelta(hours=1)
 
@@ -118,11 +120,26 @@ class AdjustStockPayload(BaseModel):
         return self
 
 
+class SetWorkflowRulePayload(BaseModel):
+    rule_type: Literal["low_stock_task", "unpaid_reminder", "inactive_winback"]
+    enabled: bool
+    params: dict[str, int] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _valid_params(self) -> "SetWorkflowRulePayload":
+        try:
+            self.params = validate_params(self.rule_type, self.params)
+        except WorkflowRuleInvalid as error:
+            raise ValueError(str(error)) from error
+        return self
+
+
 ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "create_task": TaskPayload,
     "save_draft": DraftPayload,
     "update_task": UpdateTaskPayload,
     "adjust_stock": AdjustStockPayload,
+    "set_workflow_rule": SetWorkflowRulePayload,
 }
 
 ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
@@ -130,6 +147,7 @@ ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
     "save_draft": Permission.APPROVE_CAMPAIGN_DRAFT,
     "update_task": Permission.APPROVE_OPERATIONS,
     "adjust_stock": Permission.INVENTORY_ADJUST,
+    "set_workflow_rule": Permission.APPROVE_OPERATIONS,
 }
 
 
@@ -335,11 +353,21 @@ def _execute_adjust_stock(connection: Connection, authority: TenantAuthority,
             "reason": reason[:200]}
 
 
+def _execute_set_workflow_rule(connection: Connection, authority: TenantAuthority,
+                               proposal: Proposal) -> dict:
+    payload = SetWorkflowRulePayload.model_validate(proposal.payload)
+    row = upsert_rule(connection, authority, payload.rule_type, payload.enabled, payload.params)
+    return {"rule_type": row["rule_type"], "name": WORKFLOW_RULES[row["rule_type"]].name,
+            "enabled": row["enabled"], "params": dict(row["params"]),
+            "note": "Rules run only when you click Run now; their results are proposals."}
+
+
 EXECUTORS: dict[str, Executor] = {
     "create_task": _execute_create_task,
     "save_draft": _execute_save_draft,
     "update_task": _execute_update_task,
     "adjust_stock": _execute_adjust_stock,
+    "set_workflow_rule": _execute_set_workflow_rule,
 }
 
 

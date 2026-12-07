@@ -1,5 +1,6 @@
 """Commercial API shell with managed identity and tenant authorization."""
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
@@ -61,6 +62,15 @@ from backend.app.business_profile import (
     DatabaseProfileStore,
     ProfileStore,
     ProfileUnavailable,
+)
+from backend.app.workflows import (
+    DatabaseWorkflowStore,
+    RuleResult,
+    WorkflowRule,
+    WorkflowRuleInvalid,
+    WorkflowStore,
+    WorkflowUnavailable,
+    run_workflows,
 )
 from backend.app.conversations import (
     ConversationDetail,
@@ -149,6 +159,21 @@ class DraftList(BaseModel):
     drafts: list[Draft]
 
 
+class WorkflowList(BaseModel):
+    rules: list[WorkflowRule]
+    can_manage: bool
+
+
+class WorkflowRuleUpdate(BaseModel):
+    enabled: bool
+    params: dict[str, int] = Field(default_factory=dict)
+
+
+class WorkflowRunReply(BaseModel):
+    results: list[RuleResult]
+    proposals: list[Proposal]
+
+
 class ProfileView(BaseModel):
     profile: BusinessProfile | None
     can_edit: bool
@@ -169,6 +194,7 @@ def _database_agent_services() -> AgentServices:
         product_sales=database_product_sales_reader(engine),
         customer_value=database_customer_value_reader(engine),
         stock_history=database_stock_history_reader(engine),
+        workflows=DatabaseWorkflowStore(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )
@@ -198,6 +224,7 @@ def create_app(
     conversation_store: ConversationStore | None = None,
     draft_store: DraftStore | None = None,
     profile_store: ProfileStore | None = None,
+    workflow_store: WorkflowStore | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -220,6 +247,7 @@ def create_app(
     app.state.conversation_store = conversation_store
     app.state.draft_store = draft_store
     app.state.profile_store = profile_store
+    app.state.workflow_store = workflow_store
 
     @app.middleware("http")
     async def correlation_id(request: Request, call_next):
@@ -647,6 +675,67 @@ def create_app(
             deny_request(request, "draft_not_found", 404, "Draft not found.")
         except DraftsUnavailable:
             deny_request(request, "drafts_unavailable", 503, "Drafts unavailable.")
+
+    def _workflows(request: Request) -> WorkflowStore:
+        store = request.app.state.workflow_store or _services(request).workflows
+        if store is None:
+            deny_request(request, "workflows_configuration", 503, "Workflows unavailable.")
+        return store
+
+    def _can_manage_workflows(authority: TenantAuthority) -> bool:
+        try:
+            require_permission(authority, Permission.TASKS_MANAGE)
+        except AuthorizationDenied:
+            return False
+        return True
+
+    @app.get("/api/v1/workflows", response_model=WorkflowList)
+    def list_workflows(
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> WorkflowList:
+        try:
+            rules = _workflows(request).list(authority)
+        except AuthorizationDenied:
+            deny_request(request, "workflows_permission_denied", 403, "Permission denied.")
+        except WorkflowUnavailable:
+            deny_request(request, "workflows_unavailable", 503, "Workflows unavailable.")
+        return WorkflowList(rules=rules, can_manage=_can_manage_workflows(authority))
+
+    @app.put("/api/v1/workflows/{rule_type}", response_model=WorkflowRule)
+    def save_workflow(
+        rule_type: str,
+        body: WorkflowRuleUpdate,
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> WorkflowRule:
+        try:
+            return _workflows(request).save(authority, rule_type, body.enabled, body.params,
+                                            request.state.correlation_id)
+        except AuthorizationDenied:
+            deny_request(request, "workflows_permission_denied", 403, "Permission denied.")
+        except WorkflowRuleInvalid as error:
+            deny_request(request, "workflow_rule_invalid", 422, str(error))
+        except WorkflowUnavailable:
+            deny_request(request, "workflows_unavailable", 503, "Workflows unavailable.")
+
+    @app.post("/api/v1/workflows/run", response_model=WorkflowRunReply)
+    def run_workflows_now(
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> WorkflowRunReply:
+        store = _workflows(request)
+        services = _services(request)
+        if request.app.state.proposal_store is not None:
+            services = replace(services, proposals=request.app.state.proposal_store)
+        try:
+            run = run_workflows(authority, services, business_date(), store.list(authority))
+            store.record_run(authority, run.summaries)
+        except AuthorizationDenied:
+            deny_request(request, "workflows_permission_denied", 403, "Permission denied.")
+        except WorkflowUnavailable:
+            deny_request(request, "workflows_unavailable", 503, "Workflows unavailable.")
+        return WorkflowRunReply(results=run.results, proposals=run.proposals)
 
     def _profiles(request: Request) -> ProfileStore:
         store = request.app.state.profile_store
