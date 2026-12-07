@@ -7,6 +7,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from backend.app.ai.language import detect_language, localized  # noqa: F401 (re-exported)
 from backend.app.authorization import Permission, TenantAuthority, require_permission
 from backend.app.business_facts import FinanceReader, InactiveCustomerReader, TaskReader
 from backend.app.inventory import InventoryReader
@@ -53,29 +54,6 @@ CopilotReader = Callable[[TenantAuthority, str, date], CopilotAnswer]
 
 class UnsupportedQuestion(ValueError):
     """The request is outside the deliberately small demo question set."""
-
-
-def detect_language(message: str) -> str:
-    if re.search(r"[\u0980-\u09ff]", message):
-        return "Bangla"
-    normalized = re.sub(r"[^a-z]+", " ", message.casefold())
-    banglish = {
-        "ajker",
-        "banao",
-        "dekhao",
-        "din",
-        "dorkar",
-        "ekta",
-        "hobe",
-        "kon",
-        "korte",
-        "kara",
-    }
-    return "Banglish" if banglish.intersection(normalized.split()) else "English"
-
-
-def localized(language: str, english: str, bangla: str, banglish: str) -> str:
-    return {"English": english, "Bangla": bangla, "Banglish": banglish}[language]
 
 
 def classify_question(message: str) -> CopilotQuestion:

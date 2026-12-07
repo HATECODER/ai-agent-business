@@ -6,6 +6,11 @@
 
 ---
 
+> Current status update, 12 October 2026:
+> [Master delivery plan and three-day reviews](FINAL_DELIVERY_PLAN.md).
+> The Phase 1H pending list below is historical; restricted staging and the
+> November demo have since been approved. Full commercial R1 is still partial.
+
 ## 1. এক পাতায় পুরো বিষয়
 
 BizPilot AI হবে Bangladeshi SME merchant-দের জন্য একটি **multi-tenant business operations platform**। Merchant একটি workspace-এ inventory, tasks, growth, finance, approvals এবং Copilot ব্যবহার করবে। আমাদের original 18টি Agent থাকবে specialist capability হিসেবে; user-কে 18টি আলাদা app বা chat window ব্যবহার করতে হবে না।

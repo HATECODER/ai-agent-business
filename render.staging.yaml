@@ -30,6 +30,16 @@ services:
         value: "30"
       - key: BIZPILOT_IMPORT_PREVIEW_ENABLED
         value: "false"
+      # AI agents (backend/app/ai). Set BIZPILOT_AI_MODE=offline to keep only the
+      # deterministic November copilot answers.
+      - key: BIZPILOT_AI_MODE
+        value: gemini
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.1-flash-lite
+      - key: BIZPILOT_DAILY_RUNS_PER_TENANT
+        value: "200"
 
   - type: web
     name: bizpilot-hatecoder-staging-web

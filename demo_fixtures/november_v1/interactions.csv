@@ -1,0 +1,9 @@
+interaction_key,customer_key,occurred_at,channel,kind,summary
+INT-001,CUST-002,2026-08-20T11:00:00+06:00,facebook,inquiry,Asked the price and sizes of the Everyday Kurti.
+INT-002,CUST-002,2026-09-10T16:30:00+06:00,whatsapp,quotation_request,Asked for a bulk price for 20 kurtis (vai 20 ta nile kom porbe?).
+INT-003,CUST-002,2026-10-03T13:15:00+06:00,phone,complaint,Complained that the October delivery arrived two days late.
+INT-004,CUST-002,2026-10-30T20:45:00+06:00,facebook,inquiry,Asked again whether the Blue M kurti is back in stock.
+INT-005,CUST-004,2026-10-31T18:00:00+06:00,whatsapp,quotation_request,Requested a quotation for 5 black T-shirts; order still pending.
+INT-006,CUST-005,2026-10-12T12:20:00+06:00,instagram,inquiry,Asked about new arrivals; has never ordered.
+INT-007,CUST-003,2026-11-01T10:05:00+06:00,phone,follow_up,Said the remaining BDT 1500 will be paid on delivery confirmation.
+INT-008,CUST-001,2026-10-26T15:40:00+06:00,shop,purchase_note,Bought a black T-shirt in store and asked to be told about kurti restock.

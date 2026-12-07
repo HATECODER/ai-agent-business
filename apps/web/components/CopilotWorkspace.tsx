@@ -2,6 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import type { CopilotAnswer } from "@/lib/bff";
+import { AppSidebar } from "./AppSidebar";
 
 interface Props { workspaceName: string; roleLabel: string; ready: boolean; canUse: boolean; }
 
@@ -32,16 +33,7 @@ export function CopilotWorkspace({ workspaceName, roleLabel, ready, canUse }: Pr
   }
 
   return <div className="app-shell">
-    <aside className="sidebar" aria-label="Main navigation">
-      <a className="brand" href="/inventory" aria-label="BizPilot home"><span className="brand-mark">B</span><span>BizPilot</span></a>
-      <nav>
-        <a className="nav-link" href="/inventory"><span aria-hidden="true">I</span> Inventory</a>
-        <a className="nav-link active" href="/copilot" aria-current="page"><span aria-hidden="true">C</span> Copilot</a>
-        <span className="nav-link disabled"><span aria-hidden="true">G</span> Growth</span>
-        <span className="nav-link disabled"><span aria-hidden="true">F</span> Finance</span>
-      </nav>
-      <div className="workspace-card"><span className="eyebrow">Active workspace</span><strong>{workspaceName}</strong><span>{roleLabel}</span></div>
-    </aside>
+    <AppSidebar active="copilot" workspaceName={workspaceName} roleLabel={roleLabel} />
     <main className="main-content copilot-page">
       <header className="page-header"><div><span className="eyebrow">Grounded assistant</span><h1>BizPilot Copilot</h1><p>Ask supported business questions using tenant-scoped source facts.</p></div>{ready && <a className="secondary-button" href="/auth/logout">Sign out</a>}</header>
       <section className="notice info" role="status"><strong>Deterministic demo mode</strong><span>Calculations come from protected business tools. The November reference date is fixed at 1 November 2026.</span></section>

@@ -1,11 +1,35 @@
 """Commercial API shell with managed identity and tenant authorization."""
 
 from datetime import date
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, File, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
+from backend.app.actions import (
+    ActionUnavailable,
+    DatabaseProposalStore,
+    Proposal,
+    ProposalRejected,
+    ProposalStore,
+)
+from backend.app.agents.registry import (
+    AGENTS_BY_ID,
+    AgentStatus,
+    can_open,
+    visible_agents,
+)
+from backend.app.agents.tools import AgentServices
+from backend.app.ai.model import ChatModel, model_from_environment
+from backend.app.ai.policy import DailyRunCounter, RunLimitError, RunLimits
+from backend.app.ai.runtime import (
+    AgentReply,
+    AgentRunFailed,
+    AgentSource,
+    build_context,
+    run_agent,
+)
 from backend.app.api_auth import AuthServices, deny_request, require_tenant_authority
 from backend.app.authorization import (
     AuthorizationDenied,
@@ -17,8 +41,11 @@ from backend.app.authorization import (
 from backend.app.business_facts import (
     BusinessFactsUnavailable,
     database_attention_task_reader,
+    database_customer_timeline_reader,
     database_finance_reader,
     database_inactive_customer_reader,
+    database_period_reader,
+    database_unpaid_order_reader,
 )
 from backend.app.copilot import (
     CopilotAnswer,
@@ -57,7 +84,47 @@ class CopilotRequest(BaseModel):
     message: str = Field(min_length=2, max_length=500)
 
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=4000)
+
+
+class AgentChatRequest(BaseModel):
+    message: str = Field(min_length=2, max_length=1000)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=12)
+
+
+class AgentCard(BaseModel):
+    id: str
+    group: str
+    name_en: str
+    name_bn: str
+    description: str
+    status: str
+    available: bool
+    examples: list[str]
+    data_needed: str
+
+
+class ProposalList(BaseModel):
+    proposals: list[Proposal]
+
+
 DEMO_REFERENCE_DATE = date(2026, 11, 1)
+
+
+def _database_agent_services() -> AgentServices:
+    engine = create_database_engine()
+    return AgentServices(
+        inventory=database_inventory_reader(engine),
+        finance_day=database_finance_reader(engine),
+        period=database_period_reader(engine),
+        unpaid_orders=database_unpaid_order_reader(engine),
+        inactive_customers=database_inactive_customer_reader(engine),
+        customer_timeline=database_customer_timeline_reader(engine),
+        tasks=database_attention_task_reader(engine),
+        proposals=DatabaseProposalStore(engine),
+    )
 
 
 def _configure_import_services(app: FastAPI) -> bool:
@@ -77,6 +144,10 @@ def create_app(
     import_previewer: InventoryImportPreviewer | None = None,
     import_error_reporter: ImportErrorReporter | None = None,
     copilot_reader: CopilotReader | None = None,
+    agent_services: AgentServices | None = None,
+    agent_model: ChatModel | None = None,
+    proposal_store: ProposalStore | None = None,
+    run_limits: RunLimits | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -90,6 +161,12 @@ def create_app(
     app.state.import_previewer = import_previewer
     app.state.import_error_reporter = import_error_reporter
     app.state.copilot_reader = copilot_reader
+    app.state.agent_services = agent_services
+    app.state.agent_model = agent_model
+    app.state.agent_model_loaded = agent_model is not None
+    app.state.proposal_store = proposal_store
+    app.state.run_limits = run_limits or RunLimits.from_env()
+    app.state.run_counter = DailyRunCounter()
 
     @app.middleware("http")
     async def correlation_id(request: Request, call_next):
@@ -281,6 +358,124 @@ def create_app(
             deny_request(
                 request, "copilot_facts_unavailable", 503, "Source facts unavailable."
             )
+
+    def _services(request: Request) -> AgentServices:
+        services = request.app.state.agent_services
+        if services is None:
+            try:
+                services = _database_agent_services()
+            except RuntimeError:
+                deny_request(request, "agents_configuration", 503, "Agents unavailable.")
+            request.app.state.agent_services = services
+        return services
+
+    def _proposals(request: Request) -> ProposalStore:
+        store = request.app.state.proposal_store or _services(request).proposals
+        if store is None:
+            deny_request(request, "proposals_configuration", 503, "Approvals unavailable.")
+        return store
+
+    def _model(request: Request) -> ChatModel | None:
+        if not request.app.state.agent_model_loaded:
+            request.app.state.agent_model = model_from_environment()
+            request.app.state.agent_model_loaded = True
+        return request.app.state.agent_model
+
+    @app.get("/api/v1/agents", response_model=list[AgentCard])
+    def list_agents(
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> list[AgentCard]:
+        require_permission(authority, Permission.WORKSPACE_READ)
+        return [
+            AgentCard(
+                id=agent.id, group=agent.group.value, name_en=agent.name_en,
+                name_bn=agent.name_bn, description=agent.description,
+                status=agent.status.value, available=available,
+                examples=list(agent.examples), data_needed=agent.data_needed,
+            )
+            for agent, available in visible_agents(authority)
+        ]
+
+    @app.post("/api/v1/agents/{agent_id}/chat", response_model=AgentReply)
+    def chat_with_agent(
+        agent_id: str,
+        payload: AgentChatRequest,
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> AgentReply:
+        spec = AGENTS_BY_ID.get(agent_id)
+        if spec is None:
+            deny_request(request, "agent_not_found", 404, "Agent not found.")
+        if spec.status is AgentStatus.PLANNED:
+            deny_request(request, "agent_planned", 409, "This agent is not available yet.")
+        if not can_open(authority, spec):
+            deny_request(request, "agent_permission_denied", 403, "Permission denied.")
+        model = _model(request)
+        if model is None:
+            return _deterministic_fallback(request, spec.id, authority, payload.message)
+        limits: RunLimits = request.app.state.run_limits
+        try:
+            request.app.state.run_counter.reserve(
+                authority.tenant_id, DEMO_REFERENCE_DATE, limits.daily_runs_per_tenant
+            )
+        except RunLimitError as error:
+            deny_request(request, "agent_daily_limit", 429, str(error))
+        context = build_context(authority, spec.id, DEMO_REFERENCE_DATE, _services(request))
+        try:
+            return run_agent(
+                spec=spec, message=payload.message,
+                history=[turn.model_dump() for turn in payload.history],
+                context=context, model=model, limits=limits,
+            )
+        except AgentRunFailed as error:
+            deny_request(request, "agent_run_failed", 502, str(error))
+
+    def _deterministic_fallback(request, agent_id, authority, message) -> AgentReply:
+        """AI off: answer the November demo question families without a model."""
+        try:
+            answer = query_copilot(CopilotRequest(message=message[:500]), request, authority)
+        except Exception:  # noqa: BLE001 - any fallback failure means AI is required
+            deny_request(
+                request, "agent_ai_not_configured", 503,
+                "AI is not configured. Set BIZPILOT_AI_MODE=gemini and GEMINI_API_KEY.",
+            )
+        return AgentReply(
+            agent_id=agent_id, answer=answer.answer, language=answer.language,
+            mode="deterministic", reference_date=answer.reference_date,
+            sources=[AgentSource(label=s.label, value=s.value) for s in answer.sources],
+            limitations=answer.limitations,
+        )
+
+    @app.get("/api/v1/proposals", response_model=ProposalList)
+    def list_proposals(
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> ProposalList:
+        try:
+            return ProposalList(proposals=_proposals(request).list_pending(authority))
+        except AuthorizationDenied:
+            deny_request(request, "approvals_permission_denied", 403, "Permission denied.")
+        except ActionUnavailable:
+            deny_request(request, "approvals_unavailable", 503, "Approvals unavailable.")
+
+    @app.post("/api/v1/proposals/{proposal_id}/{decision}", response_model=Proposal)
+    def decide_proposal(
+        proposal_id: UUID,
+        decision: Literal["approve", "reject"],
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> Proposal:
+        store = _proposals(request)
+        try:
+            if decision == "approve":
+                return store.approve(authority, proposal_id, request.state.correlation_id)
+            return store.reject(authority, proposal_id, request.state.correlation_id)
+        except AuthorizationDenied:
+            deny_request(request, "approvals_permission_denied", 403, "Permission denied.")
+        except ProposalRejected as error:
+            deny_request(request, "proposal_rejected", 409, str(error))
+        except ActionUnavailable:
+            deny_request(request, "approvals_unavailable", 503, "Approvals unavailable.")
 
     return app
 

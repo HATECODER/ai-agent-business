@@ -12,6 +12,7 @@ import {
   type InventoryItem,
   type InventoryStatus,
 } from "@/lib/inventory";
+import { AppSidebar } from "./AppSidebar";
 
 type ConnectionState = "configuration" | "signed_out" | "denied" | "unavailable" | "ready";
 
@@ -96,16 +97,7 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
 
   return (
     <div className="app-shell">
-      <aside className="sidebar" aria-label="Main navigation">
-        <a className="brand" href="/inventory" aria-label="BizPilot home"><span className="brand-mark">B</span><span>BizPilot</span></a>
-        <nav>
-          <a className="nav-link active" href="/inventory" aria-current="page"><span aria-hidden="true">I</span> Inventory</a>
-          <a className="nav-link" href="/copilot"><span aria-hidden="true">C</span> Copilot</a>
-          <span className="nav-link disabled"><span aria-hidden="true">G</span> Growth</span>
-          <span className="nav-link disabled"><span aria-hidden="true">F</span> Finance</span>
-        </nav>
-        <div className="workspace-card"><span className="eyebrow">Active workspace</span><strong>{workspaceName}</strong><span>{roleLabel}</span></div>
-      </aside>
+      <AppSidebar active="inventory" workspaceName={workspaceName} roleLabel={roleLabel} />
 
       <main className="main-content">
         <header className="page-header">

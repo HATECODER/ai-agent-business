@@ -1,0 +1,226 @@
+"""The BizPilot agent registry.
+
+An agent is configuration: a name, a group, instructions, the tools it may use
+and the permission needed to open it. Adding an agent should not need new
+runtime code; adding a capability means adding a tool (and maybe a table).
+"""
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from backend.app.authorization import (
+    AuthorizationDenied,
+    Permission,
+    TenantAuthority,
+    require_permission,
+)
+
+
+class AgentGroup(StrEnum):
+    GROWTH = "growth"
+    OPERATIONS = "operations"
+    FINANCE_PEOPLE = "finance_people"
+
+
+class AgentStatus(StrEnum):
+    LIVE = "live"          # answers from tenant data
+    DRAFTING = "drafting"  # writes drafts from tenant context, never publishes
+    PLANNED = "planned"    # needs data that is not modeled yet
+
+
+@dataclass(frozen=True)
+class AgentSpec:
+    id: str
+    group: AgentGroup
+    name_en: str
+    name_bn: str
+    description: str
+    status: AgentStatus
+    permission: Permission
+    tools: tuple[str, ...] = ()
+    instructions: str = ""
+    examples: tuple[str, ...] = ()
+    data_needed: str = ""
+
+
+_READ_FINANCE = ("finance_today", "period_summary", "unpaid_orders")
+_DRAFT = ("catalog_overview", "propose_draft")
+
+AGENTS: tuple[AgentSpec, ...] = (
+    # ── Growth ──────────────────────────────────────────────────────────────
+    AgentSpec(
+        "marketing", AgentGroup.GROWTH, "Marketing Agent", "মার্কেটিং এজেন্ট",
+        "Finds who to target and what to promote from sales, stock and customer data.",
+        AgentStatus.LIVE, Permission.CUSTOMER_SEGMENTS_READ,
+        ("catalog_overview", "low_stock_items", "inactive_customers", "period_summary",
+         "customer_timeline", "propose_draft"),
+        "Recommend marketing focus using verified data: which products have stock to push, "
+        "which customers are inactive, recent sales. Separate facts from suggestions. "
+        "Offer to save a campaign plan as a draft.",
+        ("Ei mashe kon product promote korbo?", "Who should we target this week?"),
+    ),
+    AgentSpec(
+        "social_media", AgentGroup.GROWTH, "Social Media Agent", "সোশ্যাল মিডিয়া এজেন্ট",
+        "Writes Facebook and Instagram post drafts about in-stock products.",
+        AgentStatus.DRAFTING, Permission.CAMPAIGNS_DRAFT, _DRAFT + ("inventory_lookup",),
+        "Write short, friendly social posts for Bangladeshi shoppers about products that are "
+        "in stock. Never mention a price or offer that the tools did not return. Save posts "
+        "with propose_draft kind=social_post.",
+        ("Kurti niye ekta Facebook post likho", "Write an Instagram caption for our T-shirts"),
+    ),
+    AgentSpec(
+        "content", AgentGroup.GROWTH, "Content Agent", "কনটেন্ট এজেন্ট",
+        "Drafts product descriptions, blog posts and customer messages.",
+        AgentStatus.DRAFTING, Permission.CAMPAIGNS_DRAFT, _DRAFT + ("inventory_lookup",),
+        "Write clear product descriptions and short articles using catalog facts only. "
+        "Save with propose_draft kind=content.",
+        ("Cotton T-Shirt er description likho", "Write a product description in Bangla"),
+    ),
+    AgentSpec(
+        "campaign", AgentGroup.GROWTH, "Campaign Agent", "ক্যাম্পেইন এজেন্ট",
+        "Builds re-engagement campaign drafts for inactive or high-value customers.",
+        AgentStatus.LIVE, Permission.CUSTOMER_SEGMENTS_READ,
+        ("inactive_customers", "customer_timeline", "catalog_overview", "propose_draft"),
+        "Call inactive_customers (30-day rule unless the user gives another number of days), "
+        "state the window, and name every customer key it returns in your answer. "
+        "Check customer_timeline for each when it helps tailor the message. Draft ONE campaign "
+        "covering the whole segment (audience, message, channel) and save it with propose_draft "
+        "kind=campaign. Campaigns are drafts only; never claim anything was sent.",
+        ("30 din kena kata nai emon customer der jonno campaign banao",
+         "Draft a win-back campaign"),
+    ),
+    AgentSpec(
+        "seo", AgentGroup.GROWTH, "SEO Agent", "এসইও এজেন্ট",
+        "Suggests product titles, keywords and meta descriptions for your online shop.",
+        AgentStatus.DRAFTING, Permission.CAMPAIGNS_DRAFT, _DRAFT,
+        "Suggest search-friendly product titles, keywords (English and Bangla) and meta "
+        "descriptions from catalog facts. Save with propose_draft kind=seo. "
+        "You have no search-ranking data; say so if asked for rankings.",
+        ("Amader kurti er jonno SEO keyword dao",),
+    ),
+    AgentSpec(
+        "ads", AgentGroup.GROWTH, "Ads Optimization Agent", "অ্যাড অপ্টিমাইজেশন এজেন্ট",
+        "Drafts ad copy and suggests which products to advertise based on stock and sales.",
+        AgentStatus.DRAFTING, Permission.CAMPAIGNS_DRAFT,
+        _DRAFT + ("low_stock_items", "period_summary"),
+        "Suggest which products are worth advertising (enough stock, recent sales) and draft "
+        "ad copy. You cannot see ad-account spend or results and cannot change budgets; "
+        "say so clearly. Save copy with propose_draft kind=ad.",
+        ("Kon product e ad deya uchit?",),
+    ),
+    # ── Operations ──────────────────────────────────────────────────────────
+    AgentSpec(
+        "task_manager", AgentGroup.OPERATIONS, "Task Manager Agent", "টাস্ক ম্যানেজার এজেন্ট",
+        "Shows what needs attention today and proposes new tasks.",
+        AgentStatus.LIVE, Permission.TASKS_READ, ("pending_tasks", "propose_task"),
+        "List and prioritize pending tasks. When the user asks to add a task, call "
+        "propose_task; it waits for approval.",
+        ("Ajke ki ki kaj baki ache?", "Add a task to call the courier tomorrow"),
+    ),
+    AgentSpec(
+        "workflow", AgentGroup.OPERATIONS, "Workflow Automation Agent", "ওয়ার্কফ্লো এজেন্ট",
+        "Designs simple if-this-then-that routines and saves them as drafts for review.",
+        AgentStatus.DRAFTING, Permission.TASKS_MANAGE,
+        ("low_stock_items", "pending_tasks", "unpaid_orders", "propose_draft", "propose_task"),
+        "Help the owner describe repeatable routines (e.g. when stock is low, create a "
+        "restock task). Write the routine as clear steps and save with propose_draft "
+        "kind=workflow. Automations do not run automatically yet; say so.",
+        ("Stock kome gele automatic task create korar workflow banao",),
+    ),
+    AgentSpec(
+        "employee_assistant", AgentGroup.OPERATIONS, "Employee Assistant", "এমপ্লয়ি অ্যাসিস্ট্যান্ট",
+        "Answers staff questions about stock, prices and today's tasks.",
+        AgentStatus.LIVE, Permission.COPILOT_USE,
+        ("inventory_lookup", "low_stock_items", "pending_tasks"),
+        "Help shop staff quickly: stock, price and location of products, and today's tasks. "
+        "Keep answers short.",
+        ("Black M T-shirt koyta ache?", "What's the price of the Blue kurti?"),
+    ),
+    AgentSpec(
+        "inventory", AgentGroup.OPERATIONS, "Inventory Agent", "ইনভেন্টরি এজেন্ট",
+        "Tracks stock, warns before items run out and suggests restock quantities.",
+        AgentStatus.LIVE, Permission.INVENTORY_READ,
+        ("low_stock_items", "inventory_lookup", "propose_task"),
+        "Report stock from tools. For restock, show suggested units from low_stock_items "
+        "(never your own math). Offer to create a restock review task with propose_task. "
+        "You cannot purchase stock.",
+        ("Kon product er stock kom?", "Restock plan dao", "How many Blue M kurti left?"),
+    ),
+    AgentSpec(
+        "procurement", AgentGroup.OPERATIONS, "Procurement Agent", "প্রকিউরমেন্ট এজেন্ট",
+        "Will prepare purchase-order drafts per supplier.",
+        AgentStatus.PLANNED, Permission.INVENTORY_READ,
+        data_needed="Supplier list and purchase history.",
+    ),
+    AgentSpec(
+        "appointment", AgentGroup.OPERATIONS, "Appointment Agent", "অ্যাপয়েন্টমেন্ট এজেন্ট",
+        "Will book and remind customer appointments.",
+        AgentStatus.PLANNED, Permission.TASKS_READ,
+        data_needed="Bookings calendar and service list.",
+    ),
+    # ── Finance & People ────────────────────────────────────────────────────
+    AgentSpec(
+        "finance", AgentGroup.FINANCE_PEOPLE, "Finance Agent", "ফাইন্যান্স এজেন্ট",
+        "Explains sales, receipts and expenses for today or any recent period.",
+        AgentStatus.LIVE, Permission.FINANCE_SUMMARY_READ, _READ_FINANCE,
+        "Answer finance questions only with finance_today or period_summary numbers. "
+        "Always mention that this is an order-cohort view, not accounting or profit.",
+        ("Ajker sales koto?", "Last 7 days er expense koto?"),
+    ),
+    AgentSpec(
+        "cashflow", AgentGroup.FINANCE_PEOPLE, "Cash-flow Agent", "ক্যাশ-ফ্লো এজেন্ট",
+        "Shows money in, money out and money still to collect.",
+        AgentStatus.LIVE, Permission.FINANCE_SUMMARY_READ, _READ_FINANCE,
+        "Explain receipts, expenses and receivables using period_summary and unpaid_orders. "
+        "State the limitation: no opening balance or payment dates, so not a full cash-flow "
+        "statement.",
+        ("Ei soptahe cash flow kemon?", "How much money is still to be collected?"),
+    ),
+    AgentSpec(
+        "invoice_payment", AgentGroup.FINANCE_PEOPLE, "Invoice & Payment Agent", "ইনভয়েস ও পেমেন্ট এজেন্ট",
+        "Lists unpaid orders and drafts polite payment reminders.",
+        AgentStatus.LIVE, Permission.FINANCE_SUMMARY_READ,
+        ("unpaid_orders", "customer_timeline", "propose_draft", "propose_task"),
+        "Always start your answer by listing each unpaid order from unpaid_orders: order key, "
+        "customer key, outstanding BDT and days outstanding, plus the total. Then, if asked, "
+        "draft a polite reminder with propose_draft kind=message, or propose a follow-up task. "
+        "You cannot take or confirm payments, and you never send messages.",
+        ("Kar kache taka baki?", "Draft a payment reminder for unpaid orders"),
+    ),
+    AgentSpec(
+        "hr", AgentGroup.FINANCE_PEOPLE, "HR Agent", "এইচআর এজেন্ট",
+        "Will answer leave, attendance and policy questions.",
+        AgentStatus.PLANNED, Permission.MEMBERS_READ,
+        data_needed="Employee list, attendance and leave records.",
+    ),
+    AgentSpec(
+        "recruitment", AgentGroup.FINANCE_PEOPLE, "Recruitment Agent", "রিক্রুটমেন্ট এজেন্ট",
+        "Will draft job posts and summarize applicants (never decides hiring).",
+        AgentStatus.PLANNED, Permission.MEMBERS_READ,
+        data_needed="Open roles and applicant records.",
+    ),
+    AgentSpec(
+        "employee_performance", AgentGroup.FINANCE_PEOPLE, "Employee Performance Agent",
+        "এমপ্লয়ি পারফরম্যান্স এজেন্ট",
+        "Will summarize task completion per staff member.",
+        AgentStatus.PLANNED, Permission.MEMBERS_READ,
+        data_needed="Task assignment per employee.",
+    ),
+)
+
+AGENTS_BY_ID = {agent.id: agent for agent in AGENTS}
+
+
+def can_open(authority: TenantAuthority, agent: AgentSpec) -> bool:
+    try:
+        require_permission(authority, Permission.COPILOT_USE)
+        require_permission(authority, agent.permission)
+    except AuthorizationDenied:
+        return False
+    return True
+
+
+def visible_agents(authority: TenantAuthority) -> list[tuple[AgentSpec, bool]]:
+    """All agents with an ``available`` flag; the hub shows locked ones greyed out."""
+    return [(agent, agent.status is not AgentStatus.PLANNED and can_open(authority, agent))
+            for agent in AGENTS]

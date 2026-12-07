@@ -3,6 +3,7 @@ import "server-only";
 import { merchantInventoryItem, type InventoryItem } from "./inventory";
 import { getAuth0Client } from "./auth0";
 import { hasCompleteBffConfiguration, readBffConfig } from "./bff-config";
+import type { AgentCard, ChatTurn } from "./agent-types";
 
 export interface WorkspaceSession {
   workspace_id: string;
@@ -173,4 +174,71 @@ export async function forwardCopilotQuery(message: string): Promise<Response> {
   } catch {
     return Response.json({ detail: "Copilot unavailable." }, { status: 503 });
   }
+}
+
+export type AgentsLoad =
+  | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; agents: AgentCard[] };
+
+export async function loadAgentsWorkspace(): Promise<AgentsLoad> {
+  if (!hasCompleteBffConfiguration()) {
+    return { state: "configuration", workspaceName: "Merchant workspace" };
+  }
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration", workspaceName: config.workspaceName };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const { token } = await auth0.getAccessToken();
+    const [workspaceResponse, agentsResponse] = await Promise.all([
+      apiFetch("/api/v1/workspace", token, config.workspaceId),
+      apiFetch("/api/v1/agents", token, config.workspaceId),
+    ]);
+    if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(agentsResponse.status)) {
+      return { state: "denied", workspaceName: config.workspaceName };
+    }
+    if (!workspaceResponse.ok || !agentsResponse.ok) {
+      return { state: "unavailable", workspaceName: config.workspaceName };
+    }
+    return {
+      state: "ready",
+      workspaceName: config.workspaceName,
+      workspace: (await workspaceResponse.json()) as WorkspaceSession,
+      agents: (await agentsResponse.json()) as AgentCard[],
+    };
+  } catch {
+    return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}
+
+async function forwardJson(path: string, body: unknown, unavailable: string): Promise<Response> {
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0 || !(await auth0.getSession())) {
+    return Response.json({ detail: "Authentication required." }, { status: 401 });
+  }
+  try {
+    const { token } = await auth0.getAccessToken();
+    const upstream = await apiFetch(path, token, config.workspaceId, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const payload = await upstream.arrayBuffer();
+    return new Response(payload, {
+      status: upstream.status,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
+  } catch {
+    return Response.json({ detail: unavailable }, { status: 503 });
+  }
+}
+
+export function forwardAgentChat(agentId: string, message: string, history: ChatTurn[]): Promise<Response> {
+  return forwardJson(`/api/v1/agents/${encodeURIComponent(agentId)}/chat`, { message, history }, "Agent unavailable.");
+}
+
+export function forwardProposalDecision(proposalId: string, decision: "approve" | "reject"): Promise<Response> {
+  return forwardJson(`/api/v1/proposals/${encodeURIComponent(proposalId)}/${decision}`, undefined, "Approvals unavailable.");
 }

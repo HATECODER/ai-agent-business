@@ -23,6 +23,10 @@ Navigation:
 - [Implementation roadmap](#17-implementation-plan-ownership-and-dependencies) and [deployment pipeline](#19-delivery-pipeline-local-development-to-deployment)
 - [Evidence comparison](#22-evidence-comparison-and-unresolved-decisions) and [source register](#23-source-register)
 
+> Current progress and three-day checkpoint schedule (12 October 2026):
+> [Master delivery plan](FINAL_DELIVERY_PLAN.md). Historical baseline statements
+> below retain their original scope; they are not current completion claims.
+
 ## 0. October review, requirements and immediate release
 
 ### 0.1 Review coverage and measured baseline

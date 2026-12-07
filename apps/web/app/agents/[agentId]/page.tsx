@@ -1,0 +1,23 @@
+import { notFound } from "next/navigation";
+
+import { AgentChat } from "@/components/AgentChat";
+import { AGENT_ID_PATTERN } from "@/lib/agent-types";
+import { loadAgentsWorkspace } from "@/lib/bff";
+
+export const dynamic = "force-dynamic";
+
+export default async function AgentPage({ params }: { params: Promise<{ agentId: string }> }) {
+  const { agentId } = await params;
+  if (!AGENT_ID_PATTERN.test(agentId)) notFound();
+  const result = await loadAgentsWorkspace();
+  const ready = result.state === "ready";
+  const agent = ready ? result.agents.find(item => item.id === agentId) : undefined;
+  if (ready && !agent) notFound();
+  return <AgentChat
+    workspaceName={result.workspaceName}
+    roleLabel={ready ? result.workspace.role : "Session unavailable"}
+    ready={ready}
+    agent={agent ?? null}
+    canApprove={ready && result.workspace.permissions.some(p => p.startsWith("approvals.") && p.endsWith(".approve"))}
+  />;
+}

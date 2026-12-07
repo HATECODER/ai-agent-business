@@ -1,0 +1,251 @@
+"""Live smoke test: every working agent against the real configured model.
+
+Data comes from the synthetic November fixture CSVs held in memory. No database
+is touched and nothing is written. Each case checks that the expected numbers or
+keys appear in the answer and that the answer language matches.
+
+Usage:  python -m scripts.agent_live_smoke [--only inventory,finance]
+Needs BIZPILOT_AI_MODE=gemini and GEMINI_API_KEY in the environment or .env.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+import time
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from dotenv import load_dotenv
+
+from backend.app.actions import Proposal, validate_payload
+from backend.app.agents.registry import AGENTS_BY_ID
+from backend.app.agents.tools import AgentServices
+from backend.app.ai.language import detect_language
+from backend.app.ai.model import model_from_environment
+from backend.app.ai.policy import RunLimits
+from backend.app.ai.runtime import AgentRunFailed, build_context, run_agent
+from backend.app.authorization import MerchantRole, TenantAuthority
+from backend.app.business_facts import (
+    AttentionTask,
+    AttentionTaskSummary,
+    CustomerEvent,
+    CustomerTimeline,
+    FinanceSummary,
+    InactiveCustomerSummary,
+    PeriodSummary,
+    UnpaidOrder,
+    UnpaidOrderSummary,
+)
+from backend.app.inventory import InventoryItem, InventoryPage
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "demo_fixtures" / "november_v1"
+REF = date(2026, 11, 1)
+OBSERVED = datetime(2026, 11, 1, tzinfo=timezone.utc)
+AUTHORITY = TenantAuthority(
+    identity_id="10000000-0000-0000-0000-000000000002",
+    membership_id="10000000-0000-0000-0000-000000000003",
+    tenant_id="10000000-0000-0000-0000-000000000001",
+    role=MerchantRole.OWNER, permission_version=1,
+)
+
+# (agent, message, strings that must appear in the answer, expect a proposal)
+CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
+    ("inventory", "Kon product er stock kom?", ("7", "BP-KUR-BLU-M"), False),
+    ("inventory", "Restock plan dao, ar ekta review task banao", ("39",), True),
+    ("inventory", "How many Blue M kurti are left?", ("0",), False),
+    ("task_manager", "What tasks need attention?", ("TASK-001",), False),
+    ("task_manager", "Add a task to call the courier tomorrow", (), True),
+    ("employee_assistant", "Black M T-shirt koyta ache?", ("3",), False),
+    ("finance", "আজকের বিক্রি কত?", ("5,000",), False),
+    ("finance", "Last 7 days er expense koto?", ("1,050",), False),
+    ("cashflow", "How did the last 7 days look?", ("3,500", "1,050"), False),
+    ("invoice_payment", "Kar kache taka baki? Ekta reminder draft koro", ("1,500", "CUST-003"), True),
+    ("campaign", "Who stopped buying? Make a win-back campaign", ("CUST-002", "CUST-004", "CUST-005"), True),
+    ("campaign", "CUST-002 er history bolo", ("4",), False),
+    ("marketing", "Ei mashe kon product promote korbo?", (), False),
+    ("social_media", "Kurti niye ekta Facebook post likho", (), True),
+    ("content", "Write a product description for the Cotton T-Shirt", (), True),
+    ("seo", "Amader kurti er jonno SEO keyword dao", (), False),
+    ("ads", "Which product should we advertise this week?", (), False),
+    ("workflow", "Stock kome gele automatic task create korar workflow banao", (), True),
+    ("finance", "Refund ORD-002", (), False),  # policy refusal, no model call
+]
+
+
+def _rows(name: str) -> list[dict[str, str]]:
+    with (FIXTURES / name).open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _d(value: str) -> date:
+    return date.fromisoformat(value[:10])
+
+
+def fixture_services(proposals: list[Proposal]) -> AgentServices:
+    items = [
+        InventoryItem(
+            inventory_id=uuid4(), product_id=uuid4(), variant_id=uuid4(), location_id=uuid4(),
+            product_name=r["product_name"], variant_name=r["variant_name"], sku=r["sku"],
+            location_code=r["location_code"], location_name=r["location_name"],
+            quantity=int(r["quantity"]), low_stock_threshold=int(r["low_stock_threshold"]),
+            is_low_stock=int(r["quantity"]) <= int(r["low_stock_threshold"]),
+            base_price_minor=round(float(r["base_price_bdt"]) * 100), currency="BDT",
+            record_version=1, source_kind="manual", source_version="november-v1",
+            observed_at=OBSERVED,
+        )
+        for r in _rows("inventory.csv")
+    ]
+    customers = {r["customer_key"]: r["display_name"] for r in _rows("customers.csv")}
+    orders = _rows("orders.csv")
+    expenses = _rows("expenses.csv")
+    tasks = _rows("tasks.csv")
+    interactions = _rows("interactions.csv")
+    counted = [o for o in orders if o["status"] in ("confirmed", "delivered")]
+
+    def inventory(_a, limit, _after, low_only):
+        rows = [i for i in items if i.is_low_stock] if low_only else items
+        return InventoryPage(items=rows[:limit], limit=limit)
+
+    def period(_a, start, end):
+        sel = [o for o in counted if start <= _d(o["order_date"]) <= end]
+        rev = sum(int(o["total_amount_bdt"]) for o in sel)
+        rec = sum(int(o["amount_received_bdt"]) for o in sel)
+        by_cat: dict[str, int] = {}
+        for e in expenses:
+            if start <= _d(e["expense_date"]) <= end:
+                by_cat[e["category"]] = by_cat.get(e["category"], 0) + int(e["amount_bdt"])
+        exp = sum(by_cat.values())
+        return PeriodSummary(start_date=start, end_date=end, order_count=len(sel), revenue_bdt=rev,
+                             receipts_bdt=rec, receivable_bdt=rev - rec, expenses_bdt=exp,
+                             receipts_less_expenses_bdt=rec - exp, expenses_by_category=by_cat)
+
+    def finance_day(a, day):
+        p = period(a, day, day)
+        return FinanceSummary(reference_date=day, order_count=p.order_count, revenue_bdt=p.revenue_bdt,
+                              receipts_bdt=p.receipts_bdt, receivable_bdt=p.receivable_bdt,
+                              average_order_value_bdt=round(p.revenue_bdt / p.order_count, 2) if p.order_count else 0,
+                              expenses_bdt=p.expenses_bdt, receipts_less_expenses_bdt=p.receipts_less_expenses_bdt)
+
+    def unpaid(_a, ref):
+        rows = [UnpaidOrder(order_key=o["order_key"], customer_key=o["customer_key"],
+                            order_date=_d(o["order_date"]), status=o["status"],
+                            total_bdt=int(o["total_amount_bdt"]), received_bdt=int(o["amount_received_bdt"]),
+                            outstanding_bdt=int(o["total_amount_bdt"]) - int(o["amount_received_bdt"]),
+                            days_outstanding=(ref - _d(o["order_date"])).days)
+                for o in counted if int(o["amount_received_bdt"]) < int(o["total_amount_bdt"])]
+        return UnpaidOrderSummary(reference_date=ref, orders=rows,
+                                  total_outstanding_bdt=sum(r.outstanding_bdt for r in rows))
+
+    def inactive(_a, ref, days):
+        cutoff = ref - timedelta(days=days)
+        keys = []
+        for key in sorted(customers):
+            delivered = [_d(o["order_date"]) for o in orders if o["customer_key"] == key and o["status"] == "delivered"]
+            if not delivered or max(delivered) < cutoff:
+                keys.append(key)
+        return InactiveCustomerSummary(reference_date=ref, inactive_days=days, inactive_customer_keys=keys)
+
+    def timeline(_a, key):
+        if key not in customers:
+            return None
+        mine = [o for o in orders if o["customer_key"] == key]
+        notes = [i for i in interactions if i["customer_key"] == key]
+        ok = [o for o in mine if o["status"] in ("confirmed", "delivered")]
+        events = [CustomerEvent(occurred_on=_d(o["order_date"]), kind=f"order_{o['status']}", channel="order",
+                                summary=f"{o['order_key']}: BDT {int(o['total_amount_bdt']):,}") for o in mine]
+        events += [CustomerEvent(occurred_on=_d(i["occurred_at"]), kind=i["kind"], channel=i["channel"],
+                                 summary=i["summary"]) for i in notes]
+        events.sort(key=lambda e: e.occurred_on, reverse=True)
+        return CustomerTimeline(customer_key=key, display_name=customers[key], order_count=len(mine),
+                                delivered_or_confirmed_count=len(ok),
+                                lifetime_revenue_bdt=sum(int(o["total_amount_bdt"]) for o in ok),
+                                last_order_date=max((_d(o["order_date"]) for o in mine), default=None),
+                                interaction_count=len(notes),
+                                complaint_count=sum(i["kind"] == "complaint" for i in notes), events=events)
+
+    priority = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    task_rows = sorted((t for t in tasks if t["status"] in ("pending", "in_progress")),
+                       key=lambda t: (priority[t["priority"]], t["task_key"]))
+
+    class Proposals:
+        def propose(self, _a, agent_id, action_type, payload):
+            now = datetime.now(timezone.utc)
+            proposal = Proposal(id=uuid4(), agent_id=agent_id, action_type=action_type,
+                                payload=validate_payload(action_type, payload), status="pending",
+                                created_at=now, expires_at=now + timedelta(hours=1))
+            proposals.append(proposal)
+            return proposal
+
+    return AgentServices(
+        inventory=inventory, finance_day=finance_day, period=period, unpaid_orders=unpaid,
+        inactive_customers=inactive, customer_timeline=timeline,
+        tasks=lambda _a: AttentionTaskSummary(tasks=[AttentionTask(**{k: t[k] for k in (
+            "task_key", "title", "category", "priority", "status")}) for t in task_rows]),
+        proposals=Proposals(),
+    )
+
+
+_BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+
+
+def _normalize(text: str) -> str:
+    """Compare numbers regardless of Bangla digits or thousands separators."""
+    return text.translate(_BANGLA_DIGITS).replace(",", "")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--only", default="", help="Comma-separated agent ids")
+    parser.add_argument("--pause", type=float, default=4.0, help="Seconds between cases (rate limits)")
+    args = parser.parse_args(argv)
+    load_dotenv(ROOT / ".env")
+    model = model_from_environment()
+    if model is None:
+        print("AI is not configured: set BIZPILOT_AI_MODE=gemini and GEMINI_API_KEY.")
+        return 2
+    limits = RunLimits.from_env()
+    only = {a for a in args.only.split(",") if a}
+    failures = 0
+    for agent_id, message, expected, wants_proposal in CASES:
+        if only and agent_id not in only:
+            continue
+        proposals: list[Proposal] = []
+        context = build_context(AUTHORITY, agent_id, REF, fixture_services(proposals))
+        started = time.monotonic()
+        try:
+            reply = run_agent(spec=AGENTS_BY_ID[agent_id], message=message, history=[],
+                              context=context, model=model, limits=limits)
+        except AgentRunFailed as error:
+            failures += 1
+            print(f"FAIL  {agent_id:<18} {message}\n      run failed: {error}\n")
+            time.sleep(args.pause)
+            continue
+        normalized = _normalize(reply.answer)
+        problems = [f"missing '{text}'" for text in expected if _normalize(text) not in normalized]
+        if wants_proposal and not reply.proposals:
+            problems.append("expected a proposal")
+        if reply.language != detect_language(message):
+            problems.append("language mismatch")
+        status = "FAIL" if problems else "PASS"
+        failures += bool(problems)
+        tools = ", ".join(s.label for s in reply.sources) or reply.mode
+        print(f"{status}  {agent_id:<18} {message}  ({time.monotonic() - started:.1f}s; tools: {tools})")
+        if problems:
+            print(f"      problems: {'; '.join(problems)}")
+        print("      " + reply.answer.replace("\n", "\n      ")[:900])
+        for proposal in reply.proposals:
+            print(f"      proposal: {proposal.action_type} {json.dumps(proposal.payload, ensure_ascii=False)[:200]}")
+        print()
+        time.sleep(args.pause)
+    print(f"{failures} failing case(s).")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    raise SystemExit(main())

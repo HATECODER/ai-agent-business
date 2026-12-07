@@ -1,0 +1,46 @@
+# Agent Completion Plan (18 agents)
+
+Working rule: one todo at a time. After each todo I post a summary (what changed, tests, what to check). The next todo starts only after the owner says go.
+
+**Starting point** (branch `feat/agent-runtime`, nothing committed yet):
+
+| Status | Agents |
+|---|---|
+| Live on data | Marketing, Campaign, Task Manager, Employee Assistant, Inventory, Finance, Cash-flow, Invoice & Payment |
+| Drafts only | Social Media, Content, SEO, Ads Optimization, Workflow Automation |
+| Planned (no data yet) | Procurement, Appointment, HR, Recruitment, Employee Performance |
+
+**"Complete" means** the agent:
+
+- answers from real tenant data through tools;
+- can propose its main action for approval;
+- has unit tests and a two-tenant RLS test for any new table;
+- has seed data and 3 eval questions (English, Bangla, Banglish);
+- has been checked once against live Gemini.
+
+## Todos
+
+| # | Todo | Agents it completes or upgrades | Main changes | Status |
+|---|---|---|---|---|
+| 1 | Ship and verify the current build | All 13 working agents | Commit the branch; run against live Gemini (local or staging); fix tool-choice and language problems found; RLS tests in CI | Not started |
+| 2 | Platform basics | All | Configurable business date (demo date or real today); saved conversations table; Drafts library page (list, copy, archive) | Not started |
+| 3 | Product-level sales | Marketing, Ads, Campaign, Content | `order_items` table plus a best-sellers / slow-movers reader; campaign segments by product and customer value | Not started |
+| 4 | Business profile (brand voice) | Social Media, Content, SEO, Ads | `business_profile` (shop name, tone, channels, delivery and payment info) used by drafting agents; finish the Growth group | Not started |
+| 5 | Tasks that move | Task Manager, Employee Assistant | Task assignee and due date; proposals to complete or reassign a task | Not started |
+| 6 | Stock adjustments | Inventory | Approved stock-adjust proposal writing `inventory_movements` (checkpoint C09) | Not started |
+| 7 | Workflow rules that run | Workflow Automation | Stored rules (low stock → task, unpaid > 7 days → reminder draft, inactive → campaign draft) plus a "Run now" executor; results are proposals | Not started |
+| 8 | Suppliers and purchase drafts | Procurement | `suppliers`, product-supplier link, purchase-order **drafts** (never sent or paid) | Not started |
+| 9 | Bookings | Appointment | `services`, `appointments`; book or reschedule proposals; reminder drafts | Not started |
+| 10 | Real cash flow and profit | Finance, Cash-flow | `payments` table (payment dates) and variant cost price → profit and true cash-in/out | Not started |
+| 11 | Invoices | Invoice & Payment | Printable invoice from an order plus its line items; reminder drafts; *decision needed:* allow an owner-approved "record payment received" action? | Not started |
+| 12 | People foundation | HR | `employees`, attendance, leave; leave-request proposals; policy Q&A from a stored policy text | Not started |
+| 13 | Hiring support | Recruitment | Job openings and applicants; job-post drafts; applicant summaries (never decides hiring) | Not started |
+| 14 | Performance view | Employee Performance | Per-employee task completion and on-time rate from todos 5 and 12 (facts only, no ratings) | Not started |
+| 15 | Final evaluation and demo | All 18 | Eval set across all agents, updated demo script, full rehearsal on staging | Not started |
+
+Order logic: verify first (1). Shared platform pieces next (2). Then data that unlocks several agents (3, 5). Then one new data area per todo (6–14). Each todo is about 3–8 hours.
+
+## Decisions needed later
+
+- **Todo 11:** may an agent propose "record payment received" (owner-approved)? The current rules forbid payment tools.
+- **Todo 12–14:** which staff data is acceptable to store (attendance, leave)? Who may see it (owner only, or managers too)?

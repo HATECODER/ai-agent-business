@@ -3,7 +3,16 @@
 Updated: 2026-10-11. Target: a merchant demonstration in November 2026.
 Exact meeting date and named teammates: to be confirmed by the Product Owner.
 
+Continuation after the approved Day 15 freeze:
+[November demo to controlled merchant pilot](docs/POST_DEMO_PILOT_PLAN.md).
+This proposed next plan preserves the frozen demo and maps discovery, budget,
+security/compliance evidence and CSV activation to separate approval gates.
+
 ## Implementation tracker
+
+Current consolidated progress and future checkpoint order:
+[Master delivery plan](FINAL_DELIVERY_PLAN.md). The approved demo tracker below
+remains the historical delivery record.
 
 | Checkpoint | State | Evidence |
 |---|---|---|

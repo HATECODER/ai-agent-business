@@ -531,3 +531,51 @@ def test_persistent_auth_lookup_rechecks_tenant_membership_and_session_cutoff(
         """), {"membership_id": MEMBERSHIP_A})
     with pytest.raises(AuthorizationDenied):
         resolve(identity, str(TENANT_A))
+
+
+def test_agent_proposals_are_tenant_isolated_and_execute_once(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+
+    store = DatabaseProposalStore(migrated_database)
+    proposal = store.propose(
+        authority_a(), "task_manager", "create_task",
+        {"title": "Call courier about dispatch", "priority": "high", "category": "operations"},
+    )
+    assert proposal.status == "pending"
+    # Proposing the identical payload again is idempotent.
+    assert store.propose(
+        authority_a(), "task_manager", "create_task",
+        {"title": "Call courier about dispatch", "priority": "high", "category": "operations"},
+    ).id == proposal.id
+
+    assert store.list_pending(authority_b()) == []
+    with pytest.raises(ProposalRejected):
+        store.approve(authority_b(), proposal.id, "test-correlation")
+
+    approved = store.approve(authority_a(), proposal.id, "test-correlation")
+    assert approved.status == "succeeded" and approved.result["task_key"].startswith("AGT-")
+    with pytest.raises(ProposalRejected):
+        store.reject(authority_a(), proposal.id, "test-correlation")
+
+    with tenant_transaction(migrated_database, authority_a()) as connection:
+        titles = connection.execute(text("SELECT title FROM tasks")).scalars().all()
+        events = connection.execute(text(
+            "SELECT event_type FROM audit_events WHERE target_id = :id ORDER BY occurred_at"
+        ), {"id": str(proposal.id)}).scalars().all()
+    assert "Call courier about dispatch" in titles
+    assert events == ["action.proposed", "action.executed"]
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM tasks")).scalar_one() == 0
+        assert connection.execute(text("SELECT COUNT(*) FROM action_proposals")).scalar_one() == 0
+
+
+def test_runtime_cannot_delete_proposals_or_write_memory(migrated_database):
+    for statement in (
+        "DELETE FROM action_proposals",
+        "UPDATE drafts SET body = 'tampered'",
+        "INSERT INTO customer_interactions (id) VALUES (gen_random_uuid())",
+        "UPDATE tasks SET status = 'completed'",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))

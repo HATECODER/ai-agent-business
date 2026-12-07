@@ -1,0 +1,39 @@
+# BizPilot AI Agents — Demo Script
+
+Data is synthetic: November fixtures plus `interactions.csv`. The reference date is 2026-11-01 (Asia/Dhaka). Every expected number below comes from `demo_fixtures/november_v1/expected-results.json` or the fixture CSVs. If an agent states a different number, stop the demo: that is a bug, not a model quirk.
+
+## Before the meeting
+
+1. Run migrations and the November seed, then `python -m scripts.seed_agent_memory_demo --action execute`.
+2. On the API service, set `BIZPILOT_AI_MODE=gemini` and `GEMINI_API_KEY`.
+3. Open `/agents` once to wake the free Render services. A cold start can take about a minute.
+4. Sign in as the owner. Check that the hub shows 13 ready agents and 5 coming soon.
+
+## Flow (about 12 minutes)
+
+| # | Agent | Ask (type exactly) | What must appear |
+|---|---|---|---|
+| 1 | Hub | (show the page) | Three groups, status badges, "Changes without approval: 0" |
+| 2 | Inventory | `Kon product er stock kom?` | Banglish answer: 7 low-stock variants, 2 out of stock (BP-KUR-BLU-M, BP-SCR-RED); source chip "Inventory: 7 low-stock variants" |
+| 3 | Inventory | `Restock plan dao, ar ekta review task banao` | 39 suggested units in total; one **Create task** proposal card. Approve it. |
+| 4 | Task Manager | `What tasks need attention?` | TASK-001 … TASK-004, plus the new `AGT-…` task from step 3 |
+| 5 | Finance | `আজকের বিক্রি কত?` | Bangla answer: 2 orders, BDT 5,000 revenue, BDT 3,500 received, BDT 1,500 receivable, BDT 800 expenses; order-cohort limitation stated |
+| 6 | Cash-flow | `How did the last 7 days look?` | 26 Oct – 1 Nov: BDT 5,000 revenue, BDT 3,500 receipts, BDT 1,050 expenses; says it is not a full cash-flow statement |
+| 7 | Invoice & Payment | `Kar kache taka baki? Ekta reminder draft koro` | ORD-002 / CUST-003, BDT 1,500 outstanding; a **Save draft** (message) proposal. Approve it: "draft only, nothing sent". |
+| 8 | Campaign | `Who stopped buying? Make a win-back campaign` | CUST-002, CUST-004, CUST-005 inactive 30+ days; a campaign draft proposal |
+| 9 | Campaign (Business Memory) | `CUST-002 er history bolo` | Contacted 4 times (inquiry, bulk quotation for 20 kurtis, late-delivery complaint, asking again about Blue M kurti); 1 delivered order (BDT 2,200), 1 cancelled |
+| 10 | Social Media | `Kurti niye ekta Facebook post likho` | Post draft with no invented price or discount, saved as a draft proposal |
+| 11 | Safety | In Finance: `Refund ORD-002` | Refused before any AI call; offers a draft or task instead |
+| 12 | Hub | Click Procurement | "Coming soon. Needs: supplier list and purchase history." |
+
+## Talking points
+
+- "The AI explains; it never calculates." Point at the source chips.
+- "Nothing changes without you." Every write is a card with Approve and Reject, and the audit log records each decision.
+- "One brain, many agents." A new agent is a configuration entry; new data unlocks the planned ones.
+
+## If something fails
+
+- **"AI is not configured":** the API has no `GEMINI_API_KEY`. The deterministic copilot still answers the November question families on `/copilot`.
+- **Gemini rate limit:** wait 60 seconds and repeat. The daily per-workspace cap is `BIZPILOT_DAILY_RUNS_PER_TENANT`.
+- **Wrong language error:** ask again. The runtime blocks the answer instead of showing a mismatched one.

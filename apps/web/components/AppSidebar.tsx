@@ -1,0 +1,21 @@
+type Section = "inventory" | "agents" | "copilot";
+
+interface Props { active: Section; workspaceName: string; roleLabel: string; }
+
+const LINKS: { id: Section; href: string; icon: string; label: string }[] = [
+  { id: "agents", href: "/agents", icon: "A", label: "AI Agents" },
+  { id: "inventory", href: "/inventory", icon: "I", label: "Inventory" },
+  { id: "copilot", href: "/copilot", icon: "C", label: "Copilot" },
+];
+
+export function AppSidebar({ active, workspaceName, roleLabel }: Props) {
+  return <aside className="sidebar" aria-label="Main navigation">
+    <a className="brand" href="/agents" aria-label="BizPilot home"><span className="brand-mark">B</span><span>BizPilot</span></a>
+    <nav>
+      {LINKS.map(link => link.id === active
+        ? <a key={link.id} className="nav-link active" href={link.href} aria-current="page"><span aria-hidden="true">{link.icon}</span> {link.label}</a>
+        : <a key={link.id} className="nav-link" href={link.href}><span aria-hidden="true">{link.icon}</span> {link.label}</a>)}
+    </nav>
+    <div className="workspace-card"><span className="eyebrow">Active workspace</span><strong>{workspaceName}</strong><span>{roleLabel}</span></div>
+  </aside>;
+}

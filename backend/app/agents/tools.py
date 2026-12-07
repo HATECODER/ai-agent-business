@@ -1,0 +1,360 @@
+"""Agent tools: thin, permission-checked wrappers over deterministic readers.
+
+Every business number an agent states must come from one of these tools. The
+model only chooses which tool to call and explains the result in the user's
+language. Write tools never write: they create a pending proposal that a
+member must approve.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Any
+
+from backend.app.actions import Proposal, ProposalRejected, ProposalStore
+from backend.app.authorization import Permission, TenantAuthority, require_permission
+from backend.app.business_facts import (
+    CustomerTimelineReader,
+    FinanceReader,
+    InactiveCustomerReader,
+    PeriodReader,
+    TaskReader,
+    UnpaidOrderReader,
+)
+from backend.app.inventory import InventoryItem, InventoryReader
+
+MAX_LIST_ROWS = 25
+
+
+class ToolUnavailable(RuntimeError):
+    """A tool's backing service is not configured in this deployment."""
+
+
+@dataclass
+class AgentServices:
+    """Deterministic readers and the proposal store available to agent tools."""
+
+    inventory: InventoryReader | None = None
+    finance_day: FinanceReader | None = None
+    period: PeriodReader | None = None
+    unpaid_orders: UnpaidOrderReader | None = None
+    inactive_customers: InactiveCustomerReader | None = None
+    customer_timeline: CustomerTimelineReader | None = None
+    tasks: TaskReader | None = None
+    proposals: ProposalStore | None = None
+
+
+@dataclass
+class ToolContext:
+    authority: TenantAuthority
+    agent_id: str
+    reference_date: date
+    services: AgentServices
+    proposals: list[Proposal] = field(default_factory=list)
+
+    def need(self, name: str):
+        value = getattr(self.services, name)
+        if value is None:
+            raise ToolUnavailable(name)
+        return value
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    data: dict[str, Any]
+    source: str
+
+
+@dataclass(frozen=True)
+class AgentTool:
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    handler: Callable[[ToolContext, dict[str, Any]], ToolResult]
+    writes_proposal: bool = False
+
+    def schema(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+
+def _params(properties: dict[str, Any] | None = None, required: list[str] | None = None) -> dict:
+    return {"type": "object", "properties": properties or {}, "required": required or []}
+
+
+def _all_inventory(ctx: ToolContext) -> list[InventoryItem]:
+    require_permission(ctx.authority, Permission.INVENTORY_READ)
+    return ctx.need("inventory")(ctx.authority, 100, None, False).items
+
+
+def _stock_row(item: InventoryItem) -> dict[str, Any]:
+    return {
+        "sku": item.sku,
+        "product": item.product_name,
+        "variant": item.variant_name,
+        "location": item.location_name,
+        "quantity": item.quantity,
+        "low_stock_threshold": item.low_stock_threshold,
+        "price_bdt": (item.base_price_minor // 100) if item.base_price_minor is not None else None,
+    }
+
+
+def _low_stock(ctx: ToolContext, _args: dict) -> ToolResult:
+    require_permission(ctx.authority, Permission.INVENTORY_READ)
+    items = sorted(
+        ctx.need("inventory")(ctx.authority, 100, None, True).items,
+        key=lambda item: (item.quantity, item.sku),
+    )
+    rows = [
+        {**_stock_row(item),
+         "suggested_restock_units": max(0, 2 * item.low_stock_threshold - item.quantity)}
+        for item in items
+    ]
+    return ToolResult(
+        {"rule": "low stock = quantity <= threshold; suggestion = max(0, 2*threshold - quantity)",
+         "count": len(rows),
+         "out_of_stock_count": sum(1 for row in rows if row["quantity"] == 0),
+         "total_suggested_units": sum(row["suggested_restock_units"] for row in rows),
+         "items": rows[:MAX_LIST_ROWS]},
+        f"Inventory: {len(rows)} low-stock variants",
+    )
+
+
+_STOPWORDS = frozenset({
+    "a", "an", "the", "of", "for", "in", "how", "many", "much", "left", "stock", "is", "are",
+    "er", "ar", "koyta", "koto", "ache", "ase", "ki", "price", "dam",
+})
+
+
+def _tokens(text: str) -> list[str]:
+    cleaned = "".join(ch if ch.isalnum() else " " for ch in text.casefold())
+    return [t for t in cleaned.split() if t not in _STOPWORDS]
+
+
+def _match_score(item: InventoryItem, tokens: list[str]) -> int:
+    haystack = f"{item.product_name} {item.variant_name} {item.sku}".casefold()
+    words = set(_tokens(haystack)) | {haystack.replace("-", "")}
+    score = 0
+    for token in tokens:
+        if token in words or any(w.startswith(token) for w in words if len(token) > 1):
+            score += 2
+        elif token.rstrip("s") in haystack or token.replace("-", "") in haystack.replace("-", ""):
+            score += 1
+    return score
+
+
+def _inventory_lookup(ctx: ToolContext, args: dict) -> ToolResult:
+    query = str(args.get("query", "")).strip()
+    tokens = _tokens(query)
+    items = _all_inventory(ctx)
+    if not tokens:
+        matches = items
+    else:
+        scored = [(_match_score(item, tokens), item) for item in items]
+        best = max((score for score, _ in scored), default=0)
+        # Prefer variants matching every word; otherwise the best partial matches.
+        threshold = 2 * len(tokens) if any(score >= 2 * len(tokens) for score, _ in scored) else best
+        matches = [item for score, item in scored if score > 0 and score >= threshold]
+    return ToolResult(
+        {"query": query, "count": len(matches),
+         "note": "count=0 means no product matched the search words; it does NOT mean out of stock.",
+         "items": [_stock_row(i) for i in matches[:MAX_LIST_ROWS]]},
+        f"Inventory lookup: {len(matches)} matching variants",
+    )
+
+
+def _catalog_overview(ctx: ToolContext, _args: dict) -> ToolResult:
+    require_permission(ctx.authority, Permission.PRODUCTS_READ)
+    products: dict[str, dict[str, Any]] = {}
+    for item in _all_inventory(ctx):
+        entry = products.setdefault(item.product_name, {
+            "product": item.product_name, "variants": [], "total_units": 0, "prices_bdt": set(),
+        })
+        entry["variants"].append(item.variant_name)
+        entry["total_units"] += item.quantity
+        if item.base_price_minor is not None:
+            entry["prices_bdt"].add(item.base_price_minor // 100)
+    rows = [
+        {**entry, "prices_bdt": sorted(entry["prices_bdt"])}
+        for entry in sorted(products.values(), key=lambda e: e["product"])
+    ]
+    return ToolResult({"product_count": len(rows), "products": rows[:MAX_LIST_ROWS]},
+                      f"Catalog: {len(rows)} products")
+
+
+def _pending_tasks(ctx: ToolContext, _args: dict) -> ToolResult:
+    tasks = ctx.need("tasks")(ctx.authority).tasks
+    return ToolResult(
+        {"count": len(tasks), "tasks": [t.model_dump() for t in tasks[:MAX_LIST_ROWS]]},
+        f"Tasks: {len(tasks)} pending or in progress",
+    )
+
+
+def _finance_today(ctx: ToolContext, _args: dict) -> ToolResult:
+    facts = ctx.need("finance_day")(ctx.authority, ctx.reference_date)
+    return ToolResult(
+        {**facts.model_dump(mode="json"),
+         "limitation": "Order-cohort view of confirmed/delivered orders; not accounting or profit."},
+        f"Finance: {ctx.reference_date.isoformat()} summary",
+    )
+
+
+def _period_days(ctx: ToolContext, args: dict) -> ToolResult:
+    try:
+        days = int(args.get("days", 7))
+    except (TypeError, ValueError):
+        days = 7
+    days = max(1, min(90, days))
+    end = ctx.reference_date
+    start = end - timedelta(days=days - 1)
+    summary = ctx.need("period")(ctx.authority, start, end)
+    return ToolResult(
+        {**summary.model_dump(mode="json"),
+         "limitation": "Receipts are recorded against order dates; opening balance and "
+                       "payment-event dates are not modeled, so this is not a full cash-flow statement."},
+        f"Period: {start.isoformat()} to {end.isoformat()}",
+    )
+
+
+def _unpaid_orders(ctx: ToolContext, _args: dict) -> ToolResult:
+    summary = ctx.need("unpaid_orders")(ctx.authority, ctx.reference_date)
+    return ToolResult(
+        {"reference_date": summary.reference_date.isoformat(),
+         "count": len(summary.orders),
+         "total_outstanding_bdt": summary.total_outstanding_bdt,
+         "orders": [o.model_dump(mode="json") for o in summary.orders[:MAX_LIST_ROWS]]},
+        f"Receivables: {len(summary.orders)} unpaid orders",
+    )
+
+
+def _inactive_customers(ctx: ToolContext, args: dict) -> ToolResult:
+    try:
+        days = max(7, min(180, int(args.get("days", 30))))
+    except (TypeError, ValueError):
+        days = 30
+    summary = ctx.need("inactive_customers")(ctx.authority, ctx.reference_date, days)
+    keys = summary.inactive_customer_keys
+    return ToolResult(
+        {"inactive_days": days, "count": len(keys), "customer_keys": keys[:MAX_LIST_ROWS]},
+        f"Customers: {len(keys)} inactive for {days}+ days",
+    )
+
+
+def _customer_timeline(ctx: ToolContext, args: dict) -> ToolResult:
+    key = str(args.get("customer_key", "")).strip()
+    timeline = ctx.need("customer_timeline")(ctx.authority, key)
+    if timeline is None:
+        return ToolResult({"found": False, "customer_key": key}, f"Memory: {key} not found")
+    return ToolResult({"found": True, **timeline.model_dump(mode="json")},
+                      f"Memory: {timeline.customer_key} timeline")
+
+
+def _propose(ctx: ToolContext, action_type: str, payload: dict) -> ToolResult:
+    try:
+        proposal = ctx.need("proposals").propose(ctx.authority, ctx.agent_id, action_type, payload)
+    except ProposalRejected as error:
+        # Let the model correct its own arguments instead of failing silently.
+        return ToolResult({"error": str(error), "fix": _FIELD_HELP[action_type]},
+                          f"Proposal: {action_type} rejected")
+    ctx.proposals.append(proposal)
+    return ToolResult(
+        {"proposal_id": str(proposal.id), "status": proposal.status,
+         "note": "Pending owner approval. Nothing has been executed, sent or published."},
+        f"Proposal: {action_type} pending approval",
+    )
+
+
+_FIELD_HELP = {
+    "create_task": "title 3-200 chars; category one of operations, growth, finance, general; "
+                   "priority one of critical, high, medium, low.",
+    "save_draft": "kind one of campaign, content, social_post, seo, ad, workflow, message; "
+                  "title 3-200 chars; body 10-8000 chars.",
+}
+_CATEGORIES = {"operations", "growth", "finance", "general"}
+_PRIORITIES = {"critical", "high", "medium", "low"}
+
+
+def _propose_task(ctx: ToolContext, args: dict) -> ToolResult:
+    category = str(args.get("category", "general")).casefold()
+    priority = str(args.get("priority", "medium")).casefold()
+    args = {**args,
+            "category": category if category in _CATEGORIES else "general",
+            "priority": priority if priority in _PRIORITIES else "medium"}
+    return _propose(ctx, "create_task", {
+        "title": str(args.get("title", ""))[:200],
+        "category": args.get("category", "general"),
+        "priority": args.get("priority", "medium"),
+    })
+
+
+def _propose_draft(ctx: ToolContext, args: dict) -> ToolResult:
+    return _propose(ctx, "save_draft", {
+        "kind": args.get("kind", "content"),
+        "title": str(args.get("title", ""))[:200],
+        "body": str(args.get("body", ""))[:8000],
+        "channel": args.get("channel") or None,
+    })
+
+
+TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
+    AgentTool("low_stock_items",
+              "List product variants at or below their low-stock level, with suggested restock units.",
+              _params(), _low_stock),
+    AgentTool("inventory_lookup",
+              "Find stock, price and location for products matching a name, variant or SKU.",
+              _params({"query": {"type": "string", "description": "Product name, variant or SKU text."}}),
+              _inventory_lookup),
+    AgentTool("catalog_overview",
+              "Summarize the product catalog: products, variants, total units and prices. "
+              "Use as context before writing marketing or content drafts.",
+              _params(), _catalog_overview),
+    AgentTool("pending_tasks", "List pending and in-progress tasks ordered by priority.",
+              _params(), _pending_tasks),
+    AgentTool("finance_today",
+              "Today's verified order-cohort finance summary: orders, revenue, receipts, "
+              "receivable and expenses in BDT.", _params(), _finance_today),
+    AgentTool("period_summary",
+              "Verified sales, receipts, receivable and expenses (by category) for the last N "
+              "days ending today. Never compute dates yourself; pass the number of days.",
+              _params({"days": {"type": "integer", "minimum": 1, "maximum": 90}}, ["days"]),
+              _period_days),
+    AgentTool("unpaid_orders",
+              "List confirmed or delivered orders that still have money to collect, "
+              "with outstanding BDT and days outstanding.", _params(), _unpaid_orders),
+    AgentTool("inactive_customers",
+              "List customer keys with no delivered purchase in the given number of days. "
+              "The business rule is 30 days: omit `days` unless the user names another number.",
+              _params({"days": {"type": "integer", "minimum": 7, "maximum": 180}}),
+              _inactive_customers),
+    AgentTool("customer_timeline",
+              "Business Memory: one customer's orders, inquiries, quotation requests and "
+              "complaints, newest first, with counts.",
+              _params({"customer_key": {"type": "string", "description": "e.g. CUST-001"}},
+                      ["customer_key"]),
+              _customer_timeline),
+    AgentTool("propose_task",
+              "Propose an internal task for owner approval. Does not create it.",
+              _params({
+                  "title": {"type": "string"},
+                  "category": {"type": "string", "enum": ["operations", "growth", "finance", "general"]},
+                  "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
+              }, ["title"]),
+              _propose_task, writes_proposal=True),
+    AgentTool("propose_draft",
+              "Propose saving a draft (campaign, content, social_post, seo, ad, workflow, "
+              "message) for owner approval. Drafts are never sent or published.",
+              _params({
+                  "kind": {"type": "string", "enum": [
+                      "campaign", "content", "social_post", "seo", "ad", "workflow", "message"]},
+                  "title": {"type": "string"},
+                  "body": {"type": "string"},
+                  "channel": {"type": "string"},
+              }, ["kind", "title", "body"]),
+              _propose_draft, writes_proposal=True),
+)}
