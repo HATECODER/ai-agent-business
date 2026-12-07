@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { AGENT_ID_PATTERN, UUID_PATTERN, parseChatBody } from "./agent-types.ts";
+import { AGENT_ID_PATTERN, UUID_PATTERN, parseChatBody, parseProfileBody } from "./agent-types.ts";
 
 const chatRoute = readFileSync(new URL("../app/api/bff/agents/[agentId]/chat/route.ts", import.meta.url), "utf8");
 const decisionRoute = readFileSync(new URL("../app/api/bff/proposals/[proposalId]/[decision]/route.ts", import.meta.url), "utf8");
@@ -74,4 +74,26 @@ test("drafts library never publishes and renders text safely", () => {
   assert.doesNotMatch(drafts, /dangerouslySetInnerHTML/);
   assert.match(drafts, /never publishes or sends/);
   assert.doesNotMatch(drafts, /Publish|Send now/);
+});
+
+const profileRoute = readFileSync(new URL("../app/api/bff/business-profile/route.ts", import.meta.url), "utf8");
+
+test("business profile body is allow-listed, single-line and bounded", () => {
+  const body = parseProfileBody({ shop_name: " Nupur\n Fashion ", channels: ["facebook", "facebook"], tone: "playful", injected: "x" });
+  assert.equal(body?.shop_name, "Nupur Fashion");
+  assert.deepEqual(body?.channels, ["facebook"]);
+  assert.equal(body?.tone, "playful");
+  assert.ok(body && !("injected" in body));
+  assert.equal(parseProfileBody({ shop_name: "N" }), null);
+  assert.equal(parseProfileBody({ shop_name: "Nupur", tone: "angry" }), null);
+  assert.equal(parseProfileBody({ shop_name: "Nupur", channels: ["tiktok"] }), null);
+  assert.equal(parseProfileBody({ shop_name: "Nupur", delivery_info: "x".repeat(301) }), null);
+  assert.equal(parseProfileBody({ shop_name: 42 }), null);
+});
+
+test("business profile save checks origin and size before forwarding", () => {
+  assert.match(profileRoute, /isTrustedMutationOrigin/);
+  assert.match(profileRoute, /MAX_BODY_CHARS/);
+  assert.match(profileRoute, /parseProfileBody/);
+  assert.match(bff, /"\/api\/v1\/business-profile", body, "Business profile unavailable.", "PUT"/);
 });

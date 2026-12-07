@@ -42,6 +42,15 @@ class AgentSpec:
     examples: tuple[str, ...] = ()
     data_needed: str = ""
 
+    @property
+    def uses_profile(self) -> bool:
+        """Drafting agents get the shop's business profile in their system prompt."""
+        return self.id in PROFILE_AGENTS
+
+
+PROFILE_AGENTS = frozenset({
+    "marketing", "social_media", "content", "campaign", "seo", "ads", "invoice_payment",
+})
 
 _READ_FINANCE = ("finance_today", "period_summary", "unpaid_orders")
 _DRAFT = ("catalog_overview", "propose_draft")

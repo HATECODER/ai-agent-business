@@ -21,6 +21,7 @@ from backend.app.ai.language import (
 from backend.app.ai.model import ChatModel, ChatRequest, ModelUnavailable
 from backend.app.ai.policy import RunLimitError, RunLimits, blocked_action
 from backend.app.authorization import AuthorizationDenied
+from backend.app.business_profile import BusinessProfile, profile_prompt
 
 LOGGER = logging.getLogger("bizpilot.agents")
 MAX_HISTORY_TURNS = 8
@@ -92,6 +93,16 @@ def clean_history(history: list[dict[str, Any]] | None) -> list[dict[str, str]]:
     return turns
 
 
+def _load_profile(context: ToolContext) -> BusinessProfile | None:
+    loader = context.services.profile
+    if loader is None:
+        return None
+    try:
+        return loader(context.authority)
+    except Exception:  # noqa: BLE001 - a missing profile must never break a chat
+        return None
+
+
 def run_agent(
     *,
     spec: AgentSpec,
@@ -114,6 +125,8 @@ def run_agent(
     system = BASE_INSTRUCTIONS.format(
         name=spec.name_en, role=spec.instructions, today=context.reference_date.isoformat()
     ) + "\n" + language_instruction(language)
+    if spec.uses_profile:
+        system += "\n" + profile_prompt(_load_profile(context))
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system},
         *clean_history(history),

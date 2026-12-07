@@ -31,27 +31,17 @@ from backend.app.ai.runtime import (
     run_agent,
 )
 from backend.app.api_auth import AuthServices, deny_request, require_tenant_authority
-from backend.app.conversations import (
-    ConversationDetail,
-    ConversationNotFound,
-    ConversationStore,
-    ConversationSummary,
-    ConversationUnavailable,
-    DatabaseConversationStore,
-)
-from backend.app.drafts import (
-    DatabaseDraftStore,
-    Draft,
-    DraftNotFound,
-    DraftsUnavailable,
-    DraftStore,
-)
 from backend.app.authorization import (
     AuthorizationDenied,
     Permission,
     TenantAuthority,
     granted_permissions,
     require_permission,
+)
+from backend.app.business_date import (  # noqa: F401 (DEMO_REFERENCE_DATE re-exported)
+    BUSINESS_TIMEZONE,
+    DEMO_REFERENCE_DATE,
+    business_date,
 )
 from backend.app.business_facts import (
     BusinessFactsUnavailable,
@@ -64,18 +54,35 @@ from backend.app.business_facts import (
     database_product_sales_reader,
     database_unpaid_order_reader,
 )
+from backend.app.business_profile import (
+    BusinessProfile,
+    BusinessProfileInput,
+    DatabaseProfileStore,
+    ProfileStore,
+    ProfileUnavailable,
+)
+from backend.app.conversations import (
+    ConversationDetail,
+    ConversationNotFound,
+    ConversationStore,
+    ConversationSummary,
+    ConversationUnavailable,
+    DatabaseConversationStore,
+)
 from backend.app.copilot import (
     CopilotAnswer,
     CopilotReader,
     UnsupportedQuestion,
     build_copilot_reader,
 )
-from backend.app.business_date import (  # noqa: F401 (DEMO_REFERENCE_DATE re-exported)
-    BUSINESS_TIMEZONE,
-    DEMO_REFERENCE_DATE,
-    business_date,
-)
 from backend.app.database import create_database_engine
+from backend.app.drafts import (
+    DatabaseDraftStore,
+    Draft,
+    DraftNotFound,
+    DraftStore,
+    DraftsUnavailable,
+)
 from backend.app.inventory import (
     InventoryPage,
     InventoryReader,
@@ -141,6 +148,11 @@ class DraftList(BaseModel):
     drafts: list[Draft]
 
 
+class ProfileView(BaseModel):
+    profile: BusinessProfile | None
+    can_edit: bool
+
+
 
 
 def _database_agent_services() -> AgentServices:
@@ -156,6 +168,7 @@ def _database_agent_services() -> AgentServices:
         product_sales=database_product_sales_reader(engine),
         customer_value=database_customer_value_reader(engine),
         proposals=DatabaseProposalStore(engine),
+        profile=DatabaseProfileStore(engine).get,
     )
 
 
@@ -182,6 +195,7 @@ def create_app(
     run_limits: RunLimits | None = None,
     conversation_store: ConversationStore | None = None,
     draft_store: DraftStore | None = None,
+    profile_store: ProfileStore | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -203,6 +217,7 @@ def create_app(
     app.state.run_counter = DailyRunCounter()
     app.state.conversation_store = conversation_store
     app.state.draft_store = draft_store
+    app.state.profile_store = profile_store
 
     @app.middleware("http")
     async def correlation_id(request: Request, call_next):
@@ -630,6 +645,50 @@ def create_app(
             deny_request(request, "draft_not_found", 404, "Draft not found.")
         except DraftsUnavailable:
             deny_request(request, "drafts_unavailable", 503, "Drafts unavailable.")
+
+    def _profiles(request: Request) -> ProfileStore:
+        store = request.app.state.profile_store
+        if store is None:
+            try:
+                store = DatabaseProfileStore(create_database_engine())
+            except RuntimeError:
+                deny_request(request, "profile_configuration", 503, "Business profile unavailable.")
+            request.app.state.profile_store = store
+        return store
+
+    def _can_edit_profile(authority: TenantAuthority) -> bool:
+        try:
+            require_permission(authority, Permission.WORKSPACE_UPDATE)
+        except AuthorizationDenied:
+            return False
+        return True
+
+    @app.get("/api/v1/business-profile", response_model=ProfileView)
+    def get_business_profile(
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> ProfileView:
+        try:
+            profile = _profiles(request).get(authority)
+        except AuthorizationDenied:
+            deny_request(request, "profile_permission_denied", 403, "Permission denied.")
+        except ProfileUnavailable:
+            deny_request(request, "profile_unavailable", 503, "Business profile unavailable.")
+        return ProfileView(profile=profile, can_edit=_can_edit_profile(authority))
+
+    @app.put("/api/v1/business-profile", response_model=ProfileView)
+    def save_business_profile(
+        body: BusinessProfileInput,
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> ProfileView:
+        try:
+            profile = _profiles(request).save(authority, body, request.state.correlation_id)
+        except AuthorizationDenied:
+            deny_request(request, "profile_permission_denied", 403, "Permission denied.")
+        except ProfileUnavailable:
+            deny_request(request, "profile_unavailable", 503, "Business profile unavailable.")
+        return ProfileView(profile=profile, can_edit=True)
 
     return app
 

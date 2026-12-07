@@ -1,5 +1,5 @@
-"""Seed synthetic agent demo data (after November facts): Business Memory interactions
-and order line items for product-level sales.
+"""Seed synthetic agent demo data (after November facts): Business Memory interactions,
+order line items for product-level sales and the demo business profile.
 
 Run after ``seed_november_demo_business_facts.py --action execute``. Uses the same
 TLS Supabase migration URL rules and removes the migration credential afterwards.
@@ -13,6 +13,7 @@ import json
 
 import psycopg
 
+from backend.app.business_profile import BusinessProfileInput
 from scripts.seed_november_demo_business_facts import (
     FIXTURE_DIR,
     SOURCE_REFERENCE,
@@ -76,6 +77,38 @@ def seed_order_items(connection: psycopg.Connection, workspace_id, version: str)
     ).fetchone()[0]
 
 
+def demo_profile() -> BusinessProfileInput:
+    raw = json.loads((FIXTURE_DIR / "business_profile.json").read_text(encoding="utf-8"))
+    return BusinessProfileInput.model_validate(raw)
+
+
+def seed_profile(connection: psycopg.Connection, workspace_id) -> str:
+    """Insert the demo profile only when the shop has none, so owner edits survive reseeding."""
+    profile = demo_profile().model_dump()
+    connection.execute(
+        """
+        INSERT INTO business_profiles (tenant_id, shop_name, tagline, tone, draft_language,
+            channels, delivery_info, payment_methods, return_policy, contact_info, hashtags)
+        VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)
+        ON CONFLICT (tenant_id) DO NOTHING
+        """,
+        (workspace_id, profile["shop_name"], profile["tagline"], profile["tone"],
+         profile["draft_language"], json.dumps(profile["channels"]), profile["delivery_info"],
+         profile["payment_methods"], profile["return_policy"], profile["contact_info"],
+         profile["hashtags"]),
+    )
+    return _profile_name(connection, workspace_id)
+
+
+def _profile_name(connection: psycopg.Connection, workspace_id) -> str:
+    row = connection.execute(
+        "SELECT shop_name FROM business_profiles WHERE tenant_id = %s", (workspace_id,),
+    ).fetchone()
+    if row is None:
+        raise RuntimeError("Business profile is missing.")
+    return row[0]
+
+
 def seed(connection: psycopg.Connection, workspace_id) -> int:
     version = json.loads((FIXTURE_DIR / "manifest.json").read_text(encoding="utf-8"))["fixture_version"]
     for row in _interactions():
@@ -119,7 +152,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.action == "execute":
                 count = seed(connection, workspace_id)
                 items = seed_order_items(connection, workspace_id, version)
+                shop = seed_profile(connection, workspace_id)
             else:
+                shop = _profile_name(connection, workspace_id)
                 count = connection.execute(
                     "SELECT COUNT(*) FROM customer_interactions WHERE tenant_id = %s", (workspace_id,),
                 ).fetchone()[0]
@@ -139,7 +174,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if remove_credential:
             _remove_migration_credential()
-    print(f"Agent demo data {args.action} completed: {count} interactions, {items} order items.")
+    print(f"Agent demo data {args.action} completed: {count} interactions, {items} order items, "
+          f"profile '{shop}'.")
     return 0
 
 

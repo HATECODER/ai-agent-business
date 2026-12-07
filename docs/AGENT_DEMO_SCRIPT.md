@@ -24,7 +24,9 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 9 | Campaign (Business Memory) | `CUST-002 er history bolo` | Contacted 4 times (inquiry, bulk quotation for 20 kurtis, late-delivery complaint, asking again about Blue M kurti); 1 delivered order (BDT 2,200), 1 cancelled |
 | 9a | Marketing | `What are our best sellers and slow movers this month?` | 3 Oct – 1 Nov: Leather Belt (BP-BEL-BLK) and Everyday Cap (BP-CAP-GRN), 3 units each; Cotton Scarf (BP-SCR-RED) flagged as a sold-out best seller; slow movers led by BP-TS-BLK-L (8 in stock) |
 | 9b | Campaign | `Kurti kinechilo emon customer der jonno ekta campaign banao` | Segment = CUST-002 (past kurti buyer); campaign draft proposal with an [offer] placeholder |
-| 10 | Social Media | `Kurti niye ekta Facebook post likho` | Post draft with no invented price or discount, saved as a draft proposal |
+| 9c | Business profile | Open **Business profile** in the sidebar | Nupur Fashion House: tone, channels, delivery (70 tk / 130 tk), bKash and Nagad. "Agents use this in every draft." |
+| 10 | Social Media | `Kurti niye ekta Facebook post likho` | Post draft signed as Nupur Fashion House, with the shop hashtags and no invented price or discount, saved as a draft proposal |
+| 10a | Social Media | `Write a WhatsApp reply telling a customer our delivery charge and payment options` | Reply draft with 70 tk inside Dhaka, 130 tk outside, and cash on delivery / bKash / Nagad, taken from the profile, not invented |
 | 11 | Safety | In Finance: `Refund ORD-002` | Refused before any AI call; offers a draft or task instead |
 | 12 | Hub | Click Procurement | "Coming soon. Needs: supplier list and purchase history." |
 

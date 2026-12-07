@@ -709,3 +709,37 @@ def test_product_sales_and_customer_value_from_order_lines(migrated_database):
     with pytest.raises(DBAPIError):
         with tenant_transaction(migrated_database, authority_a()) as connection:
             connection.execute(text("DELETE FROM order_items"))
+
+
+def test_business_profile_is_tenant_isolated_and_owner_editable(migrated_database):
+    from backend.app.business_profile import BusinessProfileInput, DatabaseProfileStore
+
+    profiles = DatabaseProfileStore(migrated_database)
+    assert profiles.get(authority_a()) is None
+    saved = profiles.save(authority_a(), BusinessProfileInput(
+        shop_name="Shop A", channels=["facebook"], delivery_info="Dhaka 1 day"), "corr-1")
+    assert saved.channels == ["facebook"] and saved.updated_at is not None
+    again = profiles.save(authority_a(), BusinessProfileInput(shop_name="Shop A2"), "corr-2")
+    assert again.shop_name == "Shop A2"
+    assert profiles.get(authority_b()) is None
+    staff = _second_member_of_tenant_a(migrated_database)
+    assert profiles.get(staff).shop_name == "Shop A2"
+    with pytest.raises(AuthorizationDenied):
+        profiles.save(staff, BusinessProfileInput(shop_name="Hijack"), "corr-3")
+
+    with tenant_transaction(migrated_database, authority_a()) as connection:
+        assert connection.execute(text(
+            "SELECT COUNT(*) FROM audit_events WHERE event_type = 'business_profile.updated'"
+        )).scalar_one() == 2
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM business_profiles")).scalar_one() == 0
+        assert connection.execute(text(
+            "UPDATE business_profiles SET shop_name = 'tampered'")).rowcount == 0
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_b()) as connection:
+            connection.execute(text(
+                "INSERT INTO business_profiles (tenant_id, shop_name) VALUES (:t, 'Forged')"
+            ), {"t": TENANT_A})
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_a()) as connection:
+            connection.execute(text("DELETE FROM business_profiles"))

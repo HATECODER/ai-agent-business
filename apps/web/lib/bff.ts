@@ -3,7 +3,7 @@ import "server-only";
 import { merchantInventoryItem, type InventoryItem } from "./inventory";
 import { getAuth0Client } from "./auth0";
 import { hasCompleteBffConfiguration, readBffConfig } from "./bff-config";
-import type { AgentCard, ChatBody, ConversationSummary, Draft } from "./agent-types";
+import type { AgentCard, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView } from "./agent-types";
 
 export interface WorkspaceSession {
   workspace_id: string;
@@ -212,7 +212,7 @@ export async function loadAgentsWorkspace(): Promise<AgentsLoad> {
   }
 }
 
-async function forwardJson(path: string, body: unknown, unavailable: string): Promise<Response> {
+async function forwardJson(path: string, body: unknown, unavailable: string, method: "POST" | "PUT" = "POST"): Promise<Response> {
   const config = readBffConfig();
   const auth0 = getAuth0Client();
   if (!auth0 || !(await auth0.getSession())) {
@@ -221,7 +221,7 @@ async function forwardJson(path: string, body: unknown, unavailable: string): Pr
   try {
     const { token } = await auth0.getAccessToken();
     const upstream = await apiFetch(path, token, config.workspaceId, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -312,4 +312,40 @@ export function forwardDraftArchive(draftId: string): Promise<Response> {
 
 export function forwardProposalDecision(proposalId: string, decision: "approve" | "reject"): Promise<Response> {
   return forwardJson(`/api/v1/proposals/${encodeURIComponent(proposalId)}/${decision}`, undefined, "Approvals unavailable.");
+}
+
+export type ProfileLoad =
+  | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; view: ProfileView };
+
+export async function loadProfileWorkspace(): Promise<ProfileLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration", workspaceName: "Merchant workspace" };
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration", workspaceName: config.workspaceName };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const { token } = await auth0.getAccessToken();
+    const [workspaceResponse, profileResponse] = await Promise.all([
+      apiFetch("/api/v1/workspace", token, config.workspaceId),
+      apiFetch("/api/v1/business-profile", token, config.workspaceId),
+    ]);
+    if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(profileResponse.status)) {
+      return { state: "denied", workspaceName: config.workspaceName };
+    }
+    if (!workspaceResponse.ok || !profileResponse.ok) return { state: "unavailable", workspaceName: config.workspaceName };
+    return {
+      state: "ready",
+      workspaceName: config.workspaceName,
+      workspace: (await workspaceResponse.json()) as WorkspaceSession,
+      view: (await profileResponse.json()) as ProfileView,
+    };
+  } catch {
+    return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}
+
+export function forwardProfileSave(body: BusinessProfileInput): Promise<Response> {
+  return forwardJson("/api/v1/business-profile", body, "Business profile unavailable.", "PUT");
 }

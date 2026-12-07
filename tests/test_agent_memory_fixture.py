@@ -40,3 +40,11 @@ def test_order_items_match_order_totals_and_catalog():
         sums[row["order_key"]] = sums.get(row["order_key"], 0) + int(row["quantity"]) * int(row["unit_price_bdt"])
     assert sums == totals
     assert len(seen) == 14
+
+
+def test_business_profile_fixture_is_valid():
+    from scripts.seed_agent_demo_data import demo_profile
+
+    profile = demo_profile()
+    assert profile.shop_name == "Nupur Fashion House"
+    assert "bKash" in profile.payment_methods and profile.channels

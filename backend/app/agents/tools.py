@@ -23,6 +23,7 @@ from backend.app.business_facts import (
     TaskReader,
     UnpaidOrderReader,
 )
+from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryReader
 
 MAX_LIST_ROWS = 25
@@ -46,6 +47,7 @@ class AgentServices:
     product_sales: ProductSalesReader | None = None
     customer_value: CustomerValueReader | None = None
     proposals: ProposalStore | None = None
+    profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
 
 @dataclass

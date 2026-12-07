@@ -87,6 +87,11 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     assert "GRANT UPDATE (title, archived, updated_at) ON conversations TO bizpilot_runtime" in sql
     assert "GRANT SELECT ON order_items TO bizpilot_runtime" in sql
     assert "line_total_minor = quantity * unit_price_minor" in sql
+    assert "CREATE TABLE business_profiles" in sql
+    assert 'ALTER TABLE "business_profiles" FORCE ROW LEVEL SECURITY' in sql
+    for suffix in ("select", "insert", "update"):
+        assert f"CREATE POLICY business_profiles_runtime_{suffix}" in sql
+    assert "GRANT SELECT, INSERT, UPDATE ON business_profiles TO bizpilot_runtime" in sql
     assert "GRANT DELETE" not in sql
 
 

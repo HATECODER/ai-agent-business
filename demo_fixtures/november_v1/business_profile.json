@@ -1,0 +1,12 @@
+{
+  "shop_name": "Nupur Fashion House",
+  "tagline": "Everyday comfort, Dhaka style",
+  "tone": "friendly",
+  "draft_language": "match",
+  "channels": ["facebook", "instagram", "whatsapp"],
+  "delivery_info": "Inside Dhaka 1-2 days (70 tk), outside Dhaka 3-5 days (130 tk)",
+  "payment_methods": "Cash on delivery, bKash, Nagad",
+  "return_policy": "Exchange within 3 days if the tag is intact",
+  "contact_info": "WhatsApp 01700-000000 (demo number)",
+  "hashtags": "#NupurFashion #DhakaFashion"
+}

@@ -129,3 +129,60 @@ export function parseChatBody(payload: unknown): ChatBody | null {
   if (typeof conversation_id === "string") body.conversation_id = conversation_id;
   return body;
 }
+
+// ── business profile ─────────────────────────────────────────────────────────
+
+export const PROFILE_TONES = ["friendly", "professional", "playful"] as const;
+export const PROFILE_LANGUAGES = ["match", "bangla", "banglish", "english"] as const;
+export const PROFILE_CHANNELS = ["facebook", "instagram", "whatsapp", "website", "daraz", "shop"] as const;
+export type ProfileTone = (typeof PROFILE_TONES)[number];
+export type ProfileLanguage = (typeof PROFILE_LANGUAGES)[number];
+export type ProfileChannel = (typeof PROFILE_CHANNELS)[number];
+
+export interface BusinessProfileInput {
+  shop_name: string;
+  tagline: string;
+  tone: ProfileTone;
+  draft_language: ProfileLanguage;
+  channels: ProfileChannel[];
+  delivery_info: string;
+  payment_methods: string;
+  return_policy: string;
+  contact_info: string;
+  hashtags: string;
+}
+
+export interface BusinessProfile extends BusinessProfileInput { updated_at: string | null; }
+
+export interface ProfileView { profile: BusinessProfile | null; can_edit: boolean; }
+
+export const PROFILE_TEXT_LIMITS = {
+  shop_name: 80, tagline: 120, delivery_info: 300, payment_methods: 200,
+  return_policy: 300, contact_info: 150, hashtags: 150,
+} as const;
+
+export function parseProfileBody(payload: unknown): BusinessProfileInput | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const raw = payload as Record<string, unknown>;
+  const text: Partial<Record<keyof typeof PROFILE_TEXT_LIMITS, string>> = {};
+  for (const [key, limit] of Object.entries(PROFILE_TEXT_LIMITS) as [keyof typeof PROFILE_TEXT_LIMITS, number][]) {
+    const value = raw[key] ?? "";
+    if (typeof value !== "string") return null;
+    const clean = value.split(/\s+/).filter(Boolean).join(" ");
+    if (clean.length > limit) return null;
+    text[key] = clean;
+  }
+  if ((text.shop_name ?? "").length < 2) return null;
+  const tone = raw.tone ?? "friendly";
+  const language = raw.draft_language ?? "match";
+  if (!PROFILE_TONES.includes(tone as ProfileTone) || !PROFILE_LANGUAGES.includes(language as ProfileLanguage)) return null;
+  const channels = raw.channels ?? [];
+  if (!Array.isArray(channels) || channels.length > PROFILE_CHANNELS.length) return null;
+  if (!channels.every(c => PROFILE_CHANNELS.includes(c as ProfileChannel))) return null;
+  return {
+    shop_name: text.shop_name ?? "", tagline: text.tagline ?? "", tone: tone as ProfileTone,
+    draft_language: language as ProfileLanguage, channels: Array.from(new Set(channels as ProfileChannel[])),
+    delivery_info: text.delivery_info ?? "", payment_methods: text.payment_methods ?? "",
+    return_policy: text.return_policy ?? "", contact_info: text.contact_info ?? "", hashtags: text.hashtags ?? "",
+  };
+}

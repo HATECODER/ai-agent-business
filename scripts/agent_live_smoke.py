@@ -45,7 +45,9 @@ from backend.app.business_facts import (
     UnpaidOrder,
     UnpaidOrderSummary,
 )
+from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryPage
+from scripts.seed_agent_demo_data import demo_profile
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "demo_fixtures" / "november_v1"
@@ -75,8 +77,10 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
     ("marketing", "Ei mashe kon product promote korbo?", ("BP-BEL-BLK|BP-CAP-GRN",), False),
     ("marketing", "What are our best sellers and slow movers this month?", ("BP-BEL-BLK", "BP-CAP-GRN", "BP-SCR-RED"), False),
     ("campaign", "Kurti kinechilo emon customer der jonno ekta campaign banao", ("CUST-002",), True),
-    ("social_media", "Kurti niye ekta Facebook post likho", (), True),
-    ("content", "Write a product description for the Cotton T-Shirt", (), True),
+    ("social_media", "Kurti niye ekta Facebook post likho", ("Nupur Fashion House",), True),
+    ("content", "Write a product description for the Cotton T-Shirt", ("Nupur",), True),
+    ("social_media", "Write a WhatsApp reply telling a customer our delivery charge and payment options",
+     ("70", "130", "bKash"), True),
     ("seo", "Amader kurti er jonno SEO keyword dao", (), False),
     ("ads", "Which product should we advertise this week?", ("BP-BEL-BLK|BP-CAP-GRN",), False),
     ("workflow", "Stock kome gele automatic task create korar workflow banao", (), True),
@@ -241,6 +245,7 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
         tasks=lambda _a: AttentionTaskSummary(tasks=[AttentionTask(**{k: t[k] for k in (
             "task_key", "title", "category", "priority", "status")}) for t in task_rows]),
         proposals=Proposals(),
+        profile=lambda _a: BusinessProfile(**demo_profile().model_dump()),
     )
 
 
@@ -279,7 +284,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"FAIL  {agent_id:<18} {message}\n      run failed: {error}\n")
             time.sleep(args.pause)
             continue
-        normalized = _normalize(reply.answer)
+        # Drafts may live in the proposal body rather than the chat answer.
+        normalized = _normalize(reply.answer + " " + " ".join(
+            json.dumps(p.payload, ensure_ascii=False) for p in reply.proposals))
         # "A|B" means either string is acceptable.
         problems = [f"missing '{text}'" for text in expected
                     if not any(_normalize(option) in normalized for option in text.split("|"))]
