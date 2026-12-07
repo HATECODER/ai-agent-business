@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -60,6 +61,7 @@ class AgentSource(BaseModel):
 
 class AgentReply(BaseModel):
     agent_id: str
+    conversation_id: UUID | None = None
     answer: str
     language: str
     mode: str

@@ -16,5 +16,5 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   try { payload = await request.json(); } catch { return Response.json({ detail: "Enter a message." }, { status: 400 }); }
   const body = parseChatBody(payload);
   if (!body) return Response.json({ detail: "Message must be between 2 and 1000 characters." }, { status: 422 });
-  return forwardAgentChat(agentId, body.message, body.history);
+  return forwardAgentChat(agentId, body);
 }

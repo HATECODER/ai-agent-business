@@ -40,6 +40,9 @@ services:
         value: gemini-3.1-flash-lite
       - key: BIZPILOT_DAILY_RUNS_PER_TENANT
         value: "200"
+      # demo = synthetic November fixtures date; switch to "today" for real merchant data.
+      - key: BIZPILOT_BUSINESS_DATE
+        value: demo
 
   - type: web
     name: bizpilot-hatecoder-staging-web

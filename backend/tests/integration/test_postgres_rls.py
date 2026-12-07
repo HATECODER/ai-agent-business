@@ -572,10 +572,82 @@ def test_agent_proposals_are_tenant_isolated_and_execute_once(migrated_database)
 def test_runtime_cannot_delete_proposals_or_write_memory(migrated_database):
     for statement in (
         "DELETE FROM action_proposals",
-        "UPDATE drafts SET body = 'tampered'",
         "INSERT INTO customer_interactions (id) VALUES (gen_random_uuid())",
         "UPDATE tasks SET status = 'completed'",
     ):
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))
+
+
+def _second_member_of_tenant_a(engine):
+    """A second active member in tenant A (a staff account) for privacy tests."""
+    identity = UUID("10000000-0000-0000-0000-0000000000a2")
+    membership = UUID("10000000-0000-0000-0000-0000000000a3")
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO identities (id, issuer, subject, display_name)
+            VALUES (:i, 'https://identity.example', 'user-a-staff', 'Staff A')
+            ON CONFLICT (id) DO NOTHING
+        """), {"i": identity})
+        connection.execute(text("""
+            INSERT INTO memberships (id, tenant_id, identity_id, role)
+            VALUES (:m, :t, :i, 'operations') ON CONFLICT (id) DO NOTHING
+        """), {"m": membership, "t": TENANT_A, "i": identity})
+    return TenantAuthority(identity_id=str(identity), membership_id=str(membership),
+                           tenant_id=str(TENANT_A), role=MerchantRole.OPERATIONS,
+                           permission_version=1)
+
+
+def test_conversations_are_private_to_each_member(migrated_database):
+    from backend.app.conversations import ConversationNotFound, DatabaseConversationStore
+
+    store = DatabaseConversationStore(migrated_database)
+    cid = store.start(authority_a(), "finance", "Ajker sales koto?")
+    store.append(authority_a(), cid, "Ajker sales koto?", "BDT 5,000.", {"mode": "ai"})
+    store.append(authority_a(), cid, "Expense?", "BDT 800.", {"mode": "ai"})
+    assert store.history(authority_a(), cid, "finance") == [
+        {"role": "user", "content": "Ajker sales koto?"},
+        {"role": "assistant", "content": "BDT 5,000."},
+        {"role": "user", "content": "Expense?"},
+        {"role": "assistant", "content": "BDT 800."},
+    ]
+    assert [c.id for c in store.list(authority_a(), "finance")] == [cid]
+
+    staff = _second_member_of_tenant_a(migrated_database)
+    assert store.list(staff, "finance") == []
+    with pytest.raises(ConversationNotFound):
+        store.get(staff, cid)
+    with pytest.raises(ConversationNotFound):
+        store.history(authority_b(), cid, "finance")
+    with pytest.raises(ConversationNotFound):
+        store.history(authority_a(), cid, "inventory")
+    # Staff cannot write into the owner's conversation either.
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, staff) as connection:
+            connection.execute(text("""
+                INSERT INTO conversation_messages (id, tenant_id, membership_id, conversation_id, role, content)
+                VALUES (gen_random_uuid(), :t, :m, :c, 'user', 'injected')
+            """), {"t": TENANT_A, "m": MEMBERSHIP_A, "c": cid})
+
+
+def test_drafts_can_be_archived_but_never_edited(migrated_database):
+    from backend.app.actions import DatabaseProposalStore
+    from backend.app.drafts import DatabaseDraftStore, DraftNotFound
+
+    proposals = DatabaseProposalStore(migrated_database)
+    proposal = proposals.propose(authority_a(), "social_media", "save_draft", {
+        "kind": "social_post", "title": "Kurti launch", "body": "New Everyday Kurti now in stock."})
+    proposals.approve(authority_a(), proposal.id, "test")
+
+    drafts = DatabaseDraftStore(migrated_database)
+    listed = drafts.list(authority_a(), None, False)
+    assert [d.title for d in listed] == ["Kurti launch"]
+    assert drafts.list(authority_b(), None, True) == []
+    with pytest.raises(DraftNotFound):
+        drafts.archive(authority_b(), listed[0].id)
+    assert drafts.archive(authority_a(), listed[0].id).status == "archived"
+    assert drafts.list(authority_a(), None, False) == []
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_a()) as connection:
+            connection.execute(text("UPDATE drafts SET body = 'tampered'"))

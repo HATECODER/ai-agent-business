@@ -2,7 +2,7 @@
 
 import { FormEvent, useState } from "react";
 
-import type { AgentCard, AgentProposal, AgentReply, ChatTurn } from "@/lib/agent-types";
+import type { AgentCard, AgentProposal, AgentReply, ChatTurn, ConversationDetail, ConversationSummary } from "@/lib/agent-types";
 import { MAX_HISTORY_TURNS, MAX_MESSAGE_CHARS, STATUS_LABELS } from "@/lib/agent-types";
 import { AppSidebar } from "./AppSidebar";
 
@@ -12,6 +12,7 @@ interface Props {
   ready: boolean;
   agent: AgentCard | null;
   canApprove: boolean;
+  conversations: ConversationSummary[];
 }
 
 interface Exchange { question: string; reply?: AgentReply; error?: string; }
@@ -68,10 +69,44 @@ function ProposalCard({ initial, canApprove }: { initial: AgentProposal; canAppr
   </div>;
 }
 
-export function AgentChat({ workspaceName, roleLabel, ready, agent, canApprove }: Props) {
+function exchangesFrom(detail: ConversationDetail): Exchange[] {
+  const items: Exchange[] = [];
+  for (const message of detail.messages) {
+    if (message.role === "user") { items.push({ question: message.content }); continue; }
+    const last = items[items.length - 1];
+    const meta = message.metadata;
+    const reply: AgentReply = {
+      agent_id: detail.agent_id, conversation_id: detail.id, answer: message.content,
+      language: meta.language ?? "English", mode: meta.mode ?? "ai",
+      reference_date: meta.reference_date ?? "", sources: meta.sources ?? [],
+      proposals: meta.proposals ?? [], limitations: [],
+    };
+    if (last && !last.reply) last.reply = reply; else items.push({ question: "", reply });
+  }
+  return items;
+}
+
+export function AgentChat({ workspaceName, roleLabel, ready, agent, canApprove, conversations }: Props) {
   const [message, setMessage] = useState("");
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [loading, setLoading] = useState(false);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [recent, setRecent] = useState<ConversationSummary[]>(conversations);
+  const [historyError, setHistoryError] = useState("");
+
+  function newChat() { setConversationId(null); setExchanges([]); setHistoryError(""); }
+
+  async function openConversation(id: string) {
+    if (loading) return;
+    setHistoryError("");
+    try {
+      const response = await fetch(`/api/bff/conversations/${id}`, { credentials: "same-origin" });
+      const payload = await response.json() as ConversationDetail | { detail?: string };
+      if (!response.ok || !("messages" in payload)) { setHistoryError("That chat could not be loaded."); return; }
+      setConversationId(payload.id);
+      setExchanges(exchangesFrom(payload));
+    } catch { setHistoryError("That chat could not be loaded."); }
+  }
 
   function history(): ChatTurn[] {
     const turns: ChatTurn[] = [];
@@ -93,9 +128,14 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, canApprove }
       const response = await fetch(`/api/bff/agents/${agent.id}/chat`, {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: question, history: history() }),
+        body: JSON.stringify(conversationId ? { message: question, conversation_id: conversationId } : { message: question, history: history() }),
       });
       const payload = await response.json() as AgentReply | { detail?: string };
+      if (response.ok && "answer" in payload && payload.conversation_id && payload.conversation_id !== conversationId) {
+        const id = payload.conversation_id;
+        setConversationId(id);
+        setRecent(items => [{ id, agent_id: payload.agent_id, title: question.slice(0, 80), updated_at: new Date().toISOString() }, ...items.filter(item => item.id !== id)]);
+      }
       setExchanges(items => items.map((item, i) => i !== index ? item
         : !response.ok || !("answer" in payload)
           ? { ...item, error: "detail" in payload && payload.detail ? payload.detail : "Agent unavailable." }
@@ -118,6 +158,14 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, canApprove }
       </header>
       {!ready && <section className="notice warning"><strong>Secure merchant session required</strong><span>Sign in and load the workspace before chatting. <a href="/auth/login">Sign in</a></span></section>}
       {agent && !agent.available && <section className="notice warning"><strong>Not available</strong><span>{agent.status === "planned" ? `Coming soon. Needs: ${agent.data_needed}` : "Your role cannot use this agent."}</span></section>}
+      <div className="chat-layout">
+      <aside className="chat-history panel" aria-label="Recent chats">
+        <button type="button" className="secondary-button" onClick={newChat} disabled={loading}>+ New chat</button>
+        <span className="eyebrow">Recent chats</span>
+        {recent.length === 0 && <p className="muted-small">Your saved chats with this agent appear here.</p>}
+        <ul>{recent.map(item => <li key={item.id}><button type="button" className={item.id === conversationId ? "active" : ""} onClick={() => openConversation(item.id)}>{item.title}</button></li>)}</ul>
+        {historyError && <p className="proposal-error" role="alert">{historyError}</p>}
+      </aside>
       <section className="chat-panel panel">
         <div className="chat-thread" aria-live="polite">
           {exchanges.length === 0 && <div className="empty-state">
@@ -126,7 +174,7 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, canApprove }
             {agent && <div className="prompt-list">{agent.examples.map(example => <button key={example} type="button" onClick={() => setMessage(example)}>{example}</button>)}</div>}
           </div>}
           {exchanges.map((item, index) => <div key={index} className="chat-exchange">
-            <div className="bubble user">{item.question}</div>
+            {item.question && <div className="bubble user">{item.question}</div>}
             {!item.reply && !item.error && <div className="bubble agent pending">Checking your business data…</div>}
             {item.error && <div className="notice error" role="alert"><strong>Answer unavailable</strong><span>{item.error}</span></div>}
             {item.reply && <div className="bubble agent">
@@ -146,6 +194,7 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, canApprove }
           <button className="primary-button" disabled={!ready || !agent?.available || loading || message.trim().length < 2}>{loading ? "Thinking…" : "Send"}</button>
         </form>
       </section>
+      </div>
     </main>
   </div>;
 }

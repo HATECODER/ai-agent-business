@@ -26,6 +26,7 @@ export interface AgentProposal {
 
 export interface AgentReply {
   agent_id: string;
+  conversation_id: string | null;
   answer: string;
   language: "English" | "Bangla" | "Banglish";
   mode: "ai" | "deterministic" | "policy";
@@ -34,6 +35,53 @@ export interface AgentReply {
   proposals: AgentProposal[];
   limitations: string[];
 }
+
+export interface ConversationSummary {
+  id: string;
+  agent_id: string;
+  title: string;
+  updated_at: string;
+}
+
+export interface StoredMessage {
+  role: "user" | "assistant";
+  content: string;
+  metadata: {
+    language?: AgentReply["language"];
+    mode?: AgentReply["mode"];
+    reference_date?: string;
+    sources?: AgentReply["sources"];
+    proposals?: AgentProposal[];
+  };
+  created_at: string;
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  messages: StoredMessage[];
+}
+
+export type DraftKind = "campaign" | "content" | "social_post" | "seo" | "ad" | "workflow" | "message";
+
+export interface Draft {
+  id: string;
+  agent_id: string;
+  kind: DraftKind;
+  title: string;
+  body: string;
+  channel: string | null;
+  status: "draft" | "archived";
+  created_at: string;
+}
+
+export const DRAFT_KIND_LABELS: Record<DraftKind, string> = {
+  campaign: "Campaign",
+  content: "Content",
+  social_post: "Social post",
+  seo: "SEO",
+  ad: "Ad copy",
+  workflow: "Workflow",
+  message: "Message",
+};
 
 export interface ChatTurn {
   role: "user" | "assistant";
@@ -57,10 +105,13 @@ export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 export const MAX_MESSAGE_CHARS = 1000;
 export const MAX_HISTORY_TURNS = 12;
 
+export interface ChatBody { message: string; history: ChatTurn[]; conversation_id?: string }
+
 /** Validate a chat request body in the BFF before it reaches the API. */
-export function parseChatBody(payload: unknown): { message: string; history: ChatTurn[] } | null {
+export function parseChatBody(payload: unknown): ChatBody | null {
   if (typeof payload !== "object" || payload === null) return null;
-  const { message, history } = payload as { message?: unknown; history?: unknown };
+  const { message, history, conversation_id } = payload as { message?: unknown; history?: unknown; conversation_id?: unknown };
+  if (conversation_id !== undefined && conversation_id !== null && (typeof conversation_id !== "string" || !UUID_PATTERN.test(conversation_id))) return null;
   if (typeof message !== "string") return null;
   const trimmed = message.trim();
   if (trimmed.length < 2 || message.length > MAX_MESSAGE_CHARS) return null;
@@ -74,5 +125,7 @@ export function parseChatBody(payload: unknown): { message: string; history: Cha
       turns.push({ role, content });
     }
   }
-  return { message: trimmed, history: turns };
+  const body: ChatBody = { message: trimmed, history: turns };
+  if (typeof conversation_id === "string") body.conversation_id = conversation_id;
+  return body;
 }

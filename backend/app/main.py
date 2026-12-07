@@ -1,6 +1,6 @@
 """Commercial API shell with managed identity and tenant authorization."""
 
-from datetime import date
+from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -31,6 +31,21 @@ from backend.app.ai.runtime import (
     run_agent,
 )
 from backend.app.api_auth import AuthServices, deny_request, require_tenant_authority
+from backend.app.conversations import (
+    ConversationDetail,
+    ConversationNotFound,
+    ConversationStore,
+    ConversationSummary,
+    ConversationUnavailable,
+    DatabaseConversationStore,
+)
+from backend.app.drafts import (
+    DatabaseDraftStore,
+    Draft,
+    DraftNotFound,
+    DraftsUnavailable,
+    DraftStore,
+)
 from backend.app.authorization import (
     AuthorizationDenied,
     Permission,
@@ -52,6 +67,11 @@ from backend.app.copilot import (
     CopilotReader,
     UnsupportedQuestion,
     build_copilot_reader,
+)
+from backend.app.business_date import (  # noqa: F401 (DEMO_REFERENCE_DATE re-exported)
+    BUSINESS_TIMEZONE,
+    DEMO_REFERENCE_DATE,
+    business_date,
 )
 from backend.app.database import create_database_engine
 from backend.app.inventory import (
@@ -92,6 +112,7 @@ class ChatTurn(BaseModel):
 class AgentChatRequest(BaseModel):
     message: str = Field(min_length=2, max_length=1000)
     history: list[ChatTurn] = Field(default_factory=list, max_length=12)
+    conversation_id: UUID | None = None
 
 
 class AgentCard(BaseModel):
@@ -110,7 +131,14 @@ class ProposalList(BaseModel):
     proposals: list[Proposal]
 
 
-DEMO_REFERENCE_DATE = date(2026, 11, 1)
+class ConversationList(BaseModel):
+    conversations: list[ConversationSummary]
+
+
+class DraftList(BaseModel):
+    drafts: list[Draft]
+
+
 
 
 def _database_agent_services() -> AgentServices:
@@ -148,6 +176,8 @@ def create_app(
     agent_model: ChatModel | None = None,
     proposal_store: ProposalStore | None = None,
     run_limits: RunLimits | None = None,
+    conversation_store: ConversationStore | None = None,
+    draft_store: DraftStore | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -167,6 +197,8 @@ def create_app(
     app.state.proposal_store = proposal_store
     app.state.run_limits = run_limits or RunLimits.from_env()
     app.state.run_counter = DailyRunCounter()
+    app.state.conversation_store = conversation_store
+    app.state.draft_store = draft_store
 
     @app.middleware("http")
     async def correlation_id(request: Request, call_next):
@@ -344,7 +376,7 @@ def create_app(
                 )
             request.app.state.copilot_reader = reader
         try:
-            return reader(authority, payload.message, DEMO_REFERENCE_DATE)
+            return reader(authority, payload.message, business_date())
         except AuthorizationDenied:
             deny_request(
                 request,
@@ -410,25 +442,65 @@ def create_app(
             deny_request(request, "agent_planned", 409, "This agent is not available yet.")
         if not can_open(authority, spec):
             deny_request(request, "agent_permission_denied", 403, "Permission denied.")
+        conversations = _conversations(request)
+        history = [turn.model_dump() for turn in payload.history]
+        conversation_id = payload.conversation_id
+        if conversations is not None and conversation_id is not None:
+            try:
+                history = conversations.history(authority, conversation_id, spec.id)
+            except ConversationNotFound:
+                deny_request(request, "conversation_not_found", 404, "Conversation not found.")
+            except ConversationUnavailable:
+                conversation_id = None
         model = _model(request)
         if model is None:
-            return _deterministic_fallback(request, spec.id, authority, payload.message)
-        limits: RunLimits = request.app.state.run_limits
+            reply = _deterministic_fallback(request, spec.id, authority, payload.message)
+        else:
+            limits: RunLimits = request.app.state.run_limits
+            try:
+                request.app.state.run_counter.reserve(
+                    authority.tenant_id, datetime.now(BUSINESS_TIMEZONE).date(), limits.daily_runs_per_tenant
+                )
+            except RunLimitError as error:
+                deny_request(request, "agent_daily_limit", 429, str(error))
+            context = build_context(authority, spec.id, business_date(), _services(request))
+            try:
+                reply = run_agent(
+                    spec=spec, message=payload.message, history=history,
+                    context=context, model=model, limits=limits,
+                )
+            except AgentRunFailed as error:
+                deny_request(request, "agent_run_failed", 502, str(error))
+        return _remember(request, conversations, authority, spec.id, conversation_id,
+                         payload.message, reply)
+
+    def _conversations(request: Request) -> ConversationStore | None:
+        store = request.app.state.conversation_store
+        if store is None and request.app.state.agent_services is None:
+            try:
+                store = DatabaseConversationStore(create_database_engine())
+            except RuntimeError:
+                return None
+            request.app.state.conversation_store = store
+        return store
+
+    def _remember(request, conversations, authority, agent_id, conversation_id,
+                  message, reply: AgentReply) -> AgentReply:
+        """Save the exchange; a storage failure never loses the answer itself."""
+        if conversations is None:
+            return reply
         try:
-            request.app.state.run_counter.reserve(
-                authority.tenant_id, DEMO_REFERENCE_DATE, limits.daily_runs_per_tenant
-            )
-        except RunLimitError as error:
-            deny_request(request, "agent_daily_limit", 429, str(error))
-        context = build_context(authority, spec.id, DEMO_REFERENCE_DATE, _services(request))
-        try:
-            return run_agent(
-                spec=spec, message=payload.message,
-                history=[turn.model_dump() for turn in payload.history],
-                context=context, model=model, limits=limits,
-            )
-        except AgentRunFailed as error:
-            deny_request(request, "agent_run_failed", 502, str(error))
+            if conversation_id is None:
+                conversation_id = conversations.start(authority, agent_id, message)
+            conversations.append(authority, conversation_id, message, reply.answer, {
+                "language": reply.language, "mode": reply.mode,
+                "reference_date": reply.reference_date.isoformat(),
+                "sources": [source.model_dump() for source in reply.sources],
+                "proposals": [proposal.model_dump(mode="json") for proposal in reply.proposals],
+            })
+        except (ConversationUnavailable, ConversationNotFound, ValueError):
+            return reply
+        return reply.model_copy(update={"conversation_id": conversation_id})
 
     def _deterministic_fallback(request, agent_id, authority, message) -> AgentReply:
         """AI off: answer the November demo question families without a model."""
@@ -476,6 +548,84 @@ def create_app(
             deny_request(request, "proposal_rejected", 409, str(error))
         except ActionUnavailable:
             deny_request(request, "approvals_unavailable", 503, "Approvals unavailable.")
+
+
+    @app.get("/api/v1/agents/{agent_id}/conversations", response_model=ConversationList)
+    def list_conversations(
+        agent_id: str,
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> ConversationList:
+        if agent_id not in AGENTS_BY_ID:
+            deny_request(request, "agent_not_found", 404, "Agent not found.")
+        store = _conversations(request)
+        if store is None:
+            return ConversationList(conversations=[])
+        try:
+            return ConversationList(conversations=store.list(authority, agent_id))
+        except AuthorizationDenied:
+            deny_request(request, "conversations_permission_denied", 403, "Permission denied.")
+        except ConversationUnavailable:
+            deny_request(request, "conversations_unavailable", 503, "Conversations unavailable.")
+
+    @app.get("/api/v1/conversations/{conversation_id}", response_model=ConversationDetail)
+    def get_conversation(
+        conversation_id: UUID,
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> ConversationDetail:
+        store = _conversations(request)
+        if store is None:
+            deny_request(request, "conversation_not_found", 404, "Conversation not found.")
+        try:
+            return store.get(authority, conversation_id)
+        except AuthorizationDenied:
+            deny_request(request, "conversations_permission_denied", 403, "Permission denied.")
+        except ConversationNotFound:
+            deny_request(request, "conversation_not_found", 404, "Conversation not found.")
+        except ConversationUnavailable:
+            deny_request(request, "conversations_unavailable", 503, "Conversations unavailable.")
+
+    def _drafts(request: Request) -> DraftStore:
+        store = request.app.state.draft_store
+        if store is None:
+            try:
+                store = DatabaseDraftStore(create_database_engine())
+            except RuntimeError:
+                deny_request(request, "drafts_configuration", 503, "Drafts unavailable.")
+            request.app.state.draft_store = store
+        return store
+
+    @app.get("/api/v1/drafts", response_model=DraftList)
+    def list_drafts(
+        request: Request,
+        kind: str | None = Query(default=None, max_length=20),
+        include_archived: bool = Query(default=False),
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> DraftList:
+        try:
+            return DraftList(drafts=_drafts(request).list(authority, kind, include_archived))
+        except AuthorizationDenied:
+            deny_request(request, "drafts_permission_denied", 403, "Permission denied.")
+        except ValueError:
+            deny_request(request, "drafts_kind_invalid", 422, "Unknown draft kind.")
+        except DraftsUnavailable:
+            deny_request(request, "drafts_unavailable", 503, "Drafts unavailable.")
+
+    @app.post("/api/v1/drafts/{draft_id}/archive", response_model=Draft)
+    def archive_draft(
+        draft_id: UUID,
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> Draft:
+        try:
+            return _drafts(request).archive(authority, draft_id)
+        except AuthorizationDenied:
+            deny_request(request, "drafts_permission_denied", 403, "Permission denied.")
+        except DraftNotFound:
+            deny_request(request, "draft_not_found", 404, "Draft not found.")
+        except DraftsUnavailable:
+            deny_request(request, "drafts_unavailable", 503, "Drafts unavailable.")
 
     return app
 

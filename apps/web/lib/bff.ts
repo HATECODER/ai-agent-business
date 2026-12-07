@@ -3,7 +3,7 @@ import "server-only";
 import { merchantInventoryItem, type InventoryItem } from "./inventory";
 import { getAuth0Client } from "./auth0";
 import { hasCompleteBffConfiguration, readBffConfig } from "./bff-config";
-import type { AgentCard, ChatTurn } from "./agent-types";
+import type { AgentCard, ChatBody, ConversationSummary, Draft } from "./agent-types";
 
 export interface WorkspaceSession {
   workspace_id: string;
@@ -235,8 +235,79 @@ async function forwardJson(path: string, body: unknown, unavailable: string): Pr
   }
 }
 
-export function forwardAgentChat(agentId: string, message: string, history: ChatTurn[]): Promise<Response> {
-  return forwardJson(`/api/v1/agents/${encodeURIComponent(agentId)}/chat`, { message, history }, "Agent unavailable.");
+export function forwardAgentChat(agentId: string, body: ChatBody): Promise<Response> {
+  return forwardJson(`/api/v1/agents/${encodeURIComponent(agentId)}/chat`, body, "Agent unavailable.");
+}
+
+async function getJson<T>(path: string): Promise<T | null> {
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0 || !(await auth0.getSession())) return null;
+  try {
+    const { token } = await auth0.getAccessToken();
+    const response = await apiFetch(path, token, config.workspaceId);
+    return response.ok ? ((await response.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Recent conversations for one agent; an empty list when unavailable. */
+export async function loadConversations(agentId: string): Promise<ConversationSummary[]> {
+  if (!hasCompleteBffConfiguration()) return [];
+  const result = await getJson<{ conversations: ConversationSummary[] }>(
+    `/api/v1/agents/${encodeURIComponent(agentId)}/conversations`,
+  );
+  return result?.conversations ?? [];
+}
+
+export async function forwardConversation(conversationId: string): Promise<Response> {
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0 || !(await auth0.getSession())) return Response.json({ detail: "Authentication required." }, { status: 401 });
+  try {
+    const { token } = await auth0.getAccessToken();
+    const upstream = await apiFetch(`/api/v1/conversations/${encodeURIComponent(conversationId)}`, token, config.workspaceId);
+    return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+  } catch {
+    return Response.json({ detail: "Conversation unavailable." }, { status: 503 });
+  }
+}
+
+export type DraftsLoad =
+  | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; drafts: Draft[] };
+
+export async function loadDraftsWorkspace(): Promise<DraftsLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration", workspaceName: "Merchant workspace" };
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration", workspaceName: config.workspaceName };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const { token } = await auth0.getAccessToken();
+    const [workspaceResponse, draftsResponse] = await Promise.all([
+      apiFetch("/api/v1/workspace", token, config.workspaceId),
+      apiFetch("/api/v1/drafts?include_archived=true", token, config.workspaceId),
+    ]);
+    if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(draftsResponse.status)) {
+      return { state: "denied", workspaceName: config.workspaceName };
+    }
+    if (!workspaceResponse.ok || !draftsResponse.ok) return { state: "unavailable", workspaceName: config.workspaceName };
+    return {
+      state: "ready",
+      workspaceName: config.workspaceName,
+      workspace: (await workspaceResponse.json()) as WorkspaceSession,
+      drafts: ((await draftsResponse.json()) as { drafts: Draft[] }).drafts,
+    };
+  } catch {
+    return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}
+
+export function forwardDraftArchive(draftId: string): Promise<Response> {
+  return forwardJson(`/api/v1/drafts/${encodeURIComponent(draftId)}/archive`, undefined, "Drafts unavailable.");
 }
 
 export function forwardProposalDecision(proposalId: string, decision: "approve" | "reject"): Promise<Response> {

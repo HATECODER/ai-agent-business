@@ -154,10 +154,24 @@ a.agent-card:hover { border-color: var(--green); transform: translateY(-2px); }
 .chat-compose { display: flex; gap: 10px; padding: 14px 22px 22px; border-top: 1px solid var(--line); }
 .chat-compose textarea { flex: 1; resize: vertical; border: 1px solid #bdc8c2; border-radius: 9px; padding: 11px; color: var(--ink); }
 
+.chat-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 8px; }
+.chat-layout .chat-panel { margin-top: 0; }
+.chat-history { padding: 16px; display: grid; gap: 10px; }
+.chat-history ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.chat-history li button { width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 8px; color: var(--ink); cursor: pointer; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-history li button:hover, .chat-history li button.active { background: var(--green-soft); }
+.muted-small { margin: 0; color: var(--muted); font-size: 13px; }
+.draft-filters { display: flex; gap: 18px; align-items: center; margin-bottom: 16px; }
+.draft-filters select { margin-left: 8px; min-height: 36px; border: 1px solid #bdc8c2; border-radius: 8px; padding: 4px 8px; }
+.draft-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+.draft-card { padding: 18px; display: grid; gap: 8px; align-content: start; }
+.draft-card h2 { margin: 4px 0 0; font-size: 18px; }
+.draft-card.archived { opacity: .6; }
+
 @media (max-width: 920px) {
   .app-shell { grid-template-columns: 1fr; }
   .sidebar { position: static; padding: 17px; gap: 16px; }
-  .sidebar nav { grid-template-columns: repeat(3, max-content); overflow-x: auto; }
+  .sidebar nav { grid-template-columns: repeat(4, max-content); overflow-x: auto; }
   .workspace-card { display: none; }
   .main-content { padding: 26px 17px 48px; }
   .panel-heading, .page-header, .source-banner { align-items: stretch; flex-direction: column; }
@@ -168,10 +182,11 @@ a.agent-card:hover { border-color: var(--green); transform: translateY(-2px); }
   .preview-summary dl { grid-template-columns: repeat(2, 1fr); }
   .copilot-grid { grid-template-columns: 1fr; }
   .chat-compose { flex-direction: column; }
+  .chat-layout { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 560px) {
-  .sidebar nav { grid-template-columns: repeat(3, minmax(100px, 1fr)); }
+  .sidebar nav { grid-template-columns: repeat(4, minmax(90px, 1fr)); }
   .metric-grid { grid-template-columns: 1fr; }
   .main-content { padding-inline: 12px; }
   .panel-heading, .import-panel { padding: 16px; }

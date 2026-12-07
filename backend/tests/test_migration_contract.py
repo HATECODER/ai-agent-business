@@ -77,6 +77,15 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
         assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
         assert f"CREATE POLICY {table}_runtime_select" in sql
     assert "GRANT SELECT ON customers, orders, expenses, tasks TO bizpilot_runtime" in sql
+    for table in ("action_proposals", "action_executions", "drafts", "customer_interactions",
+                  "conversations", "conversation_messages"):
+        assert f"CREATE TABLE {table}" in sql
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+        assert f"CREATE POLICY {table}_runtime_select" in sql
+    assert "GRANT SELECT ON customer_interactions TO bizpilot_runtime" in sql
+    assert "GRANT UPDATE (status) ON drafts TO bizpilot_runtime" in sql
+    assert "GRANT UPDATE (title, archived, updated_at) ON conversations TO bizpilot_runtime" in sql
+    assert "GRANT DELETE" not in sql
 
 
 def test_role_bootstrap_is_restricted_and_contains_no_credentials():

@@ -49,3 +49,29 @@ test("agent UI renders text safely and never holds tokens", () => {
   assert.match(chat, /nothing was sent or published/);
   assert.match(chat, /credentials: "same-origin"/);
 });
+
+const conversationRoute = readFileSync(new URL("../app/api/bff/conversations/[conversationId]/route.ts", import.meta.url), "utf8");
+const archiveRoute = readFileSync(new URL("../app/api/bff/drafts/[draftId]/archive/route.ts", import.meta.url), "utf8");
+const drafts = readFileSync(new URL("../components/DraftsLibrary.tsx", import.meta.url), "utf8");
+
+test("conversation id must be a UUID when continuing a chat", () => {
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  assert.deepEqual(parseChatBody({ message: "next one", conversation_id: id }), { message: "next one", history: [], conversation_id: id });
+  assert.deepEqual(parseChatBody({ message: "next one", conversation_id: null }), { message: "next one", history: [] });
+  assert.equal(parseChatBody({ message: "next one", conversation_id: "../other" }), null);
+  assert.equal(parseChatBody({ message: "next one", conversation_id: 42 }), null);
+});
+
+test("conversation and draft routes validate ids and keep mutations same-origin", () => {
+  assert.match(conversationRoute, /UUID_PATTERN\.test\(conversationId\)/);
+  assert.match(archiveRoute, /UUID_PATTERN\.test\(draftId\)/);
+  assert.match(archiveRoute, /isTrustedMutationOrigin/);
+  assert.match(bff, /\/api\/v1\/drafts\//);
+  assert.match(bff, /\/api\/v1\/conversations\//);
+});
+
+test("drafts library never publishes and renders text safely", () => {
+  assert.doesNotMatch(drafts, /dangerouslySetInnerHTML/);
+  assert.match(drafts, /never publishes or sends/);
+  assert.doesNotMatch(drafts, /Publish|Send now/);
+});

@@ -1,9 +1,10 @@
-type Section = "inventory" | "agents" | "copilot";
+type Section = "inventory" | "agents" | "drafts" | "copilot";
 
 interface Props { active: Section; workspaceName: string; roleLabel: string; }
 
 const LINKS: { id: Section; href: string; icon: string; label: string }[] = [
   { id: "agents", href: "/agents", icon: "A", label: "AI Agents" },
+  { id: "drafts", href: "/drafts", icon: "D", label: "Drafts" },
   { id: "inventory", href: "/inventory", icon: "I", label: "Inventory" },
   { id: "copilot", href: "/copilot", icon: "C", label: "Copilot" },
 ];
