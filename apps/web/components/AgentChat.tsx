@@ -2,7 +2,7 @@
 
 import { FormEvent, useState } from "react";
 
-import type { AgentCard, AgentProposal, AgentReply, ChatTurn, ConversationDetail, ConversationSummary } from "@/lib/agent-types";
+import type { AgentCard, AgentProposal, AgentReply, ChatTurn, ConversationDetail, ConversationSummary, ProposalAction } from "@/lib/agent-types";
 import { MAX_HISTORY_TURNS, MAX_MESSAGE_CHARS, STATUS_LABELS } from "@/lib/agent-types";
 import { AppSidebar } from "./AppSidebar";
 
@@ -11,7 +11,7 @@ interface Props {
   roleLabel: string;
   ready: boolean;
   agent: AgentCard | null;
-  canApprove: boolean;
+  approvable: ProposalAction[];
   conversations: ConversationSummary[];
 }
 
@@ -21,6 +21,15 @@ const ACTION_LABELS: Record<AgentProposal["action_type"], string> = {
   create_task: "Create task",
   save_draft: "Save draft",
   update_task: "Update task",
+  adjust_stock: "Adjust stock",
+};
+
+const STOCK_REASON_LABELS: Record<string, string> = {
+  restock_received: "Restock received",
+  customer_return: "Customer return",
+  damaged: "Damaged",
+  lost: "Lost or missing",
+  count_correction: "Stock count correction",
 };
 
 const TASK_CHANGE_LABELS: Record<string, string> = {
@@ -41,6 +50,16 @@ function proposalSummary(proposal: AgentProposal): { title: string; detail: stri
     const owner = typeof payload.assignee === "string" && payload.assignee ? payload.assignee : "Unassigned";
     return { title, detail: `Priority: ${String(payload.priority ?? "medium")} · Category: ${String(payload.category ?? "general")}
 Assignee: ${owner} · ${dueText(payload.due_date)}` };
+  }
+  if (proposal.action_type === "adjust_stock") {
+    const before = Number(payload.quantity_before ?? 0);
+    const change = Number(payload.quantity_change ?? 0);
+    return {
+      title: `${String(payload.sku ?? "Stock")}${payload.location ? ` · ${String(payload.location)}` : ""}`,
+      detail: `${STOCK_REASON_LABELS[String(payload.reason)] ?? String(payload.reason ?? "")}: ${change > 0 ? "+" : ""}${change} units
+Stock ${before} → ${before + change}${payload.note ? `
+Note: ${String(payload.note)}` : ""}`,
+    };
   }
   if (proposal.action_type === "update_task") {
     const change = String(payload.change ?? "");
@@ -80,7 +99,7 @@ function ProposalCard({ initial, canApprove }: { initial: AgentProposal; canAppr
     </div>
     <strong>{summary.title}</strong>
     <pre className="proposal-body">{summary.detail}</pre>
-    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : ""}</p>}
+    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : ""}</p>}
     {proposal.status === "rejected" && <p className="proposal-done">Rejected. Nothing was changed.</p>}
     {error && <p className="proposal-error" role="alert">{error}</p>}
     {proposal.status === "pending" && (canApprove
@@ -109,7 +128,7 @@ function exchangesFrom(detail: ConversationDetail): Exchange[] {
   return items;
 }
 
-export function AgentChat({ workspaceName, roleLabel, ready, agent, canApprove, conversations }: Props) {
+export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, conversations }: Props) {
   const [message, setMessage] = useState("");
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [loading, setLoading] = useState(false);
@@ -203,7 +222,7 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, canApprove, 
             {item.reply && <div className="bubble agent">
               <p className="answer-text">{item.reply.answer}</p>
               {item.reply.sources.length > 0 && <dl className="source-chips">{item.reply.sources.map((source, i) => <div key={`${source.label}-${i}`}><dt>Source</dt><dd>{source.value}</dd></div>)}</dl>}
-              {item.reply.proposals.map(proposal => <ProposalCard key={proposal.id} initial={proposal} canApprove={canApprove} />)}
+              {item.reply.proposals.map(proposal => <ProposalCard key={proposal.id} initial={proposal} canApprove={approvable.includes(proposal.action_type)} />)}
               <p className="answer-meta">Data date: {item.reply.reference_date} · {item.reply.language} · {item.reply.mode === "ai" ? "AI + verified tools" : item.reply.mode === "policy" ? "Safety rule" : "Deterministic"}</p>
             </div>}
           </div>)}

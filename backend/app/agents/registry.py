@@ -165,13 +165,22 @@ AGENTS: tuple[AgentSpec, ...] = (
     ),
     AgentSpec(
         "inventory", AgentGroup.OPERATIONS, "Inventory Agent", "ইনভেন্টরি এজেন্ট",
-        "Tracks stock, warns before items run out and suggests restock quantities.",
+        "Tracks stock, warns before items run out, suggests restock quantities and records "
+        "approved stock changes.",
         AgentStatus.LIVE, Permission.INVENTORY_READ,
-        ("low_stock_items", "inventory_lookup", "propose_task"),
-        "Report stock from tools. For restock, show suggested units from low_stock_items "
+        ("low_stock_items", "inventory_lookup", "propose_task", "propose_stock_adjustment",
+         "stock_history"),
+        "Report stock from tools. For low stock, start with the tool's count and "
+        "out_of_stock_count, then list every returned item with SKU and quantity. For "
+        "restock, show each item's suggested units and the tool's total_suggested_units "
         "(never your own math). Offer to create a restock review task with propose_task. "
-        "You cannot purchase stock.",
-        ("Kon product er stock kom?", "Restock plan dao", "How many Blue M kurti left?"),
+        "When the user says stock arrived, was returned, damaged, lost or counted, call "
+        "propose_stock_adjustment right away with the SKU (use counted_quantity for a "
+        "physical count; never compute the difference yourself), then state the stock "
+        "before and after approval from the tool result. Use stock_history to explain past "
+        "changes. You cannot purchase stock or change prices.",
+        ("Kon product er stock kom?", "10 ta Blue M kurti ashche, stock update koro",
+         "2 ta Black M T-shirt damage hoyeche", "How many Blue M kurti left?"),
     ),
     AgentSpec(
         "procurement", AgentGroup.OPERATIONS, "Procurement Agent", "প্রকিউরমেন্ট এজেন্ট",

@@ -13,10 +13,24 @@ export interface AgentCard {
   data_needed: string;
 }
 
+export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock";
+
+/** The permission the API requires to approve each action (mirrors backend actions.py). */
+export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
+  create_task: "approvals.operations.approve",
+  update_task: "approvals.operations.approve",
+  save_draft: "approvals.campaign_draft.approve",
+  adjust_stock: "inventory.adjust",
+};
+
+export function approvableActions(permissions: string[]): ProposalAction[] {
+  return (Object.keys(APPROVAL_PERMISSION) as ProposalAction[]).filter(a => permissions.includes(APPROVAL_PERMISSION[a]));
+}
+
 export interface AgentProposal {
   id: string;
   agent_id: string;
-  action_type: "create_task" | "save_draft" | "update_task";
+  action_type: ProposalAction;
   payload: Record<string, unknown>;
   status: "pending" | "executing" | "succeeded" | "failed" | "rejected" | "expired";
   created_at: string;

@@ -82,16 +82,54 @@ class DraftPayload(BaseModel):
     channel: str | None = Field(default=None, max_length=40)
 
 
+STOCK_REASONS = {
+    "restock_received": "Restock received",
+    "customer_return": "Customer return",
+    "damaged": "Damaged",
+    "lost": "Lost or missing",
+    "count_correction": "Stock count correction",
+}
+MAX_STOCK_CHANGE = 10_000
+
+
+class AdjustStockPayload(BaseModel):
+    """A stock change for one inventory balance, bound to the quantity seen when proposed."""
+
+    inventory_id: UUID
+    sku: str = Field(min_length=1, max_length=120)
+    location: str = Field(default="", max_length=120)
+    quantity_before: int = Field(ge=0)
+    quantity_change: int = Field(ge=-MAX_STOCK_CHANGE, le=MAX_STOCK_CHANGE)
+    reason: Literal["restock_received", "customer_return", "damaged", "lost", "count_correction"]
+    note: str = Field(default="", max_length=160)
+
+    _note = field_validator("note", mode="before")(lambda v: " ".join(str(v or "").split()))
+
+    @model_validator(mode="after")
+    def _sane_change(self) -> "AdjustStockPayload":
+        if self.quantity_change == 0:
+            raise ValueError("quantity_change cannot be 0")
+        if self.quantity_before + self.quantity_change < 0:
+            raise ValueError("stock cannot go below 0")
+        if self.reason in ("restock_received", "customer_return") and self.quantity_change < 0:
+            raise ValueError("restock and returns add stock")
+        if self.reason in ("damaged", "lost") and self.quantity_change > 0:
+            raise ValueError("damaged and lost remove stock")
+        return self
+
+
 ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "create_task": TaskPayload,
     "save_draft": DraftPayload,
     "update_task": UpdateTaskPayload,
+    "adjust_stock": AdjustStockPayload,
 }
 
 ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
     "create_task": Permission.APPROVE_OPERATIONS,
     "save_draft": Permission.APPROVE_CAMPAIGN_DRAFT,
     "update_task": Permission.APPROVE_OPERATIONS,
+    "adjust_stock": Permission.INVENTORY_ADJUST,
 }
 
 
@@ -244,10 +282,64 @@ def _execute_save_draft(connection: Connection, authority: TenantAuthority,
             "note": "Saved as a draft only. Nothing was sent or published."}
 
 
+def _execute_adjust_stock(connection: Connection, authority: TenantAuthority,
+                          proposal: Proposal) -> dict:
+    payload = AdjustStockPayload.model_validate(proposal.payload)
+    tenant = UUID(authority.tenant_id)
+    balance = connection.execute(
+        text("""
+            SELECT b.id, b.variant_id, b.location_id, b.quantity, v.sku
+            FROM inventory_balances b
+            JOIN product_variants v ON v.tenant_id = b.tenant_id AND v.id = b.variant_id
+            WHERE b.tenant_id = :t AND b.id = :id
+            FOR UPDATE OF b
+        """),
+        {"t": tenant, "id": payload.inventory_id},
+    ).mappings().one_or_none()
+    if balance is None or balance["sku"] != payload.sku:
+        raise ProposalRejected(f"Stock record for {payload.sku} was not found. Nothing was changed.")
+    if balance["quantity"] != payload.quantity_before:
+        raise ProposalRejected(
+            f"{payload.sku} stock changed from {payload.quantity_before} to {balance['quantity']} "
+            "since this was proposed. Reject it and ask the agent again. Nothing was changed."
+        )
+    after = balance["quantity"] + payload.quantity_change
+    if after < 0:
+        raise ProposalRejected("Stock cannot go below 0. Nothing was changed.")
+    connection.execute(
+        text("""
+            UPDATE inventory_balances
+            SET quantity = :after, record_version = record_version + 1,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE tenant_id = :t AND id = :id
+        """),
+        {"after": after, "t": tenant, "id": balance["id"]},
+    )
+    reason = STOCK_REASONS[payload.reason] + (f": {payload.note}" if payload.note else "")
+    connection.execute(
+        text("""
+            INSERT INTO inventory_movements (id, tenant_id, balance_id, variant_id, location_id,
+                actor_type, membership_id, quantity_before, quantity_delta, quantity_after,
+                reason, source_kind, source_reference, source_version, idempotency_key)
+            VALUES (:id, :t, :b, :v, :l, 'member', :m, :before, :delta, :after,
+                :reason, 'manual', 'bizpilot-agent', :version, :key)
+        """),
+        {"id": uuid4(), "t": tenant, "b": balance["id"], "v": balance["variant_id"],
+         "l": balance["location_id"], "m": UUID(authority.membership_id),
+         "before": balance["quantity"], "delta": payload.quantity_change, "after": after,
+         "reason": reason[:200], "version": str(proposal.id),
+         "key": f"proposal:{proposal.id}"},
+    )
+    return {"sku": payload.sku, "quantity_before": balance["quantity"],
+            "quantity_change": payload.quantity_change, "quantity_after": after,
+            "reason": reason[:200]}
+
+
 EXECUTORS: dict[str, Executor] = {
     "create_task": _execute_create_task,
     "save_draft": _execute_save_draft,
     "update_task": _execute_update_task,
+    "adjust_stock": _execute_adjust_stock,
 }
 
 

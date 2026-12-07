@@ -786,3 +786,62 @@ def test_approved_task_updates_change_only_open_tasks_in_own_tenant(migrated_dat
                           {"task_key": key, "change": "reassign", "assignee": "Mallory"})
     with pytest.raises(ProposalRejected):
         store.approve(authority_b(), other.id, "corr-4")
+
+
+def test_approved_stock_adjustment_updates_balance_and_appends_movement(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.business_facts import database_stock_history_reader
+
+    store = DatabaseProposalStore(migrated_database)
+    restock = {"inventory_id": str(BALANCE_A), "sku": "A-SHIRT-M", "quantity_before": 3,
+               "quantity_change": 10, "reason": "restock_received", "note": "Invoice 42"}
+    proposal = store.propose(authority_a(), "inventory", "adjust_stock", restock)
+    with pytest.raises(ProposalRejected):
+        store.approve(authority_b(), proposal.id, "corr-b")
+    result = store.approve(authority_a(), proposal.id, "corr-1").result
+    assert result["quantity_before"] == 3 and result["quantity_after"] == 13
+
+    with tenant_transaction(migrated_database, authority_a()) as connection:
+        balance = connection.execute(text(
+            "SELECT quantity, record_version FROM inventory_balances WHERE id = :id"),
+            {"id": BALANCE_A}).mappings().one()
+        movement = connection.execute(text(
+            "SELECT quantity_before, quantity_delta, quantity_after, actor_type, membership_id, "
+            "reason, idempotency_key FROM inventory_movements WHERE balance_id = :id"),
+            {"id": BALANCE_A}).mappings().one()
+    assert balance["quantity"] == 13 and balance["record_version"] == 2
+    assert (movement["quantity_before"], movement["quantity_delta"], movement["quantity_after"]) == (3, 10, 13)
+    assert movement["actor_type"] == "member" and movement["membership_id"] == MEMBERSHIP_A
+    assert movement["reason"] == "Restock received: Invoice 42"
+    assert movement["idempotency_key"] == f"proposal:{proposal.id}"
+
+    history = database_stock_history_reader(migrated_database)(authority_a(), "a-shirt-m", 10)
+    assert [(m.quantity_change, m.via_agent) for m in history] == [(10, True)]
+    assert database_stock_history_reader(migrated_database)(authority_b(), "A-SHIRT-M", 10) == []
+
+    # A proposal made against stale stock is refused at approval; nothing changes.
+    stale = store.propose(authority_a(), "inventory", "adjust_stock",
+                          {**restock, "quantity_change": 2, "note": "late"})
+    with pytest.raises(ProposalRejected, match="changed from 3 to 13"):
+        store.approve(authority_a(), stale.id, "corr-2")
+
+    # Tenant B cannot adjust tenant A's balance even with its id.
+    forged = store.propose(authority_b(), "inventory", "adjust_stock",
+                           {**restock, "quantity_before": 13, "quantity_change": -13,
+                            "reason": "lost"})
+    with pytest.raises(ProposalRejected, match="not found"):
+        store.approve(authority_b(), forged.id, "corr-3")
+
+    for statement in (
+        "UPDATE inventory_balances SET low_stock_threshold = 0",
+        "UPDATE inventory_movements SET quantity_delta = 1",
+        "DELETE FROM inventory_movements",
+        "DELETE FROM inventory_balances",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))
+    with tenant_transaction(migrated_database, authority_a()) as connection:
+        assert connection.execute(text(
+            "SELECT quantity FROM inventory_balances WHERE id = :id"), {"id": BALANCE_A}
+        ).scalar_one() == 13

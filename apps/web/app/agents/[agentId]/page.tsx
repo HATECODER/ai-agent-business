@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 
 import { AgentChat } from "@/components/AgentChat";
-import { AGENT_ID_PATTERN } from "@/lib/agent-types";
+import { AGENT_ID_PATTERN, approvableActions } from "@/lib/agent-types";
 import { loadAgentsWorkspace, loadConversations } from "@/lib/bff";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +20,6 @@ export default async function AgentPage({ params }: { params: Promise<{ agentId:
     ready={ready}
     agent={agent ?? null}
     conversations={conversations}
-    canApprove={ready && result.workspace.permissions.some(p => p.startsWith("approvals.") && p.endsWith(".approve"))}
+    approvable={ready ? approvableActions(result.workspace.permissions) : []}
   />;
 }

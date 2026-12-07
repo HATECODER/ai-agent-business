@@ -103,7 +103,7 @@ def model_from_environment() -> ChatModel | None:
         if not key:
             return None
         return OpenAICompatibleModel(
-            key, os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite").strip(), GEMINI_BASE_URL
+            key, os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(), GEMINI_BASE_URL
         )
     if mode == "openai":
         key = os.getenv("OPENAI_API_KEY", "").strip()

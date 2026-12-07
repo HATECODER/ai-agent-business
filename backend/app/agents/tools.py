@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
-from backend.app.actions import Proposal, ProposalRejected, ProposalStore
+from backend.app.actions import STOCK_REASONS, Proposal, ProposalRejected, ProposalStore
 from backend.app.authorization import Permission, TenantAuthority, require_permission
 from backend.app.business_facts import (
     CustomerTimelineReader,
@@ -20,6 +20,7 @@ from backend.app.business_facts import (
     InactiveCustomerReader,
     PeriodReader,
     ProductSalesReader,
+    StockHistoryReader,
     TaskReader,
     UnpaidOrderReader,
 )
@@ -46,6 +47,7 @@ class AgentServices:
     tasks: TaskReader | None = None
     product_sales: ProductSalesReader | None = None
     customer_value: CustomerValueReader | None = None
+    stock_history: StockHistoryReader | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -311,6 +313,9 @@ _FIELD_HELP = {
     "create_task": "title 3-200 chars; category one of operations, growth, finance, general; "
                    "priority one of critical, high, medium, low; assignee 2-80 chars or omit; "
                    "due_in_days 0-90 or omit.",
+    "adjust_stock": "product is a SKU like BP-KUR-BLU-M; reason one of restock_received, "
+                    "customer_return, damaged, lost, count_correction; quantity_change is "
+                    "+added/-removed units, or counted_quantity for a physical count.",
     "update_task": "task_key must be an open task from pending_tasks; change one of complete, "
                    "start, reassign (needs assignee), reschedule (needs due_in_days 0-90). "
                    "complete/start take no assignee or due date.",
@@ -352,6 +357,86 @@ def _due_date(ctx: ToolContext, args: dict) -> date | None:
 
 
 _CHANGES = {"complete", "start", "reassign", "reschedule"}
+
+
+def _find_variant(ctx: ToolContext, query: str) -> tuple[InventoryItem | None, list[InventoryItem]]:
+    """One exact SKU, or the single best product match; otherwise the candidates."""
+    items = _all_inventory(ctx)
+    exact = [i for i in items if i.sku.casefold() == query.strip().casefold()]
+    if len(exact) == 1:
+        return exact[0], exact
+    tokens = _tokens(query)
+    if not tokens:
+        return None, []
+    scored = [(_match_score(item, tokens), item) for item in items]
+    full = [item for score, item in scored if score >= 2 * len(tokens)]
+    if len(full) == 1:
+        return full[0], full
+    best = max((score for score, _ in scored), default=0)
+    return None, full or [item for score, item in scored if best and score == best]
+
+
+def _int_arg(args: dict, name: str) -> int | None:
+    value = args.get(name)
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _propose_stock_adjustment(ctx: ToolContext, args: dict) -> ToolResult:
+    reason = str(args.get("reason", "")).casefold()
+    if reason not in STOCK_REASONS:
+        return ToolResult({"error": "Unknown reason.", "fix": _FIELD_HELP["adjust_stock"]},
+                          "Proposal: adjust_stock rejected")
+    item, candidates = _find_variant(ctx, str(args.get("product", "")))
+    if item is None:
+        return ToolResult(
+            {"error": "Name exactly one variant (SKU) to adjust.",
+             "candidates": [_stock_row(i) for i in candidates[:MAX_LIST_ROWS]]},
+            "Proposal: adjust_stock needs one SKU",
+        )
+    change, counted = _int_arg(args, "quantity_change"), _int_arg(args, "counted_quantity")
+    if counted is not None and change is None:
+        # Server-side arithmetic: a physical count becomes a delta from the current stock.
+        change = counted - item.quantity
+        if change == 0:
+            return ToolResult({"sku": item.sku, "quantity": item.quantity,
+                               "note": "The count matches the recorded stock; no change needed."},
+                              f"Stock: {item.sku} already {item.quantity}")
+    if change is None:
+        return ToolResult({"error": "Give quantity_change or counted_quantity.",
+                           "fix": _FIELD_HELP["adjust_stock"]}, "Proposal: adjust_stock rejected")
+    if reason in ("damaged", "lost") and change > 0:
+        change = -change  # "5 damaged" means remove 5
+    payload = {
+        "inventory_id": str(item.inventory_id), "sku": item.sku, "location": item.location_name,
+        "quantity_before": item.quantity, "quantity_change": change, "reason": reason,
+        "note": str(args.get("note") or "")[:160],
+    }
+    result = _propose(ctx, "adjust_stock", payload)
+    if "proposal_id" in result.data:
+        result.data.update({"sku": item.sku, "quantity_before": item.quantity,
+                            "quantity_after_if_approved": item.quantity + change})
+    return result
+
+
+def _stock_history(ctx: ToolContext, args: dict) -> ToolResult:
+    item, candidates = _find_variant(ctx, str(args.get("product", "")))
+    if item is None:
+        return ToolResult({"error": "Name exactly one variant (SKU).",
+                           "candidates": [i.sku for i in candidates[:MAX_LIST_ROWS]]},
+                          "Stock history: needs one SKU")
+    moves = ctx.need("stock_history")(ctx.authority, item.sku, 10)
+    return ToolResult(
+        {"sku": item.sku, "current_quantity": item.quantity, "count": len(moves),
+         "movements": [m.model_dump(mode="json") for m in moves],
+         "note": "Only changes recorded in BizPilot appear here; imported snapshots are not "
+                 "movements."},
+        f"Stock history: {item.sku}, {len(moves)} movements",
+    )
 
 
 def _propose_task_update(ctx: ToolContext, args: dict) -> ToolResult:
@@ -483,6 +568,24 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
                                   "description": "0 = today, 1 = tomorrow. Never compute dates yourself."},
               }, ["title"]),
               _propose_task, writes_proposal=True),
+    AgentTool("propose_stock_adjustment",
+              "Propose a stock change for one variant for approval: restock received, customer "
+              "return, damaged, lost, or a physical count. Stock changes only after approval.",
+              _params({
+                  "product": {"type": "string", "description": "SKU (best) or product + variant words"},
+                  "reason": {"type": "string", "enum": sorted(STOCK_REASONS)},
+                  "quantity_change": {"type": "integer", "minimum": -10000, "maximum": 10000,
+                                      "description": "Units added (+) or removed (-)"},
+                  "counted_quantity": {"type": "integer", "minimum": 0, "maximum": 100000,
+                                       "description": "For count_correction: units physically counted"},
+                  "note": {"type": "string", "description": "Short note, e.g. supplier or invoice"},
+              }, ["product", "reason"]),
+              _propose_stock_adjustment, writes_proposal=True),
+    AgentTool("stock_history",
+              "Recent recorded stock changes for one variant (who/why/when, newest first).",
+              _params({"product": {"type": "string", "description": "SKU or product + variant"}},
+                      ["product"]),
+              _stock_history),
     AgentTool("propose_task_update",
               "Propose a change to an open task for approval: complete, start, reassign to a "
               "person, or reschedule. Does not change it until approved.",

@@ -16,6 +16,8 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 1 | Hub | (show the page) | Three groups, status badges, "Changes without approval: 0" |
 | 2 | Inventory | `Kon product er stock kom?` | Banglish answer: 7 low-stock variants, 2 out of stock (BP-KUR-BLU-M, BP-SCR-RED); source chip "Inventory: 7 low-stock variants" |
 | 3 | Inventory | `Restock plan dao, ar ekta review task banao` | 39 suggested units in total; one **Create task** proposal card. Approve it. |
+| 3a | Inventory | `10 ta Blue M kurti ashche, stock update koro` | An **Adjust stock** card: "BP-KUR-BLU-M · Restock received: +10 units, Stock 0 → 10". Approve it, then open **Inventory**: Blue M kurti shows 10. |
+| 3b | Inventory | `We counted the Black L T-shirts: only 6 left` | Card shows −2 (8 → 6): BizPilot did the subtraction, not the AI. Reject it to show nothing changes without approval. |
 | 4 | Task Manager | `What tasks need attention?` | TASK-001 … TASK-004, plus the new `AGT-…` task from step 3 |
 | 4a | Task Manager | `Ajke ki ki kaj baki ache? Kar kache?` | 1 overdue (TASK-002, Nusrat, due 30 Oct), 1 due today (TASK-001, Rahim), unassigned tasks named |
 | 4b | Task Manager | `TASK-001 done hoye geche` | An **Update task** card: "TASK-001 · Confirm dispatch list → Mark as completed". Approve it; asking again no longer lists TASK-001. |

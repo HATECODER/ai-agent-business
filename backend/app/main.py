@@ -52,6 +52,7 @@ from backend.app.business_facts import (
     database_inactive_customer_reader,
     database_period_reader,
     database_product_sales_reader,
+    database_stock_history_reader,
     database_unpaid_order_reader,
 )
 from backend.app.business_profile import (
@@ -167,6 +168,7 @@ def _database_agent_services() -> AgentServices:
         tasks=database_attention_task_reader(engine),
         product_sales=database_product_sales_reader(engine),
         customer_value=database_customer_value_reader(engine),
+        stock_history=database_stock_history_reader(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )

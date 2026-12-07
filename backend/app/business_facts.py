@@ -1,7 +1,7 @@
 """Deterministic tenant-scoped facts for the November merchant demonstration."""
 
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -576,5 +576,48 @@ def database_customer_value_reader(engine: Engine) -> CustomerValueReader:
                 for r in rows
             ],
         )
+
+    return read
+
+
+class StockMovement(BaseModel):
+    occurred_at: datetime
+    sku: str
+    location: str
+    quantity_before: int
+    quantity_change: int
+    quantity_after: int
+    reason: str
+    via_agent: bool
+
+
+StockHistoryReader = Callable[[TenantAuthority, str, int], list[StockMovement]]
+
+
+def database_stock_history_reader(engine: Engine) -> StockHistoryReader:
+    """Recent recorded stock movements for one SKU, newest first."""
+
+    def read(authority: TenantAuthority, sku: str, limit: int) -> list[StockMovement]:
+        require_permission(authority, Permission.INVENTORY_READ)
+        try:
+            with tenant_transaction(engine, authority) as connection:
+                rows = connection.execute(
+                    text("""
+                        SELECT m.occurred_at, v.sku, l.name AS location,
+                            m.quantity_before, m.quantity_delta AS quantity_change,
+                            m.quantity_after, m.reason,
+                            COALESCE(m.source_reference = 'bizpilot-agent', false) AS via_agent
+                        FROM inventory_movements m
+                        JOIN product_variants v ON v.tenant_id = m.tenant_id AND v.id = m.variant_id
+                        JOIN locations l ON l.tenant_id = m.tenant_id AND l.id = m.location_id
+                        WHERE m.tenant_id = :t AND upper(v.sku) = upper(:sku)
+                        ORDER BY m.occurred_at DESC, m.id
+                        LIMIT :limit
+                    """),
+                    {"t": UUID(authority.tenant_id), "sku": sku, "limit": max(1, min(limit, 20))},
+                ).mappings().all()
+        except (SQLAlchemyError, ValueError) as error:
+            raise BusinessFactsUnavailable("Stock history unavailable.") from error
+        return [StockMovement.model_validate(dict(row)) for row in rows]
 
     return read

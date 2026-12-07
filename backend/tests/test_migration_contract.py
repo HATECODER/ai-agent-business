@@ -96,6 +96,12 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     assert ("GRANT UPDATE (status, assignee, due_date, completed_at, updated_at) "
             "ON tasks TO bizpilot_runtime") in sql
     assert "'create_task', 'save_draft', 'update_task'" in sql
+    assert "'create_task', 'save_draft', 'update_task', 'adjust_stock'" in sql
+    assert "CREATE POLICY inventory_balances_runtime_update" in sql
+    assert ("GRANT UPDATE (quantity, record_version, updated_at) ON inventory_balances "
+            "TO bizpilot_runtime") in sql
+    assert "CREATE POLICY inventory_movements_runtime_insert" in sql
+    assert "GRANT INSERT ON inventory_movements TO bizpilot_runtime" in sql
     assert "GRANT DELETE" not in sql
 
 

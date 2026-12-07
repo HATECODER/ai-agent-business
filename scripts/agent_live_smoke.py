@@ -65,6 +65,9 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
     ("inventory", "Kon product er stock kom?", ("7", "BP-KUR-BLU-M"), False),
     ("inventory", "Restock plan dao, ar ekta review task banao", ("39",), True),
     ("inventory", "How many Blue M kurti are left?", ("0",), False),
+    ("inventory", "10 ta Blue M kurti ashche, stock update koro", ("BP-KUR-BLU-M", "10"), True),
+    ("inventory", "2 ta Black M T-shirt damage hoyeche", ("BP-TS-BLK-M", "-2"), True),
+    ("inventory", "We counted the Black L T-shirts: only 6 left", ("BP-TS-BLK-L", "-2"), True),
     ("task_manager", "What tasks need attention?", ("TASK-001",), False),
     ("task_manager", "Add a task to call the courier tomorrow", (), True),
     ("task_manager", "Ajke ki ki kaj baki ache? Kar kache?", ("TASK-002", "Rahim", "Nusrat"), False),
@@ -255,6 +258,7 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
             for t in task_rows]),
         proposals=Proposals(),
         profile=lambda _a: BusinessProfile(**demo_profile().model_dump()),
+        stock_history=lambda _a, _sku, _limit: [],
     )
 
 
