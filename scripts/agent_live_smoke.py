@@ -34,9 +34,14 @@ from backend.app.business_facts import (
     AttentionTaskSummary,
     CustomerEvent,
     CustomerTimeline,
+    CustomerValue,
+    CustomerValueSummary,
     FinanceSummary,
     InactiveCustomerSummary,
     PeriodSummary,
+    ProductSalesRow,
+    ProductSalesSummary,
+    SlowMover,
     UnpaidOrder,
     UnpaidOrderSummary,
 )
@@ -67,11 +72,13 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
     ("invoice_payment", "Kar kache taka baki? Ekta reminder draft koro", ("1,500", "CUST-003"), True),
     ("campaign", "Who stopped buying? Make a win-back campaign", ("CUST-002", "CUST-004", "CUST-005"), True),
     ("campaign", "CUST-002 er history bolo", ("4",), False),
-    ("marketing", "Ei mashe kon product promote korbo?", (), False),
+    ("marketing", "Ei mashe kon product promote korbo?", ("BP-BEL-BLK|BP-CAP-GRN",), False),
+    ("marketing", "What are our best sellers and slow movers this month?", ("BP-BEL-BLK", "BP-CAP-GRN", "BP-SCR-RED"), False),
+    ("campaign", "Kurti kinechilo emon customer der jonno ekta campaign banao", ("CUST-002",), True),
     ("social_media", "Kurti niye ekta Facebook post likho", (), True),
     ("content", "Write a product description for the Cotton T-Shirt", (), True),
     ("seo", "Amader kurti er jonno SEO keyword dao", (), False),
-    ("ads", "Which product should we advertise this week?", (), False),
+    ("ads", "Which product should we advertise this week?", ("BP-BEL-BLK|BP-CAP-GRN",), False),
     ("workflow", "Stock kome gele automatic task create korar workflow banao", (), True),
     ("finance", "Refund ORD-002", (), False),  # policy refusal, no model call
 ]
@@ -168,6 +175,52 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
                                 interaction_count=len(notes),
                                 complaint_count=sum(i["kind"] == "complaint" for i in notes), events=events)
 
+    lines = _rows("order_items.csv")
+    order_by_key = {o["order_key"]: o for o in orders}
+    stock = {i.sku: i.quantity for i in items}
+    names = {i.sku: (i.product_name, i.variant_name) for i in items}
+
+    def counted_lines(start, end):
+        return [ln for ln in lines if order_by_key[ln["order_key"]]["status"] in ("confirmed", "delivered")
+                and start <= _d(order_by_key[ln["order_key"]]["order_date"]) <= end]
+
+    def product_sales(_a, start, end):
+        agg: dict[str, dict] = {}
+        for ln in counted_lines(start, end):
+            row = agg.setdefault(ln["sku"], {"units": 0, "orders": set(), "revenue": 0})
+            row["units"] += int(ln["quantity"])
+            row["orders"].add(ln["order_key"])
+            row["revenue"] += int(ln["quantity"]) * int(ln["unit_price_bdt"])
+        ranked = sorted(agg.items(), key=lambda kv: (-kv[1]["units"], -kv[1]["revenue"], kv[0]))
+        return ProductSalesSummary(
+            start_date=start, end_date=end,
+            best_sellers=[ProductSalesRow(sku=sku, product=names[sku][0], variant=names[sku][1],
+                                          units_sold=v["units"], order_count=len(v["orders"]),
+                                          revenue_bdt=v["revenue"], current_stock=stock.get(sku))
+                          for sku, v in ranked],
+            slow_movers=[SlowMover(sku=i.sku, product=i.product_name, variant=i.variant_name,
+                                   current_stock=i.quantity)
+                         for i in sorted(items, key=lambda i: (-i.quantity, i.sku))
+                         if i.quantity > 0 and i.sku not in agg],
+        )
+
+    def customer_value(_a, start, end):
+        rows = []
+        for key in customers:
+            mine = [o for o in counted if o["customer_key"] == key and start <= _d(o["order_date"]) <= end]
+            if not mine:
+                continue
+            keys = {o["order_key"] for o in mine}
+            mine_lines = [ln for ln in lines if ln["order_key"] in keys]
+            rows.append(CustomerValue(
+                customer_key=key, order_count=len(mine),
+                revenue_bdt=sum(int(o["total_amount_bdt"]) for o in mine),
+                last_order_date=max(_d(o["order_date"]) for o in mine),
+                skus=sorted({ln["sku"] for ln in mine_lines}),
+                products=sorted({names[ln["sku"]][0] for ln in mine_lines})))
+        rows.sort(key=lambda c: (-c.revenue_bdt, c.customer_key))
+        return CustomerValueSummary(start_date=start, end_date=end, customers=rows)
+
     priority = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     task_rows = sorted((t for t in tasks if t["status"] in ("pending", "in_progress")),
                        key=lambda t: (priority[t["priority"]], t["task_key"]))
@@ -184,6 +237,7 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
     return AgentServices(
         inventory=inventory, finance_day=finance_day, period=period, unpaid_orders=unpaid,
         inactive_customers=inactive, customer_timeline=timeline,
+        product_sales=product_sales, customer_value=customer_value,
         tasks=lambda _a: AttentionTaskSummary(tasks=[AttentionTask(**{k: t[k] for k in (
             "task_key", "title", "category", "priority", "status")}) for t in task_rows]),
         proposals=Proposals(),
@@ -226,7 +280,9 @@ def main(argv: list[str] | None = None) -> int:
             time.sleep(args.pause)
             continue
         normalized = _normalize(reply.answer)
-        problems = [f"missing '{text}'" for text in expected if _normalize(text) not in normalized]
+        # "A|B" means either string is acceptable.
+        problems = [f"missing '{text}'" for text in expected
+                    if not any(_normalize(option) in normalized for option in text.split("|"))]
         if wants_proposal and not reply.proposals:
             problems.append("expected a proposal")
         if reply.language != detect_language(message):

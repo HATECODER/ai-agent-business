@@ -15,9 +15,11 @@ from backend.app.actions import Proposal, ProposalRejected, ProposalStore
 from backend.app.authorization import Permission, TenantAuthority, require_permission
 from backend.app.business_facts import (
     CustomerTimelineReader,
+    CustomerValueReader,
     FinanceReader,
     InactiveCustomerReader,
     PeriodReader,
+    ProductSalesReader,
     TaskReader,
     UnpaidOrderReader,
 )
@@ -41,6 +43,8 @@ class AgentServices:
     inactive_customers: InactiveCustomerReader | None = None
     customer_timeline: CustomerTimelineReader | None = None
     tasks: TaskReader | None = None
+    product_sales: ProductSalesReader | None = None
+    customer_value: CustomerValueReader | None = None
     proposals: ProposalStore | None = None
 
 
@@ -302,6 +306,52 @@ def _propose_draft(ctx: ToolContext, args: dict) -> ToolResult:
     })
 
 
+def _days(args: dict, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(high, int(args.get("days", default))))
+    except (TypeError, ValueError):
+        return default
+
+
+def _product_sales(ctx: ToolContext, args: dict) -> ToolResult:
+    days = _days(args, 30, 7, 180)
+    end = ctx.reference_date
+    start = end - timedelta(days=days - 1)
+    summary = ctx.need("product_sales")(ctx.authority, start, end)
+    data = summary.model_dump(mode="json")
+    data["rule"] = ("Best sellers = units from confirmed/delivered orders in the window; "
+                    "slow movers = in stock with zero sales in the window.")
+    data["sold_out_best_sellers"] = [r["sku"] for r in data["best_sellers"] if r["current_stock"] == 0]
+    return ToolResult(
+        data,
+        f"Product sales: {len(summary.best_sellers)} sellers, {len(summary.slow_movers)} slow movers "
+        f"({start.isoformat()} to {end.isoformat()})",
+    )
+
+
+def _customer_segments(ctx: ToolContext, args: dict) -> ToolResult:
+    days = _days(args, 90, 7, 365)
+    end = ctx.reference_date
+    start = end - timedelta(days=days - 1)
+    customers = ctx.need("customer_value")(ctx.authority, start, end).customers
+    query = str(args.get("product_query", "")).strip()
+    tokens = _tokens(query)
+    if tokens:
+        customers = [
+            c for c in customers
+            if all(token in " ".join(c.products + c.skus).casefold() for token in tokens)
+        ]
+    rows = [c.model_dump(mode="json") for c in customers[:MAX_LIST_ROWS]]
+    return ToolResult(
+        {"window_days": days, "product_query": query or None, "count": len(customers),
+         "ranked_by": "confirmed/delivered revenue in the window, highest first",
+         "customers": rows},
+        f"Segments: {len(customers)} customers"
+        + (f" who bought '{query}'" if query else " ranked by value")
+        + f" ({days} days)",
+    )
+
+
 TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
     AgentTool("low_stock_items",
               "List product variants at or below their low-stock level, with suggested restock units.",
@@ -357,4 +407,15 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
                   "channel": {"type": "string"},
               }, ["kind", "title", "body"]),
               _propose_draft, writes_proposal=True),
+    AgentTool("product_sales",
+              "Best-selling products (units, orders, revenue, current stock) and slow movers "
+              "(in stock, no sales) for the last N days ending today. Default 30 days.",
+              _params({"days": {"type": "integer", "minimum": 7, "maximum": 180}}),
+              _product_sales),
+    AgentTool("customer_segments",
+              "Customers ranked by purchase value over the last N days (default 90), with the "
+              "products they bought. Pass product_query to keep only buyers of that product.",
+              _params({"days": {"type": "integer", "minimum": 7, "maximum": 365},
+                       "product_query": {"type": "string", "description": "e.g. kurti, belt, BP-CAP-GRN"}}),
+              _customer_segments),
 )}

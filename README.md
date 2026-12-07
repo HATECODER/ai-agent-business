@@ -141,10 +141,11 @@ The commercial platform runs 18 business agents (Growth, Operations, Finance & P
 - **API:** `GET /api/v1/agents`, `POST /api/v1/agents/{id}/chat`, `GET /api/v1/proposals`, `POST /api/v1/proposals/{id}/approve|reject`.
 - **Web:** `/agents` (hub) and `/agents/{id}` (chat with approval cards).
 - **Configuration:** set `BIZPILOT_AI_MODE=gemini` and `GEMINI_API_KEY` on the API service. With AI off, the chat falls back to the deterministic November copilot answers.
+- **Product-level sales:** `order_items` (migration 0008) feeds the `product_sales` tool (best sellers, slow movers, sold-out best sellers) and the `customer_segments` tool (customers ranked by value, or buyers of a product). Marketing, Campaign, Ads, Content and Social Media use them.
 - **Business date:** `BIZPILOT_BUSINESS_DATE` is `demo` (2026-11-01, matches the fixtures), `today` (Asia/Dhaka) or `YYYY-MM-DD`. The model never picks the date.
 - **Conversations:** each chat is saved privately per member (migration 0007). The server, not the browser, supplies the history when a chat continues.
 - **Drafts library:** `/drafts` lists approved drafts with copy and archive. Nothing is ever published or sent.
-- **Business Memory demo data:** after the November seed, run `python -m scripts.seed_agent_memory_demo --action execute`.
+- **Agent demo data** (Business Memory interactions and order line items): after the November seed, run `python -m scripts.seed_agent_demo_data --action execute`.
 
 Tests use temporary databases and make no OpenAI API calls. The launcher installs the tested dependency lock, gives each run a fresh temporary directory inside `.venv`, and disables pytest's cache. This avoids both an inaccessible Windows system temp directory and permission problems left by an earlier test run.
 

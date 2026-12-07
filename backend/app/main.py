@@ -57,9 +57,11 @@ from backend.app.business_facts import (
     BusinessFactsUnavailable,
     database_attention_task_reader,
     database_customer_timeline_reader,
+    database_customer_value_reader,
     database_finance_reader,
     database_inactive_customer_reader,
     database_period_reader,
+    database_product_sales_reader,
     database_unpaid_order_reader,
 )
 from backend.app.copilot import (
@@ -151,6 +153,8 @@ def _database_agent_services() -> AgentServices:
         inactive_customers=database_inactive_customer_reader(engine),
         customer_timeline=database_customer_timeline_reader(engine),
         tasks=database_attention_task_reader(engine),
+        product_sales=database_product_sales_reader(engine),
+        customer_value=database_customer_value_reader(engine),
         proposals=DatabaseProposalStore(engine),
     )
 

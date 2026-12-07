@@ -52,17 +52,19 @@ AGENTS: tuple[AgentSpec, ...] = (
         "marketing", AgentGroup.GROWTH, "Marketing Agent", "মার্কেটিং এজেন্ট",
         "Finds who to target and what to promote from sales, stock and customer data.",
         AgentStatus.LIVE, Permission.CUSTOMER_SEGMENTS_READ,
-        ("catalog_overview", "low_stock_items", "inactive_customers", "period_summary",
-         "customer_timeline", "propose_draft"),
-        "Recommend marketing focus using verified data: which products have stock to push, "
-        "which customers are inactive, recent sales. Separate facts from suggestions. "
-        "Offer to save a campaign plan as a draft.",
+        ("product_sales", "customer_segments", "catalog_overview", "low_stock_items",
+         "inactive_customers", "period_summary", "customer_timeline", "propose_draft"),
+        "Recommend marketing focus from verified data. Use product_sales for best sellers "
+        "(promote if stock allows; warn when a best seller is sold out) and slow movers "
+        "(candidates for a push), and customer_segments for who to target. Separate facts "
+        "from suggestions. Offer to save a campaign plan as a draft.",
         ("Ei mashe kon product promote korbo?", "Who should we target this week?"),
     ),
     AgentSpec(
         "social_media", AgentGroup.GROWTH, "Social Media Agent", "সোশ্যাল মিডিয়া এজেন্ট",
         "Writes Facebook and Instagram post drafts about in-stock products.",
-        AgentStatus.DRAFTING, Permission.CAMPAIGNS_DRAFT, _DRAFT + ("inventory_lookup",),
+        AgentStatus.DRAFTING, Permission.CAMPAIGNS_DRAFT, _DRAFT + ("inventory_lookup", "product_sales"),
+        "Prefer featuring best sellers that are in stock (product_sales). "
         "Write short, friendly social posts for Bangladeshi shoppers about products that are "
         "in stock. Never mention a price or offer that the tools did not return. Save posts "
         "with propose_draft kind=social_post.",
@@ -71,7 +73,8 @@ AGENTS: tuple[AgentSpec, ...] = (
     AgentSpec(
         "content", AgentGroup.GROWTH, "Content Agent", "কনটেন্ট এজেন্ট",
         "Drafts product descriptions, blog posts and customer messages.",
-        AgentStatus.DRAFTING, Permission.CAMPAIGNS_DRAFT, _DRAFT + ("inventory_lookup",),
+        AgentStatus.DRAFTING, Permission.CAMPAIGNS_DRAFT, _DRAFT + ("inventory_lookup", "product_sales"),
+        "Use product_sales to know which products are popular when the user asks what to write about. "
         "Write clear product descriptions and short articles using catalog facts only. "
         "Save with propose_draft kind=content.",
         ("Cotton T-Shirt er description likho", "Write a product description in Bangla"),
@@ -80,9 +83,14 @@ AGENTS: tuple[AgentSpec, ...] = (
         "campaign", AgentGroup.GROWTH, "Campaign Agent", "ক্যাম্পেইন এজেন্ট",
         "Builds re-engagement campaign drafts for inactive or high-value customers.",
         AgentStatus.LIVE, Permission.CUSTOMER_SEGMENTS_READ,
-        ("inactive_customers", "customer_timeline", "catalog_overview", "propose_draft"),
+        ("inactive_customers", "customer_segments", "product_sales", "customer_timeline",
+         "catalog_overview", "propose_draft"),
         "Call inactive_customers (30-day rule unless the user gives another number of days), "
         "state the window, and name every customer key it returns in your answer. "
+        "For high-value or product-based audiences use customer_segments (e.g. product_query "
+        "'kurti' for past kurti buyers) and name every customer key in the segment. "
+        "When asked about one customer's history, call customer_timeline and state the counts it "
+        "returns (orders, interactions, complaints) before the details. "
         "Check customer_timeline for each when it helps tailor the message. Draft ONE campaign "
         "covering the whole segment (audience, message, channel) and save it with propose_draft "
         "kind=campaign. Campaigns are drafts only; never claim anything was sent.",
@@ -102,8 +110,10 @@ AGENTS: tuple[AgentSpec, ...] = (
         "ads", AgentGroup.GROWTH, "Ads Optimization Agent", "অ্যাড অপ্টিমাইজেশন এজেন্ট",
         "Drafts ad copy and suggests which products to advertise based on stock and sales.",
         AgentStatus.DRAFTING, Permission.CAMPAIGNS_DRAFT,
-        _DRAFT + ("low_stock_items", "period_summary"),
-        "Suggest which products are worth advertising (enough stock, recent sales) and draft "
+        _DRAFT + ("product_sales", "low_stock_items", "period_summary"),
+        "Use product_sales: advertise best sellers that still have stock, or slow movers with "
+        "plenty of stock; never advertise items with 0 stock. Name each product you recommend "
+        "with its SKU and the facts behind it (units sold, current stock). Draft "
         "ad copy. You cannot see ad-account spend or results and cannot change budgets; "
         "say so clearly. Save copy with propose_draft kind=ad.",
         ("Kon product e ad deya uchit?",),

@@ -24,3 +24,19 @@ def test_interactions_fixture_matches_migration_constraints():
         assert datetime.fromisoformat(row["occurred_at"]).tzinfo is not None
     # The Business Memory demo story: CUST-002 contacted 4 times and is asking again.
     assert sum(row["customer_key"] == "CUST-002" for row in rows) == 4
+
+
+def test_order_items_match_order_totals_and_catalog():
+    skus = {row["sku"] for row in _rows("inventory.csv")}
+    totals = {row["order_key"]: int(row["total_amount_bdt"]) for row in _rows("orders.csv")}
+    sums: dict[str, int] = {}
+    seen = set()
+    for row in _rows("order_items.csv"):
+        assert row["sku"] in skus
+        assert int(row["quantity"]) > 0 and int(row["unit_price_bdt"]) > 0
+        key = (row["order_key"], row["line_no"])
+        assert key not in seen
+        seen.add(key)
+        sums[row["order_key"]] = sums.get(row["order_key"], 0) + int(row["quantity"]) * int(row["unit_price_bdt"])
+    assert sums == totals
+    assert len(seen) == 14

@@ -24,7 +24,7 @@ Working rule: one todo at a time. After each todo I post a summary (what changed
 |---|---|---|---|---|
 | 1 | Ship and verify the current build | All 13 working agents | Commit the branch; run against live Gemini (local or staging); fix tool-choice and language problems found; RLS tests in CI | Done (2026-12-07) |
 | 2 | Platform basics | All | Configurable business date (demo date or real today); saved conversations table; Drafts library page (list, copy, archive) | Done (2026-12-07) |
-| 3 | Product-level sales | Marketing, Ads, Campaign, Content | `order_items` table plus a best-sellers / slow-movers reader; campaign segments by product and customer value | Not started |
+| 3 | Product-level sales | Marketing, Ads, Campaign, Content | `order_items` table plus a best-sellers / slow-movers reader; campaign segments by product and customer value | Done (2026-12-07) |
 | 4 | Business profile (brand voice) | Social Media, Content, SEO, Ads | `business_profile` (shop name, tone, channels, delivery and payment info) used by drafting agents; finish the Growth group | Not started |
 | 5 | Tasks that move | Task Manager, Employee Assistant | Task assignee and due date; proposals to complete or reassign a task | Not started |
 | 6 | Stock adjustments | Inventory | Approved stock-adjust proposal writing `inventory_movements` (checkpoint C09) | Not started |

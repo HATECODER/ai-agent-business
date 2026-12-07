@@ -382,3 +382,197 @@ def database_customer_timeline_reader(engine: Engine) -> CustomerTimelineReader:
         )
 
     return read
+
+
+class ProductSalesRow(BaseModel):
+    sku: str
+    product: str
+    variant: str
+    units_sold: int
+    order_count: int
+    revenue_bdt: int | None  # hidden for roles without finance or segment access
+    current_stock: int | None
+
+
+class SlowMover(BaseModel):
+    sku: str
+    product: str
+    variant: str
+    current_stock: int
+
+
+class ProductSalesSummary(BaseModel):
+    start_date: date
+    end_date: date
+    best_sellers: list[ProductSalesRow]
+    slow_movers: list[SlowMover]
+
+
+class CustomerValue(BaseModel):
+    customer_key: str
+    order_count: int
+    revenue_bdt: int
+    last_order_date: date
+    skus: list[str]
+    products: list[str]
+
+
+class CustomerValueSummary(BaseModel):
+    start_date: date
+    end_date: date
+    customers: list[CustomerValue]
+
+
+ProductSalesReader = Callable[[TenantAuthority, date, date], ProductSalesSummary]
+CustomerValueReader = Callable[[TenantAuthority, date, date], CustomerValueSummary]
+
+
+def _may_see_revenue(authority: TenantAuthority) -> bool:
+    from backend.app.authorization import AuthorizationDenied
+
+    for permission in (Permission.FINANCE_SUMMARY_READ, Permission.CUSTOMER_SEGMENTS_READ):
+        try:
+            require_permission(authority, permission)
+            return True
+        except AuthorizationDenied:
+            continue
+    return False
+
+
+def database_product_sales_reader(engine: Engine) -> ProductSalesReader:
+    """Units and revenue per variant from confirmed/delivered order lines, plus slow movers."""
+
+    def read(authority: TenantAuthority, start: date, end: date) -> ProductSalesSummary:
+        require_permission(authority, Permission.PRODUCTS_READ)
+        if end < start or (end - start).days > MAX_PERIOD_DAYS:
+            raise ValueError("Date range is invalid.")
+        params = {"tenant_id": UUID(authority.tenant_id), "start": start, "end": end}
+        try:
+            with tenant_transaction(engine, authority) as connection:
+                sold = connection.execute(
+                    text("""
+                        WITH stock AS (
+                            SELECT variant.sku, SUM(balance.quantity) AS quantity
+                            FROM inventory_balances AS balance
+                            JOIN product_variants AS variant
+                              ON variant.tenant_id = balance.tenant_id AND variant.id = balance.variant_id
+                            WHERE balance.tenant_id = :tenant_id
+                            GROUP BY variant.sku
+                        )
+                        SELECT item.sku, MIN(item.product_name) AS product,
+                               MIN(item.variant_name) AS variant,
+                               SUM(item.quantity) AS units, COUNT(DISTINCT item.order_id) AS orders,
+                               SUM(item.line_total_minor) AS revenue, MIN(stock.quantity) AS stock
+                        FROM order_items AS item
+                        JOIN orders AS o ON o.tenant_id = item.tenant_id AND o.id = item.order_id
+                        LEFT JOIN stock ON stock.sku = item.sku
+                        WHERE item.tenant_id = :tenant_id
+                          AND o.status IN ('confirmed', 'delivered')
+                          AND o.order_date BETWEEN :start AND :end
+                        GROUP BY item.sku
+                        ORDER BY units DESC, revenue DESC, item.sku
+                        LIMIT 25
+                    """),
+                    params,
+                ).mappings().all()
+                slow = connection.execute(
+                    text("""
+                        SELECT variant.sku, product.name AS product, variant.name AS variant,
+                               SUM(balance.quantity) AS stock
+                        FROM inventory_balances AS balance
+                        JOIN product_variants AS variant
+                          ON variant.tenant_id = balance.tenant_id AND variant.id = balance.variant_id
+                        JOIN products AS product
+                          ON product.tenant_id = variant.tenant_id AND product.id = variant.product_id
+                        WHERE balance.tenant_id = :tenant_id AND product.active AND variant.active
+                          AND NOT EXISTS (
+                              SELECT 1 FROM order_items AS item
+                              JOIN orders AS o ON o.tenant_id = item.tenant_id AND o.id = item.order_id
+                              WHERE item.tenant_id = :tenant_id AND item.sku = variant.sku
+                                AND o.status IN ('confirmed', 'delivered')
+                                AND o.order_date BETWEEN :start AND :end
+                          )
+                        GROUP BY variant.sku, product.name, variant.name
+                        HAVING SUM(balance.quantity) > 0
+                        ORDER BY SUM(balance.quantity) DESC, variant.sku
+                        LIMIT 25
+                    """),
+                    params,
+                ).mappings().all()
+        except (SQLAlchemyError, ValueError) as error:
+            raise BusinessFactsUnavailable("Product sales unavailable.") from error
+        show_revenue = _may_see_revenue(authority)
+        return ProductSalesSummary(
+            start_date=start,
+            end_date=end,
+            best_sellers=[
+                ProductSalesRow(
+                    sku=str(r["sku"]), product=str(r["product"]), variant=str(r["variant"]),
+                    units_sold=int(r["units"]), order_count=int(r["orders"]),
+                    revenue_bdt=int(r["revenue"]) // 100 if show_revenue else None,
+                    current_stock=int(r["stock"]) if r["stock"] is not None else None,
+                )
+                for r in sold
+            ],
+            slow_movers=[
+                SlowMover(sku=str(r["sku"]), product=str(r["product"]), variant=str(r["variant"]),
+                          current_stock=int(r["stock"]))
+                for r in slow
+            ],
+        )
+
+    return read
+
+
+def database_customer_value_reader(engine: Engine) -> CustomerValueReader:
+    """Customers ranked by confirmed/delivered revenue, with what they bought (keys only)."""
+
+    def read(authority: TenantAuthority, start: date, end: date) -> CustomerValueSummary:
+        require_permission(authority, Permission.CUSTOMER_SEGMENTS_READ)
+        if end < start or (end - start).days > MAX_PERIOD_DAYS:
+            raise ValueError("Date range is invalid.")
+        try:
+            with tenant_transaction(engine, authority) as connection:
+                rows = connection.execute(
+                    text("""
+                        SELECT c.customer_key, COUNT(DISTINCT o.id) AS orders,
+                               SUM(o.total_amount_minor) AS revenue, MAX(o.order_date) AS last_order,
+                               ARRAY(SELECT DISTINCT item.sku FROM order_items AS item
+                                     JOIN orders AS o2 ON o2.tenant_id = item.tenant_id AND o2.id = item.order_id
+                                     WHERE item.tenant_id = :tenant_id AND o2.customer_id = c.id
+                                       AND o2.status IN ('confirmed', 'delivered')
+                                       AND o2.order_date BETWEEN :start AND :end
+                                     ORDER BY item.sku) AS skus,
+                               ARRAY(SELECT DISTINCT item.product_name FROM order_items AS item
+                                     JOIN orders AS o2 ON o2.tenant_id = item.tenant_id AND o2.id = item.order_id
+                                     WHERE item.tenant_id = :tenant_id AND o2.customer_id = c.id
+                                       AND o2.status IN ('confirmed', 'delivered')
+                                       AND o2.order_date BETWEEN :start AND :end
+                                     ORDER BY item.product_name) AS products
+                        FROM customers AS c
+                        JOIN orders AS o ON o.tenant_id = c.tenant_id AND o.customer_id = c.id
+                        WHERE c.tenant_id = :tenant_id
+                          AND o.status IN ('confirmed', 'delivered')
+                          AND o.order_date BETWEEN :start AND :end
+                        GROUP BY c.id, c.customer_key
+                        ORDER BY revenue DESC, c.customer_key
+                        LIMIT 50
+                    """),
+                    {"tenant_id": UUID(authority.tenant_id), "start": start, "end": end},
+                ).mappings().all()
+        except (SQLAlchemyError, ValueError) as error:
+            raise BusinessFactsUnavailable("Customer segments unavailable.") from error
+        return CustomerValueSummary(
+            start_date=start,
+            end_date=end,
+            customers=[
+                CustomerValue(
+                    customer_key=str(r["customer_key"]), order_count=int(r["orders"]),
+                    revenue_bdt=int(r["revenue"]) // 100, last_order_date=r["last_order"],
+                    skus=list(r["skus"]), products=list(r["products"]),
+                )
+                for r in rows
+            ],
+        )
+
+    return read

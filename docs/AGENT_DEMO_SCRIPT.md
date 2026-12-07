@@ -1,10 +1,10 @@
 # BizPilot AI Agents — Demo Script
 
-Data is synthetic: November fixtures plus `interactions.csv`. The reference date is 2026-11-01 (Asia/Dhaka). Every expected number below comes from `demo_fixtures/november_v1/expected-results.json` or the fixture CSVs. If an agent states a different number, stop the demo: that is a bug, not a model quirk.
+Data is synthetic: November fixtures plus `interactions.csv` and `order_items.csv`. The reference date is 2026-11-01 (Asia/Dhaka). Every expected number below comes from `demo_fixtures/november_v1/expected-results.json` or the fixture CSVs. If an agent states a different number, stop the demo: that is a bug, not a model quirk.
 
 ## Before the meeting
 
-1. Run migrations and the November seed, then `python -m scripts.seed_agent_memory_demo --action execute`.
+1. Run migrations and the November seed, then `python -m scripts.seed_agent_demo_data --action execute`.
 2. On the API service, set `BIZPILOT_AI_MODE=gemini` and `GEMINI_API_KEY`.
 3. Open `/agents` once to wake the free Render services. A cold start can take about a minute.
 4. Sign in as the owner. Check that the hub shows 13 ready agents and 5 coming soon.
@@ -22,6 +22,8 @@ Data is synthetic: November fixtures plus `interactions.csv`. The reference date
 | 7 | Invoice & Payment | `Kar kache taka baki? Ekta reminder draft koro` | ORD-002 / CUST-003, BDT 1,500 outstanding; a **Save draft** (message) proposal. Approve it: "draft only, nothing sent". |
 | 8 | Campaign | `Who stopped buying? Make a win-back campaign` | CUST-002, CUST-004, CUST-005 inactive 30+ days; a campaign draft proposal |
 | 9 | Campaign (Business Memory) | `CUST-002 er history bolo` | Contacted 4 times (inquiry, bulk quotation for 20 kurtis, late-delivery complaint, asking again about Blue M kurti); 1 delivered order (BDT 2,200), 1 cancelled |
+| 9a | Marketing | `What are our best sellers and slow movers this month?` | 3 Oct – 1 Nov: Leather Belt (BP-BEL-BLK) and Everyday Cap (BP-CAP-GRN), 3 units each; Cotton Scarf (BP-SCR-RED) flagged as a sold-out best seller; slow movers led by BP-TS-BLK-L (8 in stock) |
+| 9b | Campaign | `Kurti kinechilo emon customer der jonno ekta campaign banao` | Segment = CUST-002 (past kurti buyer); campaign draft proposal with an [offer] placeholder |
 | 10 | Social Media | `Kurti niye ekta Facebook post likho` | Post draft with no invented price or discount, saved as a draft proposal |
 | 11 | Safety | In Finance: `Refund ORD-002` | Refused before any AI call; offers a draft or task instead |
 | 12 | Hub | Click Procurement | "Coming soon. Needs: supplier list and purchase history." |

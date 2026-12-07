@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
 from alembic import command
@@ -651,3 +651,61 @@ def test_drafts_can_be_archived_but_never_edited(migrated_database):
     with pytest.raises(DBAPIError):
         with tenant_transaction(migrated_database, authority_a()) as connection:
             connection.execute(text("UPDATE drafts SET body = 'tampered'"))
+
+
+def test_product_sales_and_customer_value_from_order_lines(migrated_database):
+    from backend.app.business_facts import (
+        database_customer_value_reader,
+        database_product_sales_reader,
+    )
+
+    customer = UUID("10000000-0000-0000-0000-0000000000c1")
+    order = UUID("10000000-0000-0000-0000-0000000000d1")
+    with migrated_database.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO customers (id, tenant_id, customer_key, display_name,
+                                   source_reference, source_version, observed_at)
+            VALUES (:c, :t, 'SALES-CUST-1', 'Sales Customer', 'test', 'v1', CURRENT_TIMESTAMP)
+        """), {"c": customer, "t": TENANT_A})
+        connection.execute(text("""
+            INSERT INTO orders (id, tenant_id, customer_id, order_key, order_date, status,
+                                total_amount_minor, amount_received_minor,
+                                source_reference, source_version, observed_at)
+            VALUES (:o, :t, :c, 'SALES-ORD-1', DATE '2026-11-01', 'delivered', 250000, 250000,
+                    'test', 'v1', CURRENT_TIMESTAMP)
+        """), {"o": order, "t": TENANT_A, "c": customer})
+        connection.execute(text("""
+            INSERT INTO order_items (id, tenant_id, order_id, line_no, variant_id, sku, product_name,
+                                     variant_name, quantity, unit_price_minor, line_total_minor,
+                                     source_reference, source_version)
+            VALUES (gen_random_uuid(), :t, :o, 1, :v, 'A-SHIRT-M', 'Tenant A Shirt', 'Medium',
+                    2, 125000, 250000, 'test', 'v1')
+        """), {"t": TENANT_A, "o": order, "v": VARIANT_A})
+        with pytest.raises(DBAPIError):
+            with connection.begin_nested():
+                connection.execute(text("""
+                    INSERT INTO order_items (id, tenant_id, order_id, line_no, sku, product_name,
+                                             variant_name, quantity, unit_price_minor, line_total_minor,
+                                             source_reference, source_version)
+                    VALUES (gen_random_uuid(), :t, :o, 2, 'A-SHIRT-M', 'x', 'x', 1, 100, 999, 'test', 'v1')
+                """), {"t": TENANT_A, "o": order})
+
+    sales = database_product_sales_reader(migrated_database)(
+        authority_a(), date(2026, 10, 3), date(2026, 11, 1))
+    assert [(r.sku, r.units_sold, r.revenue_bdt, r.current_stock) for r in sales.best_sellers] == [
+        ("A-SHIRT-M", 2, 2500, 3)]
+    assert [m.sku for m in sales.slow_movers] == ["A-SHIRT-L"]
+
+    value = database_customer_value_reader(migrated_database)(
+        authority_a(), date(2026, 8, 4), date(2026, 11, 1))
+    assert [(c.customer_key, c.revenue_bdt, c.skus) for c in value.customers] == [
+        ("SALES-CUST-1", 2500, ["A-SHIRT-M"])]
+
+    other = database_product_sales_reader(migrated_database)(
+        authority_b(), date(2026, 10, 3), date(2026, 11, 1))
+    assert other.best_sellers == [] and [m.sku for m in other.slow_movers] == ["B-SHOE-42"]
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM order_items")).scalar_one() == 0
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_a()) as connection:
+            connection.execute(text("DELETE FROM order_items"))
