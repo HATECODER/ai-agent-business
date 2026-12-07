@@ -9,11 +9,11 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -36,10 +36,43 @@ class ProposalRejected(ValueError):
     """A proposal request or decision is invalid; the message is safe to show."""
 
 
+def _clean_name(value: str | None) -> str | None:
+    if value is None:
+        return None
+    value = " ".join(value.split())
+    return value or None
+
+
 class TaskPayload(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     category: Literal["operations", "growth", "finance", "general"] = "general"
     priority: Literal["critical", "high", "medium", "low"] = "medium"
+    assignee: str | None = Field(default=None, min_length=2, max_length=80)
+    due_date: date | None = None
+
+    _assignee = field_validator("assignee", mode="before")(_clean_name)
+
+
+class UpdateTaskPayload(BaseModel):
+    """An approved change to an existing open task: never its title, key or category."""
+
+    task_key: str = Field(min_length=3, max_length=120, pattern=r"^[A-Za-z0-9-]+$")
+    change: Literal["complete", "start", "reassign", "reschedule"]
+    task_title: str = Field(default="", max_length=200)
+    assignee: str | None = Field(default=None, min_length=2, max_length=80)
+    due_date: date | None = None
+
+    _assignee = field_validator("assignee", mode="before")(_clean_name)
+
+    @model_validator(mode="after")
+    def _fields_match_change(self) -> "UpdateTaskPayload":
+        if self.change == "reassign" and self.assignee is None:
+            raise ValueError("reassign needs an assignee")
+        if self.change == "reschedule" and self.due_date is None:
+            raise ValueError("reschedule needs a due date")
+        if self.change in ("complete", "start") and (self.assignee or self.due_date):
+            raise ValueError("complete and start change only the status")
+        return self
 
 
 class DraftPayload(BaseModel):
@@ -52,11 +85,13 @@ class DraftPayload(BaseModel):
 ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "create_task": TaskPayload,
     "save_draft": DraftPayload,
+    "update_task": UpdateTaskPayload,
 }
 
 ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
     "create_task": Permission.APPROVE_OPERATIONS,
     "save_draft": Permission.APPROVE_CAMPAIGN_DRAFT,
+    "update_task": Permission.APPROVE_OPERATIONS,
 }
 
 
@@ -84,7 +119,7 @@ def validate_payload(action_type: str, payload: dict) -> dict:
     if model is None:
         raise ProposalRejected("Unsupported action.")
     try:
-        return model.model_validate(payload).model_dump()
+        return model.model_validate(payload).model_dump(mode="json")
     except ValidationError as error:
         raise ProposalRejected("The proposed action has invalid fields.") from error
 
@@ -139,17 +174,54 @@ def _execute_create_task(connection: Connection, authority: TenantAuthority,
     connection.execute(
         text("""
             INSERT INTO tasks (id, tenant_id, task_key, title, category, priority, status,
-                source_reference, source_version, observed_at)
+                assignee, due_date, source_reference, source_version, observed_at)
             VALUES (:id, :tenant_id, :task_key, :title, :category, :priority, 'pending',
-                'bizpilot-agent', :version, CURRENT_TIMESTAMP)
+                :assignee, :due_date, 'bizpilot-agent', :version, CURRENT_TIMESTAMP)
         """),
         {
             "id": uuid4(), "tenant_id": UUID(authority.tenant_id), "task_key": task_key,
             "title": payload.title, "category": payload.category,
-            "priority": payload.priority, "version": str(proposal.id),
+            "priority": payload.priority, "assignee": payload.assignee,
+            "due_date": payload.due_date, "version": str(proposal.id),
         },
     )
-    return {"task_key": task_key, "title": payload.title}
+    result = {"task_key": task_key, "title": payload.title}
+    if payload.assignee:
+        result["assignee"] = payload.assignee
+    if payload.due_date:
+        result["due_date"] = payload.due_date.isoformat()
+    return result
+
+
+_TASK_CHANGES = {
+    "complete": "status = 'completed', completed_at = CURRENT_TIMESTAMP",
+    "start": "status = 'in_progress'",
+    "reassign": "assignee = :assignee",
+    "reschedule": "due_date = :due_date",
+}
+
+
+def _execute_update_task(connection: Connection, authority: TenantAuthority,
+                         proposal: Proposal) -> dict:
+    payload = UpdateTaskPayload.model_validate(proposal.payload)
+    # The SET clause comes only from the fixed _TASK_CHANGES map, never from input.
+    row = connection.execute(
+        text(
+            "UPDATE tasks SET " + _TASK_CHANGES[payload.change]  # nosec B608
+            + ", updated_at = CURRENT_TIMESTAMP "
+            "WHERE tenant_id = :t AND task_key = :k AND status IN ('pending', 'in_progress') "
+            "RETURNING task_key, title, status, assignee, due_date"
+        ),
+        {"t": UUID(authority.tenant_id), "k": payload.task_key,
+         "assignee": payload.assignee, "due_date": payload.due_date},
+    ).mappings().one_or_none()
+    if row is None:
+        raise ProposalRejected(
+            f"Task {payload.task_key} was not found or is already completed. Nothing was changed."
+        )
+    return {"task_key": row["task_key"], "title": row["title"], "status": row["status"],
+            "assignee": row["assignee"],
+            "due_date": row["due_date"].isoformat() if row["due_date"] else None}
 
 
 def _execute_save_draft(connection: Connection, authority: TenantAuthority,
@@ -175,6 +247,7 @@ def _execute_save_draft(connection: Connection, authority: TenantAuthority,
 EXECUTORS: dict[str, Executor] = {
     "create_task": _execute_create_task,
     "save_draft": _execute_save_draft,
+    "update_task": _execute_update_task,
 }
 
 

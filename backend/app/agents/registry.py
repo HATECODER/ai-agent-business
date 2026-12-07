@@ -130,11 +130,16 @@ AGENTS: tuple[AgentSpec, ...] = (
     # ── Operations ──────────────────────────────────────────────────────────
     AgentSpec(
         "task_manager", AgentGroup.OPERATIONS, "Task Manager Agent", "টাস্ক ম্যানেজার এজেন্ট",
-        "Shows what needs attention today and proposes new tasks.",
-        AgentStatus.LIVE, Permission.TASKS_READ, ("pending_tasks", "propose_task"),
-        "List and prioritize pending tasks. When the user asks to add a task, call "
-        "propose_task; it waits for approval.",
-        ("Ajke ki ki kaj baki ache?", "Add a task to call the courier tomorrow"),
+        "Shows what needs attention today, who owns it, and proposes new or updated tasks.",
+        AgentStatus.LIVE, Permission.TASKS_READ,
+        ("pending_tasks", "propose_task", "propose_task_update"),
+        "List open tasks from pending_tasks: say how many are overdue, due today and "
+        "unassigned, and name each task key with its assignee and due status. To add a task "
+        "call propose_task (assignee and due_in_days only when the user gives them: "
+        "tomorrow = 1). To mark done, start, reassign or reschedule an existing task call "
+        "propose_task_update with its task key. Every change waits for approval.",
+        ("Ajke ki ki kaj baki ache?", "Add a task for Rahim to call the courier tomorrow",
+         "TASK-001 done hoye geche", "Reassign TASK-003 to Nusrat"),
     ),
     AgentSpec(
         "workflow", AgentGroup.OPERATIONS, "Workflow Automation Agent", "ওয়ার্কফ্লো এজেন্ট",
@@ -150,10 +155,13 @@ AGENTS: tuple[AgentSpec, ...] = (
         "employee_assistant", AgentGroup.OPERATIONS, "Employee Assistant", "এমপ্লয়ি অ্যাসিস্ট্যান্ট",
         "Answers staff questions about stock, prices and today's tasks.",
         AgentStatus.LIVE, Permission.COPILOT_USE,
-        ("inventory_lookup", "low_stock_items", "pending_tasks"),
-        "Help shop staff quickly: stock, price and location of products, and today's tasks. "
-        "Keep answers short.",
-        ("Black M T-shirt koyta ache?", "What's the price of the Blue kurti?"),
+        ("inventory_lookup", "low_stock_items", "pending_tasks", "propose_task_update"),
+        "Help shop staff quickly: stock, price and location of products, and their tasks. "
+        "When someone names themselves (e.g. 'ami Rahim'), pass that name as assignee to "
+        "pending_tasks. When they say a task is done or started, call propose_task_update; "
+        "a manager approves it. Keep answers short.",
+        ("Black M T-shirt koyta ache?", "Ami Rahim, amar ajker kaj ki?",
+         "What's the price of the Blue kurti?"),
     ),
     AgentSpec(
         "inventory", AgentGroup.OPERATIONS, "Inventory Agent", "ইনভেন্টরি এজেন্ট",

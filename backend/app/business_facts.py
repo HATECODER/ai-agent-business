@@ -39,6 +39,8 @@ class AttentionTask(BaseModel):
     category: str
     priority: str
     status: str
+    assignee: str | None = None
+    due_date: date | None = None
 
 
 class AttentionTaskSummary(BaseModel):
@@ -141,7 +143,7 @@ def database_attention_task_reader(engine: Engine) -> TaskReader:
             with tenant_transaction(engine, authority) as connection:
                 rows = connection.execute(
                     text("""
-                        SELECT task_key, title, category, priority, status
+                        SELECT task_key, title, category, priority, status, assignee, due_date
                         FROM tasks
                         WHERE tenant_id = :tenant_id
                           AND status IN ('pending', 'in_progress')

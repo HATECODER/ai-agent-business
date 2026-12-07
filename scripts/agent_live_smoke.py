@@ -67,6 +67,11 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
     ("inventory", "How many Blue M kurti are left?", ("0",), False),
     ("task_manager", "What tasks need attention?", ("TASK-001",), False),
     ("task_manager", "Add a task to call the courier tomorrow", (), True),
+    ("task_manager", "Ajke ki ki kaj baki ache? Kar kache?", ("TASK-002", "Rahim", "Nusrat"), False),
+    ("task_manager", "Add a task for Rahim to pack the Daraz orders tomorrow", ("Rahim", "2026-11-02"), True),
+    ("task_manager", "TASK-001 done hoye geche", ("TASK-001",), True),
+    ("task_manager", "Reassign TASK-003 to Nusrat", ("Nusrat",), True),
+    ("employee_assistant", "Ami Rahim, amar ajker kaj ki?", ("TASK-001",), False),
     ("employee_assistant", "Black M T-shirt koyta ache?", ("3",), False),
     ("finance", "আজকের বিক্রি কত?", ("5,000",), False),
     ("finance", "Last 7 days er expense koto?", ("1,050",), False),
@@ -114,7 +119,10 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
     customers = {r["customer_key"]: r["display_name"] for r in _rows("customers.csv")}
     orders = _rows("orders.csv")
     expenses = _rows("expenses.csv")
-    tasks = _rows("tasks.csv")
+    assignments = {a["task_key"]: a for a in _rows("task_assignments.csv")}
+    tasks = [{**t, "assignee": assignments.get(t["task_key"], {}).get("assignee") or None,
+              "due_date": assignments.get(t["task_key"], {}).get("due_date") or None}
+             for t in _rows("tasks.csv")]
     interactions = _rows("interactions.csv")
     counted = [o for o in orders if o["status"] in ("confirmed", "delivered")]
 
@@ -243,7 +251,8 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
         inactive_customers=inactive, customer_timeline=timeline,
         product_sales=product_sales, customer_value=customer_value,
         tasks=lambda _a: AttentionTaskSummary(tasks=[AttentionTask(**{k: t[k] for k in (
-            "task_key", "title", "category", "priority", "status")}) for t in task_rows]),
+            "task_key", "title", "category", "priority", "status", "assignee", "due_date")})
+            for t in task_rows]),
         proposals=Proposals(),
         profile=lambda _a: BusinessProfile(**demo_profile().model_dump()),
     )

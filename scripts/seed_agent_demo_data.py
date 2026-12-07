@@ -1,5 +1,6 @@
 """Seed synthetic agent demo data (after November facts): Business Memory interactions,
-order line items for product-level sales and the demo business profile.
+order line items for product-level sales, the demo business profile and task
+assignees/due dates.
 
 Run after ``seed_november_demo_business_facts.py --action execute``. Uses the same
 TLS Supabase migration URL rules and removes the migration credential afterwards.
@@ -25,6 +26,7 @@ from scripts.seed_november_demo_business_facts import (
 
 EXPECTED_INTERACTIONS = 8
 EXPECTED_ORDER_ITEMS = 14
+EXPECTED_ASSIGNED_TASKS = 3
 
 
 def _interactions() -> list[dict[str, str]]:
@@ -74,6 +76,28 @@ def seed_order_items(connection: psycopg.Connection, workspace_id, version: str)
     return connection.execute(
         "SELECT COUNT(*) FROM order_items WHERE tenant_id = %s AND source_reference = %s",
         (workspace_id, SOURCE_REFERENCE),
+    ).fetchone()[0]
+
+
+def task_assignments() -> list[dict[str, str]]:
+    with (FIXTURE_DIR / "task_assignments.csv").open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def seed_task_assignments(connection: psycopg.Connection, workspace_id) -> int:
+    for row in task_assignments():
+        connection.execute(
+            "UPDATE tasks SET assignee = %s, due_date = %s WHERE tenant_id = %s AND task_key = %s",
+            (row["assignee"] or None, row["due_date"] or None, workspace_id, row["task_key"]),
+        )
+    return _assigned_count(connection, workspace_id)
+
+
+def _assigned_count(connection: psycopg.Connection, workspace_id) -> int:
+    keys = [row["task_key"] for row in task_assignments() if row["assignee"]]
+    return connection.execute(
+        "SELECT COUNT(*) FROM tasks WHERE tenant_id = %s AND task_key = ANY(%s) AND assignee IS NOT NULL",
+        (workspace_id, keys),
     ).fetchone()[0]
 
 
@@ -153,8 +177,12 @@ def main(argv: list[str] | None = None) -> int:
                 count = seed(connection, workspace_id)
                 items = seed_order_items(connection, workspace_id, version)
                 shop = seed_profile(connection, workspace_id)
+                assigned = seed_task_assignments(connection, workspace_id)
             else:
                 shop = _profile_name(connection, workspace_id)
+                assigned = _assigned_count(connection, workspace_id)
+            if assigned != EXPECTED_ASSIGNED_TASKS:
+                raise RuntimeError(f"Expected {EXPECTED_ASSIGNED_TASKS} assigned tasks, found {assigned}.")
                 count = connection.execute(
                     "SELECT COUNT(*) FROM customer_interactions WHERE tenant_id = %s", (workspace_id,),
                 ).fetchone()[0]
@@ -175,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
         if remove_credential:
             _remove_migration_credential()
     print(f"Agent demo data {args.action} completed: {count} interactions, {items} order items, "
-          f"profile '{shop}'.")
+          f"profile '{shop}', {assigned} assigned tasks.")
     return 0
 
 

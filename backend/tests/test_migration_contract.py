@@ -92,6 +92,10 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     for suffix in ("select", "insert", "update"):
         assert f"CREATE POLICY business_profiles_runtime_{suffix}" in sql
     assert "GRANT SELECT, INSERT, UPDATE ON business_profiles TO bizpilot_runtime" in sql
+    assert "CREATE POLICY tasks_runtime_update" in sql
+    assert ("GRANT UPDATE (status, assignee, due_date, completed_at, updated_at) "
+            "ON tasks TO bizpilot_runtime") in sql
+    assert "'create_task', 'save_draft', 'update_task'" in sql
     assert "GRANT DELETE" not in sql
 
 

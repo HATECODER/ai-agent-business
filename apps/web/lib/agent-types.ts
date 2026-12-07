@@ -16,7 +16,7 @@ export interface AgentCard {
 export interface AgentProposal {
   id: string;
   agent_id: string;
-  action_type: "create_task" | "save_draft";
+  action_type: "create_task" | "save_draft" | "update_task";
   payload: Record<string, unknown>;
   status: "pending" | "executing" | "succeeded" | "failed" | "rejected" | "expired";
   created_at: string;

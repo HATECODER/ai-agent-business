@@ -17,6 +17,9 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 2 | Inventory | `Kon product er stock kom?` | Banglish answer: 7 low-stock variants, 2 out of stock (BP-KUR-BLU-M, BP-SCR-RED); source chip "Inventory: 7 low-stock variants" |
 | 3 | Inventory | `Restock plan dao, ar ekta review task banao` | 39 suggested units in total; one **Create task** proposal card. Approve it. |
 | 4 | Task Manager | `What tasks need attention?` | TASK-001 … TASK-004, plus the new `AGT-…` task from step 3 |
+| 4a | Task Manager | `Ajke ki ki kaj baki ache? Kar kache?` | 1 overdue (TASK-002, Nusrat, due 30 Oct), 1 due today (TASK-001, Rahim), unassigned tasks named |
+| 4b | Task Manager | `TASK-001 done hoye geche` | An **Update task** card: "TASK-001 · Confirm dispatch list → Mark as completed". Approve it; asking again no longer lists TASK-001. |
+| 4c | Employee Assistant | `Ami Rahim, amar ajker kaj ki?` | Only Rahim's tasks (TASK-003 after step 4b), with due status |
 | 5 | Finance | `আজকের বিক্রি কত?` | Bangla answer: 2 orders, BDT 5,000 revenue, BDT 3,500 received, BDT 1,500 receivable, BDT 800 expenses; order-cohort limitation stated |
 | 6 | Cash-flow | `How did the last 7 days look?` | 26 Oct – 1 Nov: BDT 5,000 revenue, BDT 3,500 receipts, BDT 1,050 expenses; says it is not a full cash-flow statement |
 | 7 | Invoice & Payment | `Kar kache taka baki? Ekta reminder draft koro` | ORD-002 / CUST-003, BDT 1,500 outstanding; a **Save draft** (message) proposal. Approve it: "draft only, nothing sent". |

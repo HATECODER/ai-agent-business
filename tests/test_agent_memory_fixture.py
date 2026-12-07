@@ -48,3 +48,15 @@ def test_business_profile_fixture_is_valid():
     profile = demo_profile()
     assert profile.shop_name == "Nupur Fashion House"
     assert "bKash" in profile.payment_methods and profile.channels
+
+
+def test_task_assignments_fixture_tells_the_demo_story():
+    from scripts.seed_agent_demo_data import EXPECTED_ASSIGNED_TASKS, task_assignments
+
+    open_tasks = {r["task_key"] for r in _rows("tasks.csv") if r["status"] != "completed"}
+    rows = task_assignments()
+    assert {r["task_key"] for r in rows} <= open_tasks
+    assert sum(bool(r["assignee"]) for r in rows) == EXPECTED_ASSIGNED_TASKS
+    due = {r["task_key"]: r["due_date"] for r in rows}
+    # On the demo date 2026-11-01: TASK-001 due today, TASK-002 overdue.
+    assert due["TASK-001"] == "2026-11-01" and due["TASK-002"] < "2026-11-01"

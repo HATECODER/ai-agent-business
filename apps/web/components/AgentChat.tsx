@@ -20,13 +20,36 @@ interface Exchange { question: string; reply?: AgentReply; error?: string; }
 const ACTION_LABELS: Record<AgentProposal["action_type"], string> = {
   create_task: "Create task",
   save_draft: "Save draft",
+  update_task: "Update task",
 };
+
+const TASK_CHANGE_LABELS: Record<string, string> = {
+  complete: "Mark as completed",
+  start: "Mark as in progress",
+  reassign: "Reassign",
+  reschedule: "Change due date",
+};
+
+function dueText(value: unknown): string {
+  return typeof value === "string" && value ? `Due: ${value}` : "No due date";
+}
 
 function proposalSummary(proposal: AgentProposal): { title: string; detail: string } {
   const payload = proposal.payload;
   const title = typeof payload.title === "string" ? payload.title : ACTION_LABELS[proposal.action_type];
   if (proposal.action_type === "create_task") {
-    return { title, detail: `Priority: ${String(payload.priority ?? "medium")} · Category: ${String(payload.category ?? "general")}` };
+    const owner = typeof payload.assignee === "string" && payload.assignee ? payload.assignee : "Unassigned";
+    return { title, detail: `Priority: ${String(payload.priority ?? "medium")} · Category: ${String(payload.category ?? "general")}
+Assignee: ${owner} · ${dueText(payload.due_date)}` };
+  }
+  if (proposal.action_type === "update_task") {
+    const change = String(payload.change ?? "");
+    const what = change === "reassign" ? ` → ${String(payload.assignee ?? "")}`
+      : change === "reschedule" ? ` → ${String(payload.due_date ?? "")}` : "";
+    return {
+      title: `${String(payload.task_key ?? "Task")}${payload.task_title ? ` · ${String(payload.task_title)}` : ""}`,
+      detail: `${TASK_CHANGE_LABELS[change] ?? change}${what}`,
+    };
   }
   return { title, detail: `${String(payload.kind ?? "draft")}${payload.channel ? ` · ${String(payload.channel)}` : ""}\n\n${String(payload.body ?? "")}` };
 }
@@ -57,7 +80,7 @@ function ProposalCard({ initial, canApprove }: { initial: AgentProposal; canAppr
     </div>
     <strong>{summary.title}</strong>
     <pre className="proposal-body">{summary.detail}</pre>
-    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : ""}</p>}
+    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : ""}</p>}
     {proposal.status === "rejected" && <p className="proposal-done">Rejected. Nothing was changed.</p>}
     {error && <p className="proposal-error" role="alert">{error}</p>}
     {proposal.status === "pending" && (canApprove

@@ -145,8 +145,9 @@ The commercial platform runs 18 business agents (Growth, Operations, Finance & P
 - **Business date:** `BIZPILOT_BUSINESS_DATE` is `demo` (2026-11-01, matches the fixtures), `today` (Asia/Dhaka) or `YYYY-MM-DD`. The model never picks the date.
 - **Conversations:** each chat is saved privately per member (migration 0007). The server, not the browser, supplies the history when a chat continues.
 - **Drafts library:** `/drafts` lists approved drafts with copy and archive. Nothing is ever published or sent.
+- **Tasks that move:** tasks have an assignee and a due date. Task Manager and Employee Assistant list open tasks with overdue / due-today counts and filter by person; `propose_task_update` proposes complete, start, reassign or reschedule (due dates are computed from the business date). Approval (`approve.operations`) updates only status, assignee and due date, and only for open tasks in the same shop.
 - **Business profile:** `/profile` stores the shop name, tagline, tone, draft language, channels, delivery, payment, return and contact details (owner/admin edit; everyone can view). Marketing, Social Media, Content, Campaign, SEO, Ads and Invoice agents receive it in their system prompt as data, so drafts use real shop facts and placeholders for anything missing. API: `GET/PUT /api/v1/business-profile`.
-- **Agent demo data** (Business Memory interactions, order line items and the demo business profile; an existing profile is never overwritten): after the November seed, run `python -m scripts.seed_agent_demo_data --action execute`.
+- **Agent demo data** (Business Memory interactions, order line items, the demo business profile and task assignees/due dates; an existing profile is never overwritten): after the November seed, run `python -m scripts.seed_agent_demo_data --action execute`.
 
 Tests use temporary databases and make no OpenAI API calls. The launcher installs the tested dependency lock, gives each run a fresh temporary directory inside `.venv`, and disables pytest's cache. This avoids both an inaccessible Windows system temp directory and permission problems left by an earlier test run.
 

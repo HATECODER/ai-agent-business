@@ -194,11 +194,42 @@ def _catalog_overview(ctx: ToolContext, _args: dict) -> ToolResult:
                       f"Catalog: {len(rows)} products")
 
 
-def _pending_tasks(ctx: ToolContext, _args: dict) -> ToolResult:
+def _task_row(task, today: date) -> dict:
+    row = task.model_dump(mode="json")
+    if task.due_date is not None:
+        days = (task.due_date - today).days
+        row["due"] = ("overdue by %d day(s)" % -days if days < 0 else
+                      "due today" if days == 0 else "due in %d day(s)" % days)
+    else:
+        row["due"] = "no due date"
+    if not task.assignee:
+        row["assignee"] = "unassigned"
+    return row
+
+
+def _due_rank(task, today: date) -> int:
+    if task.due_date is None:
+        return 2
+    return 0 if task.due_date <= today else 1
+
+
+def _pending_tasks(ctx: ToolContext, args: dict) -> ToolResult:
     tasks = ctx.need("tasks")(ctx.authority).tasks
+    who = " ".join(str(args.get("assignee") or "").split()).casefold()
+    if who:
+        tasks = [t for t in tasks if t.assignee and who in t.assignee.casefold()]
+    today = ctx.reference_date
+    # Overdue and due-today first; the reader's priority order is kept inside each group.
+    tasks = sorted(tasks, key=lambda t: _due_rank(t, today))
+    overdue = sum(1 for t in tasks if t.due_date and t.due_date < today)
+    due_today = sum(1 for t in tasks if t.due_date == today)
+    unassigned = sum(1 for t in tasks if not t.assignee)
+    label = f"Tasks: {len(tasks)} open" + (f" for {args.get('assignee')}" if who else "")
     return ToolResult(
-        {"count": len(tasks), "tasks": [t.model_dump() for t in tasks[:MAX_LIST_ROWS]]},
-        f"Tasks: {len(tasks)} pending or in progress",
+        {"today": today.isoformat(), "count": len(tasks), "overdue": overdue,
+         "due_today": due_today, "unassigned": unassigned,
+         "tasks": [_task_row(t, today) for t in tasks[:MAX_LIST_ROWS]]},
+        label + (f", {overdue} overdue" if overdue else ""),
     )
 
 
@@ -278,7 +309,11 @@ def _propose(ctx: ToolContext, action_type: str, payload: dict) -> ToolResult:
 
 _FIELD_HELP = {
     "create_task": "title 3-200 chars; category one of operations, growth, finance, general; "
-                   "priority one of critical, high, medium, low.",
+                   "priority one of critical, high, medium, low; assignee 2-80 chars or omit; "
+                   "due_in_days 0-90 or omit.",
+    "update_task": "task_key must be an open task from pending_tasks; change one of complete, "
+                   "start, reassign (needs assignee), reschedule (needs due_in_days 0-90). "
+                   "complete/start take no assignee or due date.",
     "save_draft": "kind one of campaign, content, social_post, seo, ad, workflow, message; "
                   "title 3-200 chars; body 10-8000 chars.",
 }
@@ -292,11 +327,55 @@ def _propose_task(ctx: ToolContext, args: dict) -> ToolResult:
     args = {**args,
             "category": category if category in _CATEGORIES else "general",
             "priority": priority if priority in _PRIORITIES else "medium"}
-    return _propose(ctx, "create_task", {
+    payload = {
         "title": str(args.get("title", ""))[:200],
         "category": args.get("category", "general"),
         "priority": args.get("priority", "medium"),
-    })
+    }
+    if args.get("assignee"):
+        payload["assignee"] = str(args["assignee"])[:80]
+    due = _due_date(ctx, args)
+    if due is not None:
+        payload["due_date"] = due.isoformat()
+    return _propose(ctx, "create_task", payload)
+
+
+def _due_date(ctx: ToolContext, args: dict) -> date | None:
+    """Due dates come from the server business date plus a day count, never model math."""
+    if args.get("due_in_days") is None:
+        return None
+    try:
+        days = int(args["due_in_days"])
+    except (TypeError, ValueError):
+        return None
+    return ctx.reference_date + timedelta(days=max(0, min(90, days)))
+
+
+_CHANGES = {"complete", "start", "reassign", "reschedule"}
+
+
+def _propose_task_update(ctx: ToolContext, args: dict) -> ToolResult:
+    key = str(args.get("task_key", "")).strip().upper()
+    change = str(args.get("change", "")).casefold()
+    if change not in _CHANGES:
+        return ToolResult({"error": "Unknown change.", "fix": _FIELD_HELP["update_task"]},
+                          "Proposal: update_task rejected")
+    open_tasks = {t.task_key.upper(): t for t in ctx.need("tasks")(ctx.authority).tasks}
+    task = open_tasks.get(key)
+    if task is None:
+        return ToolResult(
+            {"error": f"{key or 'That task'} is not an open task.",
+             "open_task_keys": sorted(open_tasks)[:MAX_LIST_ROWS]},
+            "Proposal: update_task rejected",
+        )
+    payload: dict[str, Any] = {"task_key": task.task_key, "change": change,
+                               "task_title": task.title}
+    if change == "reassign":
+        payload["assignee"] = str(args.get("assignee") or "")[:80]
+    if change == "reschedule":
+        due = _due_date(ctx, args)
+        payload["due_date"] = due.isoformat() if due else None
+    return _propose(ctx, "update_task", payload)
 
 
 def _propose_draft(ctx: ToolContext, args: dict) -> ToolResult:
@@ -366,8 +445,11 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
               "Summarize the product catalog: products, variants, total units and prices. "
               "Use as context before writing marketing or content drafts.",
               _params(), _catalog_overview),
-    AgentTool("pending_tasks", "List pending and in-progress tasks ordered by priority.",
-              _params(), _pending_tasks),
+    AgentTool("pending_tasks",
+              "List open (pending and in-progress) tasks with assignee and due status "
+              "(overdue first). Pass assignee to see one person's tasks.",
+              _params({"assignee": {"type": "string", "description": "Staff name, e.g. Rahim"}}),
+              _pending_tasks),
     AgentTool("finance_today",
               "Today's verified order-cohort finance summary: orders, revenue, receipts, "
               "receivable and expenses in BDT.", _params(), _finance_today),
@@ -396,8 +478,22 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
                   "title": {"type": "string"},
                   "category": {"type": "string", "enum": ["operations", "growth", "finance", "general"]},
                   "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
+                  "assignee": {"type": "string", "description": "Staff name, only if the user named one"},
+                  "due_in_days": {"type": "integer", "minimum": 0, "maximum": 90,
+                                  "description": "0 = today, 1 = tomorrow. Never compute dates yourself."},
               }, ["title"]),
               _propose_task, writes_proposal=True),
+    AgentTool("propose_task_update",
+              "Propose a change to an open task for approval: complete, start, reassign to a "
+              "person, or reschedule. Does not change it until approved.",
+              _params({
+                  "task_key": {"type": "string", "description": "e.g. TASK-001 from pending_tasks"},
+                  "change": {"type": "string", "enum": ["complete", "start", "reassign", "reschedule"]},
+                  "assignee": {"type": "string", "description": "New assignee, for reassign"},
+                  "due_in_days": {"type": "integer", "minimum": 0, "maximum": 90,
+                                  "description": "New due date as days from today, for reschedule"},
+              }, ["task_key", "change"]),
+              _propose_task_update, writes_proposal=True),
     AgentTool("propose_draft",
               "Propose saving a draft (campaign, content, social_post, seo, ad, workflow, "
               "message) for owner approval. Drafts are never sent or published.",

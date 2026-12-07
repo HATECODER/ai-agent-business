@@ -573,7 +573,8 @@ def test_runtime_cannot_delete_proposals_or_write_memory(migrated_database):
     for statement in (
         "DELETE FROM action_proposals",
         "INSERT INTO customer_interactions (id) VALUES (gen_random_uuid())",
-        "UPDATE tasks SET status = 'completed'",
+        "UPDATE tasks SET title = 'tampered'",
+        "DELETE FROM tasks",
     ):
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
@@ -743,3 +744,45 @@ def test_business_profile_is_tenant_isolated_and_owner_editable(migrated_databas
     with pytest.raises(DBAPIError):
         with tenant_transaction(migrated_database, authority_a()) as connection:
             connection.execute(text("DELETE FROM business_profiles"))
+
+
+def test_approved_task_updates_change_only_open_tasks_in_own_tenant(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+
+    store = DatabaseProposalStore(migrated_database)
+    created = store.approve(authority_a(), store.propose(
+        authority_a(), "task_manager", "create_task",
+        {"title": "Pack Daraz orders", "assignee": "Rahim", "due_date": "2026-11-02"},
+    ).id, "corr-create")
+    key = created.result["task_key"]
+    assert created.result["assignee"] == "Rahim" and created.result["due_date"] == "2026-11-02"
+
+    reassign = store.propose(authority_a(), "task_manager", "update_task",
+                             {"task_key": key, "change": "reassign", "assignee": "Nusrat"})
+    with pytest.raises(ProposalRejected):
+        store.approve(authority_b(), reassign.id, "corr-b")
+    assert store.approve(authority_a(), reassign.id, "corr-1").result["assignee"] == "Nusrat"
+
+    done = store.approve(authority_a(), store.propose(
+        authority_a(), "task_manager", "update_task", {"task_key": key, "change": "complete"},
+    ).id, "corr-2")
+    assert done.result["status"] == "completed"
+
+    # A completed task cannot be changed again; the proposal stays pending, nothing changes.
+    again = store.propose(authority_a(), "task_manager", "update_task",
+                          {"task_key": key, "change": "start"})
+    with pytest.raises(ProposalRejected):
+        store.approve(authority_a(), again.id, "corr-3")
+
+    with tenant_transaction(migrated_database, authority_a()) as connection:
+        row = connection.execute(text(
+            "SELECT status, assignee, completed_at FROM tasks WHERE task_key = :k"), {"k": key}
+        ).mappings().one()
+    assert row["status"] == "completed" and row["assignee"] == "Nusrat"
+    assert row["completed_at"] is not None
+
+    # Tenant B cannot touch tenant A's task even with a valid key.
+    other = store.propose(authority_b(), "task_manager", "update_task",
+                          {"task_key": key, "change": "reassign", "assignee": "Mallory"})
+    with pytest.raises(ProposalRejected):
+        store.approve(authority_b(), other.id, "corr-4")
