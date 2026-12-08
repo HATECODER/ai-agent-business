@@ -1,0 +1,16 @@
+task_key,title,category,priority,assignee,due_date,completed_at
+TASK-H01,Restock the front display,operations,medium,Rahim,2026-10-06,2026-10-05T16:00:00+06:00
+TASK-H02,Count belt stock,operations,medium,Rahim,2026-10-12,2026-10-12T19:30:00+06:00
+TASK-H03,Update shelf price tags,operations,low,Rahim,2026-10-18,2026-10-20T12:00:00+06:00
+TASK-H04,Arrange the new Panjabi stock,operations,high,Rahim,2026-10-24,2026-10-23T18:15:00+06:00
+TASK-H05,Clean the trial room,operations,low,Rahim,2026-10-29,2026-10-28T11:00:00+06:00
+TASK-H06,Pack weekend online orders,operations,high,Nusrat,2026-10-08,2026-10-08T17:45:00+06:00
+TASK-H07,Label courier parcels,operations,medium,Nusrat,2026-10-15,2026-10-14T15:20:00+06:00
+TASK-H08,Reorder packing bags,operations,medium,Nusrat,2026-10-22,2026-10-21T13:10:00+06:00
+TASK-H09,Send dispatch list to courier,operations,high,Nusrat,2026-10-27,2026-10-27T10:40:00+06:00
+TASK-H10,Deliver Mirpur orders,operations,high,Karim,2026-10-10,2026-10-11T14:30:00+06:00
+TASK-H11,Collect cash on delivery,finance,high,Karim,2026-10-19,2026-10-19T19:00:00+06:00
+TASK-H12,Return exchange parcel,operations,medium,Karim,2026-10-26,2026-10-25T16:50:00+06:00
+TASK-H13,Service the delivery bike,operations,low,Karim,,2026-10-30T09:30:00+06:00
+TASK-H14,September stock count,operations,medium,Rahim,2026-09-20,2026-09-25T17:00:00+06:00
+TASK-H15,Steam the display sarees,operations,low,Mitu,2026-10-16,2026-10-16T12:00:00+06:00

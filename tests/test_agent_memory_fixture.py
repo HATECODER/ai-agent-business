@@ -215,3 +215,28 @@ def test_hiring_fixtures_hold_work_facts_only():
     assert not set(rows[0]) & set(forbidden)
     text = " ".join(" ".join(r.values()) for r in rows).casefold()
     assert not any(f" {word} " in f" {text} " for word in ("muslim", "hindu", "female", "male"))
+
+
+def test_task_history_fixture_tells_the_performance_story():
+    from datetime import datetime
+
+    from scripts.seed_agent_demo_data import (
+        EXPECTED_TASK_HISTORY,
+        TASK_HISTORY_REFERENCE,
+        employees,
+        task_assignments,
+        task_history,
+    )
+    from scripts.seed_november_demo_business_facts import SOURCE_REFERENCE
+
+    rows = task_history()
+    assert len(rows) == EXPECTED_TASK_HISTORY and TASK_HISTORY_REFERENCE != SOURCE_REFERENCE
+    keys = {r["task_key"] for r in rows}
+    assert len(keys) == len(rows) and not keys & {r["task_key"] for r in task_assignments()}
+    names = {r["name"] for r in employees()}
+    # One helper with no employee record shows that unmatched assignees are reported.
+    assert {r["assignee"] for r in rows} - names == {"Mitu"}
+    for row in rows:
+        done = datetime.fromisoformat(row["completed_at"])
+        assert done.utcoffset() is not None and done.date().isoformat() <= "2026-11-01"
+    assert not {"score", "rating", "rank", "salary", "bonus"} & set(rows[0])

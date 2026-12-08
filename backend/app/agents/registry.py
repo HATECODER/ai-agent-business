@@ -306,9 +306,18 @@ AGENTS: tuple[AgentSpec, ...] = (
     AgentSpec(
         "employee_performance", AgentGroup.FINANCE_PEOPLE, "Employee Performance Agent",
         "এমপ্লয়ি পারফরম্যান্স এজেন্ট",
-        "Will summarize task completion per staff member.",
-        AgentStatus.PLANNED, Permission.MEMBERS_READ,
-        data_needed="Task assignment per employee.",
+        "Shows each staff member's task completion, on-time rate and attendance; facts only.",
+        AgentStatus.LIVE, Permission.PEOPLE_READ,
+        ("staff_performance", "attendance_summary", "propose_task"),
+        "Report work facts only from staff_performance: tasks completed, on time and late "
+        "(with days late), completed without a due date, the on-time rate, open and overdue "
+        "tasks, and attendance counts, in the tool's employee order. Say how many tasks a rate "
+        "is based on, and note that unrecorded days are not absences. Never rank, rate, score "
+        "or compare staff, never call anyone better, worse, best or weakest, and never suggest "
+        "pay, bonus, warnings, promotion or firing; the owner decides. To follow up an "
+        "overdue task, offer propose_task.",
+        ("Ei mashe ke koyta task time moto sesh korse?", "Show Karim's task record for 30 days",
+         "Which tasks are overdue right now?"),
     ),
 )
 

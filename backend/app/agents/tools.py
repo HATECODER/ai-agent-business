@@ -52,6 +52,7 @@ from backend.app.business_facts import (
 from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryReader
 from backend.app.hiring import HiringReader, applicant_facts, opening_summary
+from backend.app.performance import TaskHistoryReader, performance_facts
 from backend.app.invoices import InvoiceReader, invoice_as_text
 from backend.app.money import CashFlowReader, ProfitReader
 from backend.app.people import (
@@ -101,6 +102,7 @@ class AgentServices:
     own_people: OwnPeopleReader | None = None
     hr_policy: PolicyReader | None = None
     hiring: HiringReader | None = None
+    task_history: TaskHistoryReader | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -1144,6 +1146,31 @@ def _applicant_summary(ctx: ToolContext, args: dict) -> ToolResult:
     )
 
 
+# ── performance ─────────────────────────────────────────────────────────────
+
+def _staff_performance(ctx: ToolContext, args: dict) -> ToolResult:
+    days = _days(args, 30, 7, 90)
+    start, end = _year_window(ctx, days)
+    people = ctx.need("people")(ctx.authority, start, end)
+    tasks = ctx.need("task_history")(ctx.authority, start, end)
+    wanted = str(args.get("employee_key", "")).strip().casefold()
+    employees = people.employees
+    if wanted:
+        employees = [e for e in employees
+                     if e.employee_key.casefold() == wanted or wanted in e.name.casefold()]
+        if len(employees) != 1:
+            return ToolResult({"error": "Name exactly one employee.",
+                               "employees": [{"employee_key": e.employee_key, "name": e.name}
+                                             for e in people.employees]},
+                              "Performance: needs one employee")
+    facts = performance_facts(employees, tasks, people.attendance, start, end)
+    if wanted:
+        facts["other_assignees"] = []
+    facts["employees"] = facts["employees"][:MAX_LIST_ROWS]
+    return ToolResult(facts, f"Performance: {len(facts['employees'])} employees, "
+                             f"{start.isoformat()} to {end.isoformat()}")
+
+
 TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
     AgentTool("low_stock_items",
               "List product variants at or below their low-stock level, with suggested restock units.",
@@ -1392,4 +1419,11 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
                                                             "offer", "hired", "not_selected",
                                                             "withdrawn"]}}),
               _applicant_summary),
+    AgentTool("staff_performance",
+              "Per-employee facts for the last N days ending today (default 30): tasks completed, "
+              "on time, late (with days late), completed without a due date, on-time rate, open "
+              "and overdue tasks now, and attendance counts. Employee order; facts only.",
+              _params({"days": {"type": "integer", "minimum": 7, "maximum": 90},
+                       "employee_key": {"type": "string", "description": "EMP-001 or a name"}}),
+              _staff_performance),
 )}

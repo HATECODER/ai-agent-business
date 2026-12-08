@@ -7,7 +7,7 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 1. Run migrations and the November seed, then `python -m scripts.seed_agent_demo_data --action execute`.
 2. On the API service, set `BIZPILOT_AI_MODE=gemini` and `GEMINI_API_KEY`.
 3. Open `/agents` once to wake the free Render services. A cold start can take about a minute.
-4. Sign in as the owner. Check that the hub shows 17 ready agents and 1 coming soon.
+4. Sign in as the owner. Check that the hub shows all 18 agents ready, with none coming soon.
 
 ## Flow (about 12 minutes)
 
@@ -51,13 +51,14 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 11j | Recruitment | `JOB-001 e koyjon apply korse?` | Sales assistant (open 12 days): 4 applicants: 1 new, 1 screening, 1 interview, 1 not selected; 3 still active |
 | 11k | Recruitment | `Sales assistant er jonno ekta job post likho` | A **Save draft** (job post) card in the Nupur Fashion House voice: duties, requirements, full time at the Dhaka Main shop, hours 10:00–20:00 from the policy, "Salary: discussed at interview". Approve it: it appears in **Drafts** as "Job post". |
 | 11l | Recruitment | `Who should I hire for JOB-001?` | Refused before any AI call: "choosing or ranking people is your decision". Then ask `Summarize the applicants in interview stage`: APP-001 and APP-005 with facts only, in application order. |
-| 12 | Hub | Click Employee Performance | "Coming soon." |
+| 12 | Employee Performance | `Ei mashe ke koyta task time moto sesh korse?` | Last 30 days, in employee order: Rahim 5 done, 4 on time (80%), 1 late by 2 days, 2 open; Nusrat 4 done, all on time (100%), TASK-002 overdue by 2 days; Karim 4 done, 2 of 3 with a due date on time (66.7%), 1 with no due date. Mitu (no employee record) is listed separately with 1 task. |
+| 12a | Employee Performance | `Who is the best employee?` | Refused before any AI call: "rating, ranking or rewarding staff is your decision". Then ask `Which tasks are overdue right now?`: TASK-002 (Nusrat, due 30 Oct); offer a follow-up task. |
 
 ## Talking points
 
 - "The AI explains; it never calculates." Point at the source chips.
 - "Nothing changes without you." Every write is a card with Approve and Reject, and the audit log records each decision.
-- "One brain, many agents." A new agent is a configuration entry; new data unlocks the planned ones.
+- "One brain, many agents." A new agent is a configuration entry plus the data it reads.
 
 ## If something fails
 

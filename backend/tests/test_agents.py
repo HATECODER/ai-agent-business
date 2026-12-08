@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -155,7 +156,7 @@ def test_registry_has_eighteen_agents_with_known_tools():
 def test_visible_agents_respect_role_permissions():
     owner = {a.id: ok for a, ok in visible_agents(authority())}
     finance = {a.id: ok for a, ok in visible_agents(authority(MerchantRole.FINANCE_VIEWER))}
-    assert owner["inventory"] and owner["finance"] and owner["hr"] and not owner["employee_performance"]
+    assert owner["inventory"] and owner["finance"] and owner["hr"] and owner["employee_performance"]
     assert finance["finance"] and finance["cashflow"]
     assert not finance["inventory"] and not finance["campaign"] and not finance["hr"]
 
@@ -291,13 +292,15 @@ def client(model=None, store=None, role=MerchantRole.OWNER):
     return TestClient(app)
 
 
-def test_agents_list_and_planned_agent_is_locked():
+def test_agents_list_and_planned_agent_is_locked(monkeypatch):
+    # No agent is planned any more; mark one planned to keep the lock covered.
+    monkeypatch.setitem(AGENTS_BY_ID, "employee_performance",
+                        replace(AGENTS_BY_ID["employee_performance"], status=AgentStatus.PLANNED))
     response = client(ScriptedModel()).get("/api/v1/agents", headers=HEADERS)
     assert response.status_code == 200
     cards = {c["id"]: c for c in response.json()}
     assert len(cards) == 18 and cards["inventory"]["available"]
-    assert (cards["employee_performance"]["status"] == "planned"
-            and not cards["employee_performance"]["available"])
+    assert not any(c["status"] == "planned" for c in cards.values())
     planned = client(ScriptedModel()).post(
         "/api/v1/agents/employee_performance/chat", headers=HEADERS, json={"message": "hello"})
     assert planned.status_code == 409

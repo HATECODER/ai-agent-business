@@ -1290,3 +1290,37 @@ def test_hiring_data_is_read_only_owner_admin_and_isolated(migrated_database):
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))
+
+
+def test_task_history_reader_uses_shop_dates_owner_admin_and_isolation(migrated_database):
+    from backend.app.authorization import AuthorizationDenied as Denied
+    from backend.app.performance import database_task_history_reader
+
+    rows = (
+        (TENANT_A, "TASK-PA1", "completed", "2026-10-10", "2026-10-10T17:30:00+00:00"),  # 23:30 Dhaka
+        (TENANT_A, "TASK-PA2", "completed", "2026-10-01", "2026-10-01T10:00:00+06:00"),  # before window
+        (TENANT_A, "TASK-PA3", "pending", "2026-10-30", None),
+        (TENANT_B, "TASK-PB1", "completed", "2026-10-12", "2026-10-12T10:00:00+06:00"),
+    )
+    with migrated_database.begin() as connection:
+        for tenant, key, status, due, done in rows:
+            connection.execute(text("""
+                INSERT INTO tasks (id, tenant_id, task_key, title, category, priority, status,
+                    assignee, due_date, completed_at, source_reference, source_version, observed_at)
+                VALUES (gen_random_uuid(), :t, :k, 'History task', 'operations', 'medium', :s,
+                    'Rahim', CAST(:due AS date), CAST(:done AS timestamptz), 'test', 'v1',
+                    CURRENT_TIMESTAMP)
+            """), {"t": tenant, "k": key, "s": status, "due": due, "done": done})
+
+    read = database_task_history_reader(migrated_database)
+    seen = read(authority_a(), date(2026, 10, 3), date(2026, 11, 1))
+    keys = [t.task_key for t in seen if t.task_key.startswith("TASK-P")]
+    assert keys == ["TASK-PA1", "TASK-PA3"]
+    early = read(authority_a(), date(2026, 10, 11), date(2026, 11, 1))
+    assert "TASK-PA1" not in [t.task_key for t in early]  # completed on 10 October, shop time
+    assert [t.task_key for t in read(authority_b(), date(2026, 10, 3), date(2026, 11, 1))
+            if t.task_key.startswith("TASK-P")] == ["TASK-PB1"]
+    viewer = TenantAuthority(identity_id=str(IDENTITY_A), membership_id=str(MEMBERSHIP_A),
+                             tenant_id=str(TENANT_A), role=MerchantRole.VIEWER, permission_version=1)
+    with pytest.raises(Denied):
+        read(viewer, date(2026, 10, 3), date(2026, 11, 1))

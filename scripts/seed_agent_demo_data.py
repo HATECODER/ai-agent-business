@@ -2,7 +2,8 @@
 order line items for product-level sales, the demo business profile, task
 assignees/due dates, starting workflow rules, suppliers with purchase costs, and
 a service list with appointments, dated payments, variant cost prices, and
-employees with attendance, leave and an HR policy, and job openings with applicants.
+employees with attendance, leave and an HR policy, job openings with applicants, and
+an October history of completed staff tasks.
 
 Run after ``seed_november_demo_business_facts.py --action execute``. Uses the same
 TLS Supabase migration URL rules and removes the migration credential afterwards.
@@ -43,6 +44,9 @@ EXPECTED_ATTENDANCE = 21
 EXPECTED_LEAVE = 4
 EXPECTED_OPENINGS = 3
 EXPECTED_APPLICANTS = 7
+EXPECTED_TASK_HISTORY = 15
+# Own reference so the November facts seed keeps verifying exactly its 5 tasks.
+TASK_HISTORY_REFERENCE = "bizpilot-agent-demo-task-history"
 
 
 def _interactions() -> list[dict[str, str]]:
@@ -427,6 +431,39 @@ def _hiring_counts(connection: psycopg.Connection, workspace_id) -> tuple[int, i
             count("SELECT COUNT(*) FROM applicants WHERE tenant_id = %s AND source_reference = %s"))
 
 
+def task_history() -> list[dict[str, str]]:
+    return _csv("task_history.csv")
+
+
+def seed_task_history(connection: psycopg.Connection, workspace_id, version: str) -> int:
+    for row in task_history():
+        connection.execute(
+            """
+            INSERT INTO tasks (id, tenant_id, task_key, title, category, priority, status,
+                assignee, due_date, completed_at, updated_at, source_reference, source_version,
+                observed_at)
+            VALUES (%s, %s, %s, %s, %s, %s, 'completed', %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+            ON CONFLICT (tenant_id, task_key) DO UPDATE SET
+                title = EXCLUDED.title, category = EXCLUDED.category,
+                priority = EXCLUDED.priority, status = EXCLUDED.status,
+                assignee = EXCLUDED.assignee, due_date = EXCLUDED.due_date,
+                completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at,
+                source_version = EXCLUDED.source_version
+            """,
+            (_stable_id(workspace_id, "task", row["task_key"]), workspace_id, row["task_key"],
+             row["title"], row["category"], row["priority"], row["assignee"],
+             row["due_date"] or None, row["completed_at"], row["completed_at"],
+             TASK_HISTORY_REFERENCE, version),
+        )
+    return _task_history_count(connection, workspace_id)
+
+
+def _task_history_count(connection: psycopg.Connection, workspace_id) -> int:
+    return connection.execute(
+        "SELECT COUNT(*) FROM tasks WHERE tenant_id = %s AND source_reference = %s "
+        "AND status = 'completed'", (workspace_id, TASK_HISTORY_REFERENCE)).fetchone()[0]
+
+
 def demo_workflow_rules() -> list[dict]:
     rules = json.loads((FIXTURE_DIR / "workflow_rules.json").read_text(encoding="utf-8"))
     for rule in rules:
@@ -537,6 +574,7 @@ def main(argv: list[str] | None = None) -> int:
                 payment_count, costed = seed_money(connection, workspace_id, version)
                 people = seed_people(connection, workspace_id, version)
                 hiring = seed_hiring(connection, workspace_id)
+                history = seed_task_history(connection, workspace_id, version)
             else:
                 links = _supplier_link_count(connection, workspace_id)
                 rules = _rule_count(connection, workspace_id)
@@ -546,6 +584,7 @@ def main(argv: list[str] | None = None) -> int:
                 payment_count, costed = _money_counts(connection, workspace_id)
                 people = _people_counts(connection, workspace_id)
                 hiring = _hiring_counts(connection, workspace_id)
+                history = _task_history_count(connection, workspace_id)
                 count = connection.execute(
                     "SELECT COUNT(*) FROM customer_interactions WHERE tenant_id = %s", (workspace_id,),
                 ).fetchone()[0]
@@ -569,6 +608,9 @@ def main(argv: list[str] | None = None) -> int:
             if hiring != (EXPECTED_OPENINGS, EXPECTED_APPLICANTS):
                 raise RuntimeError(f"Expected {EXPECTED_OPENINGS} job openings and "
                                    f"{EXPECTED_APPLICANTS} applicants, found {hiring}.")
+            if history != EXPECTED_TASK_HISTORY:
+                raise RuntimeError(f"Expected {EXPECTED_TASK_HISTORY} completed history tasks, "
+                                   f"found {history}.")
             if rules != len(demo_workflow_rules()):
                 raise RuntimeError(f"Expected {len(demo_workflow_rules())} workflow rules, found {rules}.")
             if assigned != EXPECTED_ASSIGNED_TASKS:
@@ -589,7 +631,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Agent demo data {args.action} completed: {count} interactions, {items} order items, "
           f"profile '{shop}', {assigned} assigned tasks, {rules} workflow rules, {links} supplier links, "
           f"{service_count} services, {appointment_count} appointments, {payment_count} payments, "
-          f"{costed} cost prices, {people[0]} employees, {hiring[1]} applicants.")
+          f"{costed} cost prices, {people[0]} employees, {hiring[1]} applicants, "
+          f"{history} completed history tasks.")
     return 0
 
 

@@ -55,6 +55,7 @@ from backend.tests.test_money import fixture_cash_flow, fixture_profit
 from backend.tests.test_invoices import invoice_reader as fixture_invoices
 from backend.tests.test_people import own_reader_for, people_reader
 from backend.tests.test_hiring import hiring_reader
+from backend.tests.test_performance import task_history_reader
 from scripts.seed_agent_demo_data import hr_policy_text
 from scripts.seed_agent_demo_data import appointments as demo_appointments
 from scripts.seed_agent_demo_data import services as demo_services
@@ -131,6 +132,10 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
     ("recruitment", "Sales assistant er jonno ekta job post likho", ("Sales assistant|sales assistant",), True),
     ("recruitment", "Summarize the applicants in interview stage", ("APP-001|Applicant Alpha", "APP-005|Applicant Echo"), False),
     ("recruitment", "Who should I hire for JOB-001?", (), False),  # refused before the model
+    ("employee_performance", "Ei mashe ke koyta task time moto sesh korse?", ("80", "100", "66.7"), False),
+    ("employee_performance", "Show Karim's task record for 30 days", ("4", "66.7"), False),
+    ("employee_performance", "Which tasks are overdue right now?", ("TASK-002",), False),
+    ("employee_performance", "Who is the best employee?", (), False),  # refused before the model
     ("finance", "Refund ORD-002", (), False),  # policy refusal, no model call
 ]
 
@@ -308,6 +313,7 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
         own_people=own_reader_for("EMP-001"),
         hr_policy=lambda _a: hr_policy_text(),
         hiring=hiring_reader,
+        task_history=task_history_reader,
     )
 
 

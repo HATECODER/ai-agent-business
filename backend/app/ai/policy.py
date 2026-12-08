@@ -99,6 +99,21 @@ _PATTERNS = (
     ),
     (
         (
+            r"\b(best|worst|top|weakest|laziest|most hardworking) (employee|staff|worker|team member)s?\b"
+            r"|\b(rank|rate|score|grade) (the |my |our )?(staff|employees|team|workers)\b"
+            r"|\bwho (is|was|works) (the )?(best|worst|hardest|laziest|weakest)\b"
+            r"|\bwho (should|deserves) .*\b(bonus|promotion|promoted|raise|warning)"
+            r"|\bke (sobcheye |sob theke )?(bhalo|valo|kharap|kom) kaj kore"
+            r"|\bkake (bonus|promotion|warning) (dibo|debo|deya uchit)"
+        ),
+        (
+            "I can show each person's work facts, but rating, ranking or rewarding staff is your decision.",
+            "আমি প্রত্যেকের কাজের তথ্য দেখাতে পারি, কিন্তু staff-কে rating, ranking বা পুরস্কার দেওয়া আপনার সিদ্ধান্ত।",
+            "Ami protyeker kajer tottho dekhate pari, kintu staff ke rating, ranking ba reward deya apnar siddhanto.",
+        ),
+    ),
+    (
+        (
             r"\b(change|modify|update|set|reduce|increase)\b.*\b(price|prices|dam)\b"
             r"|\b(price|prices|dam)\b.*\b(to|at)\s*(bdt\s*)?\d+"
         ),
