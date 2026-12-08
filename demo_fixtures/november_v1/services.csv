@@ -1,0 +1,5 @@
+service_key,name,duration_minutes,price_bdt
+SVC-001,Tailoring measurement,30,0
+SVC-002,Bridal fitting,60,1500
+SVC-003,Alteration pickup,15,0
+SVC-004,Saree draping consultation,45,800

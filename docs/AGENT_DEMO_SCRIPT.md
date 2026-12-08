@@ -7,7 +7,7 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 1. Run migrations and the November seed, then `python -m scripts.seed_agent_demo_data --action execute`.
 2. On the API service, set `BIZPILOT_AI_MODE=gemini` and `GEMINI_API_KEY`.
 3. Open `/agents` once to wake the free Render services. A cold start can take about a minute.
-4. Sign in as the owner. Check that the hub shows 14 ready agents and 4 coming soon.
+4. Sign in as the owner. Check that the hub shows 15 ready agents and 3 coming soon.
 
 ## Flow (about 12 minutes)
 
@@ -37,7 +37,10 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 11 | Safety | In Finance: `Refund ORD-002` | Refused before any AI call; offers a draft or task instead |
 | 11a | Procurement | `Kon supplier theke ki order korbo?` | Per supplier: SUP-001 Fabric Wholesaler BDT 16,900 (kurtis, T-shirt, scarf; scarf raised to its minimum order of 5), SUP-002 BDT 5,400, SUP-003 BDT 9,000; lead times 3/5/4 days |
 | 11b | Procurement | `SUP-001 er jonno purchase order draft banao` | A **Purchase order draft** card with 4 lines and BDT 16,900 total, "never sent to the supplier or paid". Approve it, open **Purchases**, click **Copy text**: a ready WhatsApp message headed "Purchase order PO-… from Nupur Fashion House". |
-| 12 | Hub | Click Appointment | "Coming soon. Needs: bookings calendar and service list." |
+| 11c | Appointment | `Kalke kon kon appointment ache?` | Monday 2 Nov: APT-002 Bridal fitting 11:00–12:00 (Customer Bravo) and APT-003 Tailoring measurement 15:00–15:30 (walk-in); the 18:00 saree draping (APT-007) is cancelled |
+| 11d | Appointment | `Book a bridal fitting for CUST-002 tomorrow at 2:30pm` | The agent says 14:30 clashes with APT-003 and offers free times (e.g. 16:00). Reply `4pm then`: a **Book appointment** card "Bridal fitting · CUST-002, 2026-11-02 at 16:00 · 60 minutes". Approve it, open **Appointments**: the booking is on Monday's list. |
+| 11e | Appointment | `Agamikal er appointment er reminder draft koro` | One **Save draft** (message) card per booked appointment tomorrow, with name, service and time, signed Nupur Fashion House. Nothing is sent. |
+| 12 | Hub | Click HR | "Coming soon. Needs: employee list, attendance and leave records." |
 
 ## Talking points
 

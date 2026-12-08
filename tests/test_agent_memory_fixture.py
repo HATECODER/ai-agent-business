@@ -84,3 +84,37 @@ def test_supplier_fixtures_cover_the_catalog_with_one_preferred_supplier_each():
     for r in links:  # purchase cost is always below the selling price
         assert 0 < int(r["unit_cost_bdt"]) < float(catalog[r["sku"]]["base_price_bdt"])
     assert all("(demo)" in r["name"] for r in suppliers())
+
+
+def test_booking_fixtures_fit_shop_hours_and_match_the_unit_test_calendar():
+    from backend.app.bookings import clashes, parse_time, within_hours
+    from backend.tests.test_bookings import APPOINTMENTS, SERVICES
+    from scripts.seed_agent_demo_data import (
+        EXPECTED_APPOINTMENTS,
+        EXPECTED_SERVICES,
+        appointment_times,
+        appointments,
+        services,
+    )
+
+    durations = {r["service_key"]: int(r["duration_minutes"]) for r in services()}
+    customers = {r["customer_key"]: r["display_name"] for r in _rows("customers.csv")}
+    rows = appointments()
+    assert (len(durations), len(rows)) == (EXPECTED_SERVICES, EXPECTED_APPOINTMENTS)
+    assert [(s.service_key, s.duration_minutes, s.price_minor) for s in SERVICES] == [
+        (r["service_key"], int(r["duration_minutes"]), int(r["price_bdt"]) * 100) for r in services()]
+    expected = []
+    for row in rows:
+        day = datetime.fromisoformat(row["date"]).date()
+        assert within_hours(day, parse_time(row["start_time"]), durations[row["service_key"]])
+        assert row["status"] in {"booked", "completed", "cancelled", "no_show"}
+        assert row["customer_key"] in customers if row["customer_key"] else row["customer_name"]
+        start, end = appointment_times(row, durations[row["service_key"]])
+        name = customers[row["customer_key"]] if row["customer_key"] else row["customer_name"]
+        expected.append((row["appointment_key"], row["service_key"], name, start, end, row["status"]))
+    assert sorted(expected) == sorted(
+        (a.appointment_key, a.service_key, a.customer_name, a.starts_at, a.ends_at, a.status)
+        for a in APPOINTMENTS)
+    # The seeded calendar never double-books the shop.
+    for a in APPOINTMENTS:
+        assert not clashes(APPOINTMENTS, a.starts_at, a.ends_at, a.appointment_key) or a.status != "booked"

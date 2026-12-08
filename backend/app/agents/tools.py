@@ -14,6 +14,19 @@ from typing import Any
 
 from backend.app.actions import STOCK_REASONS, Proposal, ProposalRejected, ProposalStore
 from backend.app.authorization import Permission, TenantAuthority, require_permission
+from backend.app.bookings import (
+    HOURS_TEXT,
+    Appointment,
+    Schedule,
+    ScheduleReader,
+    Service,
+    clashes,
+    free_slots,
+    local_start,
+    local_view,
+    parse_time,
+    within_hours,
+)
 from backend.app.business_facts import (
     CustomerTimelineReader,
     CustomerValueReader,
@@ -55,6 +68,7 @@ class AgentServices:
     stock_history: StockHistoryReader | None = None
     workflows: WorkflowStore | None = None
     suppliers: SupplierReader | None = None
+    schedule: ScheduleReader | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -332,6 +346,11 @@ _FIELD_HELP = {
     "update_task": "task_key must be an open task from pending_tasks; change one of complete, "
                    "start, reassign (needs assignee), reschedule (needs due_in_days 0-90). "
                    "complete/start take no assignee or due date.",
+    "book_appointment": "service is a service_key like SVC-001 or its name; customer is a "
+                        "customer_key like CUST-001 or the customer's name; day_offset 0-60 "
+                        "(0 = today); time like 15:30 inside shop hours 10:00-20:00.",
+    "change_appointment": "appointment_key like APT-001 from appointment_schedule; change one of "
+                          "reschedule (needs day_offset and time) or cancel (no time).",
     "save_draft": "kind one of campaign, content, social_post, seo, ad, workflow, message; "
                   "title 3-200 chars; body 10-8000 chars.",
 }
@@ -655,6 +674,181 @@ def _customer_segments(ctx: ToolContext, args: dict) -> ToolResult:
     )
 
 
+# ── bookings ────────────────────────────────────────────────────────────────
+
+MAX_BOOKING_DAYS = 60
+
+
+def _day(ctx: ToolContext, args: dict) -> date | None:
+    """A booking day is the server business date plus an offset, never model date math."""
+    offset = _int_arg(args, "day_offset")
+    if offset is None or not 0 <= offset <= MAX_BOOKING_DAYS:
+        return None
+    return ctx.reference_date + timedelta(days=offset)
+
+
+def _schedule(ctx: ToolContext, start: date, end: date):
+    return ctx.need("schedule")(ctx.authority, start, end)
+
+
+def _service_row(service: Service) -> dict:
+    return {"service_key": service.service_key, "name": service.name,
+            "duration_minutes": service.duration_minutes,
+            "price_bdt": _bdt(service.price_minor)}
+
+
+def _find_service(services: list[Service], query: str) -> tuple[Service | None, list[Service]]:
+    exact = [s for s in services if s.service_key.casefold() == query.strip().casefold()]
+    if exact:
+        return exact[0], exact
+    tokens = _tokens(query)
+    matches = [s for s in services if tokens and all(t in s.name.casefold() for t in tokens)]
+    if not matches and tokens:
+        matches = [s for s in services if any(t in s.name.casefold() for t in tokens)]
+    return (matches[0] if len(matches) == 1 else None), matches
+
+
+def _appointment_schedule(ctx: ToolContext, args: dict) -> ToolResult:
+    days = _days(args, 7, 1, 30)
+    start = ctx.reference_date
+    end = start + timedelta(days=days - 1)
+    schedule = _schedule(ctx, start, end)
+    booked = [a for a in schedule.appointments if a.status == "booked"]
+    by_day: dict[str, int] = {}
+    for appointment in booked:
+        key = local_view(appointment)["date"]
+        by_day[key] = by_day.get(key, 0) + 1
+    statuses: dict[str, int] = {}
+    for appointment in schedule.appointments:
+        statuses[appointment.status] = statuses.get(appointment.status, 0) + 1
+    return ToolResult(
+        {"today": start.isoformat(), "to": end.isoformat(), "shop_hours": HOURS_TEXT,
+         "booked_count": len(booked), "count_by_status": statuses, "booked_by_day": by_day,
+         "services": [_service_row(s) for s in schedule.services],
+         "appointments": [local_view(a) for a in schedule.appointments[:MAX_LIST_ROWS]]},
+        f"Bookings: {len(booked)} booked, {start.isoformat()} to {end.isoformat()}",
+    )
+
+
+def _free_slots(ctx: ToolContext, args: dict) -> ToolResult:
+    day = _day(ctx, args)
+    if day is None:
+        return ToolResult({"error": f"day_offset must be 0-{MAX_BOOKING_DAYS} (0 = today)."},
+                          "Free slots: needs a day")
+    schedule = _schedule(ctx, day, day)
+    service, candidates = _find_service(schedule.services, str(args.get("service", "")))
+    if service is None:
+        return ToolResult({"error": "Name exactly one service.",
+                           "services": [_service_row(s) for s in candidates or schedule.services]},
+                          "Free slots: needs one service")
+    slots = free_slots(schedule.appointments, day, service.duration_minutes)
+    return ToolResult(
+        {"date": day.isoformat(), "weekday": day.strftime("%A"), "service": _service_row(service),
+         "shop_hours": HOURS_TEXT, "free_count": len(slots), "free_start_times": slots},
+        f"Free slots: {len(slots)} for {service.name} on {day.isoformat()}",
+    )
+
+
+def _slot_problem(schedule, day: date, at, minutes: int, ignore: str | None = None) -> dict | None:
+    if not within_hours(day, at, minutes):
+        return {"error": f"That time does not fit inside shop hours {HOURS_TEXT}."}
+    start = local_start(day, at)
+    taken = clashes(schedule.appointments, start, start + timedelta(minutes=minutes), ignore)
+    if taken:
+        return {"error": f"{day.isoformat()} {at.strftime('%H:%M')} is already booked "
+                         f"({taken[0].appointment_key}).",
+                "free_start_times_that_day": free_slots(schedule.appointments, day, minutes, ignore)}
+    return None
+
+
+def _propose_booking(ctx: ToolContext, args: dict) -> ToolResult:
+    day, at = _day(ctx, args), parse_time(str(args.get("time", "")))
+    if day is None or at is None:
+        return ToolResult({"error": "Give day_offset and time.", "fix": _FIELD_HELP["book_appointment"]},
+                          "Proposal: book_appointment rejected")
+    schedule = _schedule(ctx, day, day)
+    service, candidates = _find_service(schedule.services, str(args.get("service", "")))
+    if service is None:
+        return ToolResult({"error": "Name exactly one service.",
+                           "services": [_service_row(s) for s in candidates or schedule.services]},
+                          "Proposal: book_appointment needs one service")
+    problem = _slot_problem(schedule, day, at, service.duration_minutes)
+    if problem:
+        return ToolResult(problem, "Proposal: book_appointment slot not free")
+    customer = " ".join(str(args.get("customer", "")).split())[:120]
+    is_key = customer.upper().startswith("CUST-")
+    payload = {"service_key": service.service_key, "service_name": service.name,
+               "customer_key": customer.upper() if is_key else None,
+               "customer_name": customer.upper() if is_key else customer,
+               "day": day.isoformat(), "start_time": at.strftime("%H:%M"),
+               "duration_minutes": service.duration_minutes,
+               "note": str(args.get("note") or "")[:200]}
+    result = _propose(ctx, "book_appointment", payload)
+    if "proposal_id" in result.data:
+        end = local_start(day, at) + timedelta(minutes=service.duration_minutes)
+        result.data.update({"service": service.name, "date": day.isoformat(),
+                            "weekday": day.strftime("%A"), "time": at.strftime("%H:%M"),
+                            "end_time": end.strftime("%H:%M")})
+    return result
+
+
+def _find_appointment(ctx: ToolContext, key: str) -> tuple[Appointment | None, Schedule]:
+    schedule = _schedule(ctx, ctx.reference_date,
+                         ctx.reference_date + timedelta(days=MAX_BOOKING_DAYS))
+    found = next((a for a in schedule.appointments if a.appointment_key.upper() == key), None)
+    return found, schedule
+
+
+def _propose_appointment_change(ctx: ToolContext, args: dict) -> ToolResult:
+    key = str(args.get("appointment_key", "")).strip().upper()
+    change = str(args.get("change", "")).casefold()
+    if change not in ("reschedule", "cancel"):
+        return ToolResult({"error": "Unknown change.", "fix": _FIELD_HELP["change_appointment"]},
+                          "Proposal: change_appointment rejected")
+    appointment, schedule = _find_appointment(ctx, key)
+    if appointment is None or appointment.status != "booked":
+        booked = [a.appointment_key for a in schedule.appointments if a.status == "booked"]
+        return ToolResult({"error": f"{key or 'That appointment'} is not an upcoming booked "
+                                    "appointment.", "booked_keys": booked[:MAX_LIST_ROWS]},
+                          "Proposal: change_appointment rejected")
+    minutes = int((appointment.ends_at - appointment.starts_at).total_seconds() // 60)
+    payload: dict[str, Any] = {
+        "appointment_key": appointment.appointment_key, "change": change,
+        "starts_at_before": appointment.starts_at.isoformat(),
+        "customer_name": appointment.customer_name, "service_name": appointment.service,
+        "duration_minutes": minutes}
+    if change == "reschedule":
+        day, at = _day(ctx, args), parse_time(str(args.get("time", "")))
+        if day is None or at is None:
+            return ToolResult({"error": "Reschedule needs day_offset and time.",
+                               "fix": _FIELD_HELP["change_appointment"]},
+                              "Proposal: change_appointment rejected")
+        # _day caps the offset at MAX_BOOKING_DAYS, so `schedule` already covers that day.
+        problem = _slot_problem(schedule, day, at, minutes, appointment.appointment_key)
+        if problem:
+            return ToolResult(problem, "Proposal: change_appointment slot not free")
+        payload.update({"day": day.isoformat(), "start_time": at.strftime("%H:%M")})
+    result = _propose(ctx, "change_appointment", payload)
+    if "proposal_id" in result.data:
+        result.data.update({"was": local_view(appointment)})
+    return result
+
+
+def _appointment_reminders(ctx: ToolContext, args: dict) -> ToolResult:
+    days = _days(args, 1, 1, 7)
+    start = ctx.reference_date + timedelta(days=1)
+    end = ctx.reference_date + timedelta(days=days)
+    booked = [a for a in _schedule(ctx, start, end).appointments if a.status == "booked"]
+    return ToolResult(
+        {"from": start.isoformat(), "to": end.isoformat(), "count": len(booked),
+         "appointments": [local_view(a) for a in booked[:MAX_LIST_ROWS]],
+         "note": "To prepare reminders, call propose_draft kind=message with one short "
+                 "message per appointment (name, service, date, time). BizPilot never sends "
+                 "them; the owner copies and sends."},
+        f"Reminders: {len(booked)} appointments {start.isoformat()} to {end.isoformat()}",
+    )
+
+
 TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
     AgentTool("low_stock_items",
               "List product variants at or below their low-stock level, with suggested restock units.",
@@ -794,4 +988,43 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
               _params({"days": {"type": "integer", "minimum": 7, "maximum": 365},
                        "product_query": {"type": "string", "description": "e.g. kurti, belt, BP-CAP-GRN"}}),
               _customer_segments),
+    AgentTool("appointment_schedule",
+              "Booked, completed and cancelled appointments for the next N days (default 7) "
+              "from today, with counts per day, the service list and shop hours.",
+              _params({"days": {"type": "integer", "minimum": 1, "maximum": 30}}),
+              _appointment_schedule),
+    AgentTool("free_slots",
+              "Free start times for one service on one day (shop hours, no overlaps). "
+              "Never work out dates yourself: pass day_offset.",
+              _params({"service": {"type": "string", "description": "service_key or name"},
+                       "day_offset": {"type": "integer", "minimum": 0, "maximum": 60,
+                                      "description": "0 = today, 1 = tomorrow"}},
+                      ["service", "day_offset"]),
+              _free_slots),
+    AgentTool("propose_booking",
+              "Propose booking one appointment for approval. Checks the slot is free. "
+              "Not booked until approved; the customer is never messaged.",
+              _params({"service": {"type": "string", "description": "service_key or name"},
+                       "customer": {"type": "string",
+                                    "description": "customer_key like CUST-001, or a name"},
+                       "day_offset": {"type": "integer", "minimum": 0, "maximum": 60,
+                                      "description": "0 = today, 1 = tomorrow"},
+                       "time": {"type": "string", "description": "Start time, e.g. 15:30"},
+                       "note": {"type": "string"}},
+                      ["service", "customer", "day_offset", "time"]),
+              _propose_booking, writes_proposal=True),
+    AgentTool("propose_appointment_change",
+              "Propose rescheduling or cancelling one booked appointment for approval.",
+              _params({"appointment_key": {"type": "string", "description": "e.g. APT-001"},
+                       "change": {"type": "string", "enum": ["reschedule", "cancel"]},
+                       "day_offset": {"type": "integer", "minimum": 0, "maximum": 60,
+                                      "description": "New day for reschedule; 0 = today"},
+                       "time": {"type": "string", "description": "New start time, e.g. 11:00"}},
+                      ["appointment_key", "change"]),
+              _propose_appointment_change, writes_proposal=True),
+    AgentTool("appointment_reminders",
+              "Booked appointments in the next N days (default 1 = tomorrow) that need a "
+              "reminder. Reminders are saved as drafts with propose_draft, never sent.",
+              _params({"days": {"type": "integer", "minimum": 1, "maximum": 7}}),
+              _appointment_reminders),
 )}

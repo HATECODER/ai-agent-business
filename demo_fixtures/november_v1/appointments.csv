@@ -1,0 +1,7 @@
+appointment_key,service_key,customer_key,customer_name,date,start_time,status,note
+APT-001,SVC-001,CUST-001,,2026-11-01,11:00,completed,
+APT-002,SVC-002,CUST-002,,2026-11-02,11:00,booked,Wedding on 2026-11-20
+APT-003,SVC-001,,Walk-in customer (demo),2026-11-02,15:00,booked,
+APT-004,SVC-004,CUST-004,,2026-11-03,12:00,booked,
+APT-005,SVC-002,CUST-005,,2026-11-04,17:00,booked,
+APT-007,SVC-004,CUST-006,,2026-11-02,18:00,cancelled,Customer asked to cancel

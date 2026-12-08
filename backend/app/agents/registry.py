@@ -50,6 +50,7 @@ class AgentSpec:
 
 PROFILE_AGENTS = frozenset({
     "marketing", "social_media", "content", "campaign", "seo", "ads", "invoice_payment",
+    "appointment",
 })
 
 _READ_FINANCE = ("finance_today", "period_summary", "unpaid_orders")
@@ -207,9 +208,21 @@ AGENTS: tuple[AgentSpec, ...] = (
     ),
     AgentSpec(
         "appointment", AgentGroup.OPERATIONS, "Appointment Agent", "অ্যাপয়েন্টমেন্ট এজেন্ট",
-        "Will book and remind customer appointments.",
-        AgentStatus.PLANNED, Permission.TASKS_READ,
-        data_needed="Bookings calendar and service list.",
+        "Shows the booking calendar, finds free slots, proposes bookings and changes, and "
+        "drafts reminders.",
+        AgentStatus.LIVE, Permission.TASKS_READ,
+        ("appointment_schedule", "free_slots", "propose_booking", "propose_appointment_change",
+         "appointment_reminders", "propose_draft"),
+        "Manage bookings only from tool data. For the calendar call appointment_schedule and "
+        "report booked_count and the appointments by day and time. Before booking, call "
+        "free_slots unless the owner gave an exact time; then call propose_booking. Never "
+        "work out dates: pass day_offset (0 = today, 1 = tomorrow) and let the tool return "
+        "the date. If a slot is taken, offer the free_start_times the tool returned. To move "
+        "or cancel, call propose_appointment_change with the appointment_key. For reminders, "
+        "call appointment_reminders, then propose_draft kind=message once per appointment. "
+        "Nothing is booked until approved and the customer is never messaged by BizPilot.",
+        ("Kalke kon kon appointment ache?", "Book a bridal fitting for CUST-002 tomorrow at 3pm",
+         "Agamikal er appointment er reminder draft koro"),
     ),
     # ── Finance & People ────────────────────────────────────────────────────
     AgentSpec(

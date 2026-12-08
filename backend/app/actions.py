@@ -23,6 +23,8 @@ from backend.app.authorization import (
     TenantAuthority,
     require_permission,
 )
+from backend.app.bookings import local_start, parse_time, within_hours
+from backend.app.business_date import BUSINESS_TIMEZONE
 from backend.app.database import tenant_transaction
 from backend.app.workflows import RULES as WORKFLOW_RULES
 from backend.app.workflows import WorkflowRuleInvalid, upsert_rule, validate_params
@@ -161,6 +163,60 @@ class DraftPurchaseOrderPayload(BaseModel):
         return self
 
 
+_HHMM = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
+
+
+def _check_slot(day: date | None, start_time: str | None, minutes: int) -> None:
+    at = parse_time(start_time or "")
+    if day is None or at is None:
+        raise ValueError("a date and start time are needed")
+    if not within_hours(day, at, minutes):
+        raise ValueError("the appointment must fit inside shop hours 10:00-20:00 "
+                         "and start on a quarter hour")
+
+
+class BookAppointmentPayload(BaseModel):
+    """A new appointment for one service; duration and free time are re-checked on approval."""
+
+    service_key: str = Field(min_length=1, max_length=40)
+    service_name: str = Field(default="", max_length=120)
+    customer_key: str | None = Field(default=None, min_length=1, max_length=120)
+    customer_name: str = Field(min_length=2, max_length=120)
+    day: date
+    start_time: str = Field(pattern=_HHMM)
+    duration_minutes: int = Field(ge=15, le=480)
+    note: str = Field(default="", max_length=200)
+
+    _name = field_validator("customer_name", mode="before")(lambda v: " ".join(str(v or "").split()))
+    _note = field_validator("note", mode="before")(lambda v: " ".join(str(v or "").split()))
+
+    @model_validator(mode="after")
+    def _in_hours(self) -> "BookAppointmentPayload":
+        _check_slot(self.day, self.start_time, self.duration_minutes)
+        return self
+
+
+class ChangeAppointmentPayload(BaseModel):
+    """Reschedule or cancel one booked appointment, bound to the start time seen when proposed."""
+
+    appointment_key: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9-]+$")
+    change: Literal["reschedule", "cancel"]
+    starts_at_before: datetime
+    customer_name: str = Field(default="", max_length=120)
+    service_name: str = Field(default="", max_length=120)
+    duration_minutes: int = Field(ge=15, le=480)
+    day: date | None = None
+    start_time: str | None = Field(default=None, pattern=_HHMM)
+
+    @model_validator(mode="after")
+    def _fields_match_change(self) -> "ChangeAppointmentPayload":
+        if self.change == "cancel" and (self.day or self.start_time):
+            raise ValueError("cancel takes no new time")
+        if self.change == "reschedule":
+            _check_slot(self.day, self.start_time, self.duration_minutes)
+        return self
+
+
 ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "create_task": TaskPayload,
     "save_draft": DraftPayload,
@@ -168,6 +224,8 @@ ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "adjust_stock": AdjustStockPayload,
     "set_workflow_rule": SetWorkflowRulePayload,
     "draft_purchase_order": DraftPurchaseOrderPayload,
+    "book_appointment": BookAppointmentPayload,
+    "change_appointment": ChangeAppointmentPayload,
 }
 
 ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
@@ -177,6 +235,8 @@ ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
     "adjust_stock": Permission.INVENTORY_ADJUST,
     "set_workflow_rule": Permission.APPROVE_OPERATIONS,
     "draft_purchase_order": Permission.APPROVE_OPERATIONS,
+    "book_appointment": Permission.APPROVE_OPERATIONS,
+    "change_appointment": Permission.APPROVE_OPERATIONS,
 }
 
 
@@ -453,6 +513,126 @@ def _execute_draft_purchase_order(connection: Connection, authority: TenantAutho
             "note": "Draft only. BizPilot did not send or pay anything."}
 
 
+def _lock_calendar(connection: Connection, tenant: UUID) -> None:
+    """Serialize bookings per tenant so two approvals cannot take the same slot."""
+    connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+                       {"k": f"bizpilot-calendar:{tenant}"})
+
+
+def _clash(connection: Connection, tenant: UUID, start: datetime, end: datetime,
+           ignore: UUID | None = None) -> str | None:
+    row = connection.execute(
+        text("""
+            SELECT appointment_key FROM appointments
+            WHERE tenant_id = :t AND status = 'booked' AND starts_at < :end AND ends_at > :start
+              AND (CAST(:ignore AS uuid) IS NULL OR id <> CAST(:ignore AS uuid))
+            ORDER BY starts_at LIMIT 1
+        """),
+        {"t": tenant, "start": start, "end": end, "ignore": ignore},
+    ).first()
+    return row[0] if row else None
+
+
+def _slot_text(start: datetime) -> str:
+    return start.astimezone(BUSINESS_TIMEZONE).strftime("%Y-%m-%d %H:%M")
+
+
+def _execute_book_appointment(connection: Connection, authority: TenantAuthority,
+                              proposal: Proposal) -> dict:
+    payload = BookAppointmentPayload.model_validate(proposal.payload)
+    tenant = UUID(authority.tenant_id)
+    _lock_calendar(connection, tenant)
+    service = connection.execute(
+        text("SELECT id, name, duration_minutes FROM services "
+             "WHERE tenant_id = :t AND service_key = :k AND active"),
+        {"t": tenant, "k": payload.service_key},
+    ).mappings().one_or_none()
+    if service is None:
+        raise ProposalRejected(f"Service {payload.service_key} was not found. Nothing was booked.")
+    if service["duration_minutes"] != payload.duration_minutes:
+        raise ProposalRejected(
+            f"{service['name']} now takes {service['duration_minutes']} minutes, not "
+            f"{payload.duration_minutes}. Reject it and ask again. Nothing was booked.")
+    customer_id, customer_name = None, payload.customer_name
+    if payload.customer_key:
+        customer = connection.execute(
+            text("SELECT id, display_name FROM customers WHERE tenant_id = :t AND customer_key = :k"),
+            {"t": tenant, "k": payload.customer_key},
+        ).mappings().one_or_none()
+        if customer is None:
+            raise ProposalRejected(
+                f"Customer {payload.customer_key} was not found. Nothing was booked.")
+        customer_id, customer_name = customer["id"], customer["display_name"]
+    start = local_start(payload.day, parse_time(payload.start_time))
+    end = start + timedelta(minutes=payload.duration_minutes)
+    taken = _clash(connection, tenant, start, end)
+    if taken:
+        raise ProposalRejected(
+            f"{_slot_text(start)} is no longer free ({taken} is booked then). Reject it and "
+            "ask for another time. Nothing was booked.")
+    key = f"APT-{str(proposal.id)[:8].upper()}"
+    connection.execute(
+        text("""
+            INSERT INTO appointments (id, tenant_id, appointment_key, service_id, customer_id,
+                customer_name, starts_at, ends_at, status, note, proposal_id, source_reference)
+            VALUES (:id, :t, :k, :s, :c, :name, :start, :end, 'booked', :note, :p,
+                'bizpilot-agent')
+        """),
+        {"id": uuid4(), "t": tenant, "k": key, "s": service["id"], "c": customer_id,
+         "name": customer_name[:120], "start": start, "end": end, "note": payload.note,
+         "p": proposal.id},
+    )
+    return {"appointment_key": key, "service": service["name"], "customer": customer_name,
+            "starts": _slot_text(start), "ends": end.astimezone(BUSINESS_TIMEZONE).strftime("%H:%M"), "status": "booked",
+            "note": "Booked in BizPilot only. The customer was not messaged."}
+
+
+def _execute_change_appointment(connection: Connection, authority: TenantAuthority,
+                                proposal: Proposal) -> dict:
+    payload = ChangeAppointmentPayload.model_validate(proposal.payload)
+    tenant = UUID(authority.tenant_id)
+    _lock_calendar(connection, tenant)
+    row = connection.execute(
+        text("""
+            SELECT id, appointment_key, customer_name, starts_at, ends_at, status
+            FROM appointments WHERE tenant_id = :t AND appointment_key = :k FOR UPDATE
+        """),
+        {"t": tenant, "k": payload.appointment_key},
+    ).mappings().one_or_none()
+    if row is None or row["status"] != "booked":
+        raise ProposalRejected(
+            f"Appointment {payload.appointment_key} was not found or is no longer booked. "
+            "Nothing was changed.")
+    if row["starts_at"] != payload.starts_at_before:
+        raise ProposalRejected(
+            f"Appointment {payload.appointment_key} was moved since this was proposed. Reject "
+            "it and ask again. Nothing was changed.")
+    if payload.change == "cancel":
+        connection.execute(
+            text("UPDATE appointments SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP "
+                 "WHERE tenant_id = :t AND id = :id"),
+            {"t": tenant, "id": row["id"]},
+        )
+        return {"appointment_key": row["appointment_key"], "customer": row["customer_name"],
+                "status": "cancelled", "was": _slot_text(row["starts_at"]),
+                "note": "Cancelled in BizPilot only. The customer was not messaged."}
+    start = local_start(payload.day, parse_time(payload.start_time))
+    end = start + (row["ends_at"] - row["starts_at"])
+    taken = _clash(connection, tenant, start, end, ignore=row["id"])
+    if taken:
+        raise ProposalRejected(
+            f"{_slot_text(start)} is no longer free ({taken} is booked then). Reject it and "
+            "ask for another time. Nothing was changed.")
+    connection.execute(
+        text("UPDATE appointments SET starts_at = :start, ends_at = :end, "
+             "updated_at = CURRENT_TIMESTAMP WHERE tenant_id = :t AND id = :id"),
+        {"start": start, "end": end, "t": tenant, "id": row["id"]},
+    )
+    return {"appointment_key": row["appointment_key"], "customer": row["customer_name"],
+            "status": "booked", "starts": _slot_text(start), "ends": end.astimezone(BUSINESS_TIMEZONE).strftime("%H:%M"),
+            "note": "Rescheduled in BizPilot only. The customer was not messaged."}
+
+
 EXECUTORS: dict[str, Executor] = {
     "create_task": _execute_create_task,
     "save_draft": _execute_save_draft,
@@ -460,6 +640,8 @@ EXECUTORS: dict[str, Executor] = {
     "adjust_stock": _execute_adjust_stock,
     "set_workflow_rule": _execute_set_workflow_rule,
     "draft_purchase_order": _execute_draft_purchase_order,
+    "book_appointment": _execute_book_appointment,
+    "change_appointment": _execute_change_appointment,
 }
 
 

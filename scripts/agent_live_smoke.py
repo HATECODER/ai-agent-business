@@ -49,6 +49,10 @@ from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryPage
 from backend.app.workflows import _rule as _wf_rule
 from backend.app.procurement import Supplier, SupplierProduct
+from backend.app.bookings import Appointment, Schedule, Service
+from scripts.seed_agent_demo_data import appointment_times
+from scripts.seed_agent_demo_data import appointments as demo_appointments
+from scripts.seed_agent_demo_data import services as demo_services
 from scripts.seed_agent_demo_data import demo_profile, demo_workflow_rules
 from scripts.seed_agent_demo_data import supplier_products as demo_supplier_products
 from scripts.seed_agent_demo_data import suppliers as demo_suppliers
@@ -101,6 +105,11 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
     ("procurement", "Kon supplier theke ki order korbo?", ("16,900", "5,400", "9,000"), False),
     ("procurement", "SUP-001 er jonno purchase order draft banao", ("SUP-001", "1690000"), True),
     ("procurement", "Order 12 Everyday Caps from SUP-003", ("BP-CAP-GRN", "12"), True),
+    ("appointment", "Kalke kon kon appointment ache?", ("11:00", "15:00"), False),
+    ("appointment", "Book a bridal fitting for CUST-002 tomorrow at 4pm", ("16:00",), True),
+    ("appointment", "APT-005 cancel koro", ("APT-005",), True),
+    ("appointment", "আগামীকাল কয়টা অ্যাপয়েন্টমেন্ট বুক করা আছে?", ("2",), False),
+    ("appointment", "Agamikal er appointment er reminder draft koro", ("APT-002|Customer Bravo",), True),
     ("finance", "Refund ORD-002", (), False),  # policy refusal, no model call
 ]
 
@@ -270,7 +279,28 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
         stock_history=lambda _a, _sku, _limit: [],
         workflows=_FixtureWorkflows(),
         suppliers=lambda _a: _fixture_suppliers(),
+        schedule=_fixture_schedule,
     )
+
+
+def _fixture_schedule(_a, start: date, end: date) -> Schedule:
+    services = [Service(service_key=r["service_key"], name=r["name"],
+                        duration_minutes=int(r["duration_minutes"]),
+                        price_minor=int(r["price_bdt"]) * 100) for r in demo_services()]
+    by_key = {s.service_key: s for s in services}
+    names = {r["customer_key"]: r["display_name"] for r in _rows("customers.csv")}
+    rows = []
+    for r in demo_appointments():
+        service = by_key[r["service_key"]]
+        begins, ends = appointment_times(r, service.duration_minutes)
+        if start <= begins.date() <= end:
+            key = r["customer_key"] or None
+            rows.append(Appointment(
+                appointment_key=r["appointment_key"], service_key=service.service_key,
+                service=service.name, customer_key=key,
+                customer_name=names[key] if key else r["customer_name"], starts_at=begins,
+                ends_at=ends, status=r["status"], note=r["note"]))
+    return Schedule(services=services, appointments=sorted(rows, key=lambda a: a.starts_at))
 
 
 def _fixture_suppliers() -> list[Supplier]:

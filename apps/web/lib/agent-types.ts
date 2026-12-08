@@ -13,7 +13,7 @@ export interface AgentCard {
   data_needed: string;
 }
 
-export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order";
+export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order" | "book_appointment" | "change_appointment";
 
 /** The permission the API requires to approve each action (mirrors backend actions.py). */
 export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
@@ -23,6 +23,8 @@ export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
   adjust_stock: "inventory.adjust",
   set_workflow_rule: "approvals.operations.approve",
   draft_purchase_order: "approvals.operations.approve",
+  book_appointment: "approvals.operations.approve",
+  change_appointment: "approvals.operations.approve",
 };
 
 export function approvableActions(permissions: string[]): ProposalAction[] {
@@ -285,3 +287,11 @@ export interface PurchasesView { suppliers: Supplier[]; drafts: PurchaseDraft[];
 export function bdt(minor: number): string {
   return `BDT ${Math.round(minor / 100).toLocaleString("en-US")}`;
 }
+
+export interface BookingService { service_key: string; name: string; duration_minutes: number; price_minor: number; }
+export interface AppointmentRow {
+  appointment_key: string; date: string; weekday: string; time: string; end_time: string;
+  service: string; service_key: string; customer: string; customer_key: string | null;
+  status: "booked" | "completed" | "cancelled" | "no_show"; note: string;
+}
+export interface AppointmentsView { reference_date: string; shop_hours: string; services: BookingService[]; appointments: AppointmentRow[]; }

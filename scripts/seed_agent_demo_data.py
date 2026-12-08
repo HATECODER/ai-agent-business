@@ -1,6 +1,7 @@
 """Seed synthetic agent demo data (after November facts): Business Memory interactions,
 order line items for product-level sales, the demo business profile, task
-assignees/due dates, starting workflow rules, and suppliers with purchase costs.
+assignees/due dates, starting workflow rules, suppliers with purchase costs, and
+a service list with appointments.
 
 Run after ``seed_november_demo_business_facts.py --action execute``. Uses the same
 TLS Supabase migration URL rules and removes the migration credential afterwards.
@@ -12,8 +13,11 @@ import argparse
 import csv
 import json
 
+from datetime import date, timedelta
+
 import psycopg
 
+from backend.app.bookings import local_start, parse_time
 from backend.app.business_profile import BusinessProfileInput
 from backend.app.workflows import validate_params
 from scripts.seed_november_demo_business_facts import (
@@ -29,6 +33,8 @@ EXPECTED_INTERACTIONS = 8
 EXPECTED_ORDER_ITEMS = 14
 EXPECTED_ASSIGNED_TASKS = 3
 EXPECTED_SUPPLIER_LINKS = 13
+EXPECTED_SERVICES = 4
+EXPECTED_APPOINTMENTS = 6
 
 
 def _interactions() -> list[dict[str, str]]:
@@ -159,6 +165,76 @@ def _supplier_link_count(connection: psycopg.Connection, workspace_id) -> int:
     ).fetchone()[0]
 
 
+def services() -> list[dict[str, str]]:
+    with (FIXTURE_DIR / "services.csv").open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def appointments() -> list[dict[str, str]]:
+    with (FIXTURE_DIR / "appointments.csv").open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def appointment_times(row: dict[str, str], minutes: int):
+    """Fixture rows hold Asia/Dhaka wall-clock times; the table stores timestamptz."""
+    start = local_start(date.fromisoformat(row["date"]), parse_time(row["start_time"]))
+    return start, start + timedelta(minutes=minutes)
+
+
+def seed_bookings(connection: psycopg.Connection, workspace_id, version: str) -> tuple[int, int]:
+    durations = {}
+    for row in services():
+        durations[row["service_key"]] = int(row["duration_minutes"])
+        connection.execute(
+            """
+            INSERT INTO services (id, tenant_id, service_key, name, duration_minutes, price_minor,
+                source_reference, source_version)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, service_key) DO UPDATE SET
+                name = EXCLUDED.name, duration_minutes = EXCLUDED.duration_minutes,
+                price_minor = EXCLUDED.price_minor, source_version = EXCLUDED.source_version
+            """,
+            (_stable_id(workspace_id, "service", row["service_key"]), workspace_id,
+             row["service_key"], row["name"], int(row["duration_minutes"]),
+             int(row["price_bdt"]) * 100, SOURCE_REFERENCE, version),
+        )
+    names = {row["customer_key"]: row["display_name"] for row in _customers()}
+    for row in appointments():
+        key = row["customer_key"].strip()
+        start, end = appointment_times(row, durations[row["service_key"]])
+        connection.execute(
+            """
+            INSERT INTO appointments (id, tenant_id, appointment_key, service_id, customer_id,
+                customer_name, starts_at, ends_at, status, note, source_reference)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, appointment_key) DO UPDATE SET
+                starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at,
+                status = EXCLUDED.status, note = EXCLUDED.note
+            """,
+            (_stable_id(workspace_id, "appointment", row["appointment_key"]), workspace_id,
+             row["appointment_key"], _stable_id(workspace_id, "service", row["service_key"]),
+             _stable_id(workspace_id, "customer", key) if key else None,
+             names[key] if key else row["customer_name"], start, end, row["status"],
+             row["note"], SOURCE_REFERENCE),
+        )
+    return _booking_counts(connection, workspace_id)
+
+
+def _customers() -> list[dict[str, str]]:
+    with (FIXTURE_DIR / "customers.csv").open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _booking_counts(connection: psycopg.Connection, workspace_id) -> tuple[int, int]:
+    return (
+        connection.execute("SELECT COUNT(*) FROM services WHERE tenant_id = %s",
+                           (workspace_id,)).fetchone()[0],
+        connection.execute("SELECT COUNT(*) FROM appointments WHERE tenant_id = %s "
+                           "AND source_reference = %s",
+                           (workspace_id, SOURCE_REFERENCE)).fetchone()[0],
+    )
+
+
 def demo_workflow_rules() -> list[dict]:
     rules = json.loads((FIXTURE_DIR / "workflow_rules.json").read_text(encoding="utf-8"))
     for rule in rules:
@@ -265,23 +341,29 @@ def main(argv: list[str] | None = None) -> int:
                 assigned = seed_task_assignments(connection, workspace_id)
                 rules = seed_workflow_rules(connection, workspace_id)
                 links = seed_suppliers(connection, workspace_id, version)
+                service_count, appointment_count = seed_bookings(connection, workspace_id, version)
             else:
                 links = _supplier_link_count(connection, workspace_id)
                 rules = _rule_count(connection, workspace_id)
                 shop = _profile_name(connection, workspace_id)
                 assigned = _assigned_count(connection, workspace_id)
-            if links != EXPECTED_SUPPLIER_LINKS:
-                raise RuntimeError(f"Expected {EXPECTED_SUPPLIER_LINKS} supplier links, found {links}.")
-            if rules != len(demo_workflow_rules()):
-                raise RuntimeError(f"Expected {len(demo_workflow_rules())} workflow rules, found {rules}.")
-            if assigned != EXPECTED_ASSIGNED_TASKS:
-                raise RuntimeError(f"Expected {EXPECTED_ASSIGNED_TASKS} assigned tasks, found {assigned}.")
+                service_count, appointment_count = _booking_counts(connection, workspace_id)
                 count = connection.execute(
                     "SELECT COUNT(*) FROM customer_interactions WHERE tenant_id = %s", (workspace_id,),
                 ).fetchone()[0]
                 items = connection.execute(
                     "SELECT COUNT(*) FROM order_items WHERE tenant_id = %s", (workspace_id,),
                 ).fetchone()[0]
+            if links != EXPECTED_SUPPLIER_LINKS:
+                raise RuntimeError(f"Expected {EXPECTED_SUPPLIER_LINKS} supplier links, found {links}.")
+            if (service_count, appointment_count) != (EXPECTED_SERVICES, EXPECTED_APPOINTMENTS):
+                raise RuntimeError(f"Expected {EXPECTED_SERVICES} services and "
+                                   f"{EXPECTED_APPOINTMENTS} demo appointments, found "
+                                   f"{service_count} and {appointment_count}.")
+            if rules != len(demo_workflow_rules()):
+                raise RuntimeError(f"Expected {len(demo_workflow_rules())} workflow rules, found {rules}.")
+            if assigned != EXPECTED_ASSIGNED_TASKS:
+                raise RuntimeError(f"Expected {EXPECTED_ASSIGNED_TASKS} assigned tasks, found {assigned}.")
             if count != EXPECTED_INTERACTIONS:
                 raise RuntimeError(f"Expected {EXPECTED_INTERACTIONS} interactions, found {count}.")
             if items != EXPECTED_ORDER_ITEMS:
@@ -296,7 +378,8 @@ def main(argv: list[str] | None = None) -> int:
         if remove_credential:
             _remove_migration_credential()
     print(f"Agent demo data {args.action} completed: {count} interactions, {items} order items, "
-          f"profile '{shop}', {assigned} assigned tasks, {rules} workflow rules, {links} supplier links.")
+          f"profile '{shop}', {assigned} assigned tasks, {rules} workflow rules, {links} supplier links, "
+          f"{service_count} services, {appointment_count} appointments.")
     return 0
 
 

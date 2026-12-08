@@ -119,6 +119,17 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     assert "GRANT UPDATE (status) ON purchase_order_drafts TO bizpilot_runtime" in sql
     assert "line_total_minor = quantity * unit_cost_minor" in sql
     assert "'set_workflow_rule', 'draft_purchase_order')" in sql
+    for table in ("services", "appointments"):
+        assert f"CREATE TABLE {table}" in sql
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+        assert f"CREATE POLICY {table}_runtime_select" in sql
+    assert "CREATE POLICY appointments_runtime_insert" in sql
+    assert "CREATE POLICY appointments_runtime_update" in sql
+    assert "GRANT SELECT ON services TO bizpilot_runtime" in sql
+    assert "GRANT SELECT, INSERT ON appointments TO bizpilot_runtime" in sql
+    assert ("GRANT UPDATE (starts_at, ends_at, status, updated_at) ON appointments "
+            "TO bizpilot_runtime") in sql
+    assert "'draft_purchase_order', 'book_appointment', 'change_appointment')" in sql
     assert "GRANT DELETE" not in sql
 
 

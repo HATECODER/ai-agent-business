@@ -219,3 +219,4 @@ a.agent-card:hover { border-color: var(--green); transform: translateY(-2px); }
 .supplier-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .supplier-table th, .supplier-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e3e8e5; }
 .supplier-table tr.low td { color: #9a3b12; }
+.supplier-table tr.muted td { color: var(--muted); text-decoration: line-through; }

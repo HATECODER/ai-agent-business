@@ -948,3 +948,86 @@ def test_suppliers_are_read_only_and_purchase_drafts_are_checked_and_isolated(mi
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))
+
+
+def test_bookings_are_checked_serialized_and_isolated(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.bookings import database_schedule_reader
+
+    service_a = UUID("10000000-0000-0000-0000-0000000000f1")
+    service_b = UUID("20000000-0000-0000-0000-0000000000f1")
+    customer_a = UUID("10000000-0000-0000-0000-0000000000f2")
+    with migrated_database.begin() as connection:
+        for service, tenant, key in ((service_a, TENANT_A, "SVC-A"), (service_b, TENANT_B, "SVC-B")):
+            connection.execute(text(
+                "INSERT INTO services (id, tenant_id, service_key, name, duration_minutes) "
+                "VALUES (:id, :t, :k, 'Fitting', 60)"), {"id": service, "t": tenant, "k": key})
+        connection.execute(text("""
+            INSERT INTO customers (id, tenant_id, customer_key, display_name,
+                                   source_reference, source_version, observed_at)
+            VALUES (:c, :t, 'BOOK-CUST-1', 'Booking Customer', 'test', 'v1', CURRENT_TIMESTAMP)
+        """), {"c": customer_a, "t": TENANT_A})
+
+    store = DatabaseProposalStore(migrated_database)
+    booking = {"service_key": "SVC-A", "customer_key": "BOOK-CUST-1", "customer_name": "BOOK-CUST-1",
+               "day": "2026-11-02", "start_time": "11:00", "duration_minutes": 60}
+    booked = store.approve(authority_a(), store.propose(
+        authority_a(), "appointment", "book_appointment", booking).id, "corr-1").result
+    assert booked["appointment_key"].startswith("APT-")
+    assert booked["customer"] == "Booking Customer" and booked["starts"] == "2026-11-02 11:00"
+
+    read = database_schedule_reader(migrated_database)
+    seen = read(authority_a(), date(2026, 11, 2), date(2026, 11, 2))
+    assert [(a.appointment_key, a.customer_key, a.status) for a in seen.appointments] == [
+        (booked["appointment_key"], "BOOK-CUST-1", "booked")]
+    assert [s.service_key for s in seen.services] == ["SVC-A"]
+    assert read(authority_b(), date(2026, 11, 1), date(2026, 11, 30)).appointments == []
+
+    # An overlapping booking is refused at approval, even though it was valid when proposed.
+    overlap = store.propose(authority_a(), "appointment", "book_appointment",
+                            {**booking, "customer_key": None, "customer_name": "Walk-in",
+                             "start_time": "11:30"})
+    with pytest.raises(ProposalRejected, match="no longer free"):
+        store.approve(authority_a(), overlap.id, "corr-2")
+    # A changed service duration makes the proposal stale.
+    stale = store.propose(authority_a(), "appointment", "book_appointment",
+                          {**booking, "start_time": "15:00", "duration_minutes": 30})
+    with pytest.raises(ProposalRejected, match="now takes 60 minutes"):
+        store.approve(authority_a(), stale.id, "corr-3")
+    # Tenant B cannot book tenant A's service.
+    forged = store.propose(authority_b(), "appointment", "book_appointment",
+                           {**booking, "customer_key": None, "customer_name": "Forged"})
+    with pytest.raises(ProposalRejected, match="not found"):
+        store.approve(authority_b(), forged.id, "corr-4")
+
+    start = seen.appointments[0].starts_at.isoformat()
+    move = {"appointment_key": booked["appointment_key"], "change": "reschedule",
+            "starts_at_before": start, "duration_minutes": 60, "day": "2026-11-03",
+            "start_time": "10:00"}
+    moved = store.approve(authority_a(), store.propose(
+        authority_a(), "appointment", "change_appointment", move).id, "corr-5").result
+    assert moved["starts"] == "2026-11-03 10:00" and moved["ends"] == "11:00"
+    # The same move again is stale: the appointment no longer starts at `start`.
+    again = store.propose(authority_a(), "appointment", "change_appointment",
+                          {**move, "start_time": "12:00"})
+    with pytest.raises(ProposalRejected, match="was moved"):
+        store.approve(authority_a(), again.id, "corr-6")
+    moved_start = read(authority_a(), date(2026, 11, 3), date(2026, 11, 3)).appointments[0].starts_at
+    cancel = {"appointment_key": booked["appointment_key"], "change": "cancel",
+              "starts_at_before": moved_start.isoformat(), "duration_minutes": 60}
+    cancelled = store.approve(authority_a(), store.propose(
+        authority_a(), "appointment", "change_appointment", cancel).id, "corr-7").result
+    assert cancelled["status"] == "cancelled" and cancelled["was"] == "2026-11-03 10:00"
+
+    for statement in (
+        "UPDATE appointments SET customer_name = 'Changed'",
+        "UPDATE appointments SET service_id = service_id",
+        "UPDATE services SET duration_minutes = 15",
+        "INSERT INTO services (id, tenant_id, service_key, name, duration_minutes) VALUES "
+        "(gen_random_uuid(), NULLIF(current_setting('app.tenant_id', true), '')::uuid, "
+        "'SVC-X', 'Forged', 30)",
+        "DELETE FROM appointments",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))

@@ -296,9 +296,9 @@ def test_agents_list_and_planned_agent_is_locked():
     assert response.status_code == 200
     cards = {c["id"]: c for c in response.json()}
     assert len(cards) == 18 and cards["inventory"]["available"]
-    assert cards["appointment"]["status"] == "planned" and not cards["appointment"]["available"]
+    assert cards["hr"]["status"] == "planned" and not cards["hr"]["available"]
     planned = client(ScriptedModel()).post(
-        "/api/v1/agents/appointment/chat", headers=HEADERS, json={"message": "hello"})
+        "/api/v1/agents/hr/chat", headers=HEADERS, json={"message": "hello"})
     assert planned.status_code == 409
 
 

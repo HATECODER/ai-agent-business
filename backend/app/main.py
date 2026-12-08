@@ -1,7 +1,7 @@
 """Commercial API shell with managed identity and tenant authorization."""
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -62,6 +62,13 @@ from backend.app.business_profile import (
     DatabaseProfileStore,
     ProfileStore,
     ProfileUnavailable,
+)
+from backend.app.bookings import (
+    HOURS_TEXT,
+    BookingsUnavailable,
+    Service,
+    database_schedule_reader,
+    local_view,
 )
 from backend.app.procurement import (
     DatabasePurchaseDraftStore,
@@ -178,6 +185,27 @@ class PurchasesView(BaseModel):
     drafts: list[PurchaseDraftView]
 
 
+class AppointmentRow(BaseModel):
+    appointment_key: str
+    date: str
+    weekday: str
+    time: str
+    end_time: str
+    service: str
+    service_key: str
+    customer: str
+    customer_key: str | None
+    status: str
+    note: str
+
+
+class AppointmentsView(BaseModel):
+    reference_date: str
+    shop_hours: str
+    services: list[Service]
+    appointments: list[AppointmentRow]
+
+
 class WorkflowList(BaseModel):
     rules: list[WorkflowRule]
     can_manage: bool
@@ -215,6 +243,7 @@ def _database_agent_services() -> AgentServices:
         stock_history=database_stock_history_reader(engine),
         workflows=DatabaseWorkflowStore(engine),
         suppliers=database_supplier_reader(engine),
+        schedule=database_schedule_reader(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )
@@ -815,6 +844,26 @@ def create_app(
         except ProcurementUnavailable:
             deny_request(request, "purchases_unavailable", 503, "Purchases unavailable.")
         return _draft_view(request, authority, draft)
+
+    @app.get("/api/v1/appointments", response_model=AppointmentsView)
+    def list_appointments(
+        request: Request,
+        days: int = Query(default=14, ge=1, le=60),
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> AppointmentsView:
+        reader = _services(request).schedule
+        if reader is None:
+            deny_request(request, "appointments_configuration", 503, "Appointments unavailable.")
+        start = business_date()
+        try:
+            schedule = reader(authority, start, start + timedelta(days=days - 1))
+        except AuthorizationDenied:
+            deny_request(request, "appointments_permission_denied", 403, "Permission denied.")
+        except BookingsUnavailable:
+            deny_request(request, "appointments_unavailable", 503, "Appointments unavailable.")
+        return AppointmentsView(
+            reference_date=start.isoformat(), shop_hours=HOURS_TEXT, services=schedule.services,
+            appointments=[AppointmentRow(**local_view(a)) for a in schedule.appointments])
 
     def _profiles(request: Request) -> ProfileStore:
         store = request.app.state.profile_store
