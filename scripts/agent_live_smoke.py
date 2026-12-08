@@ -54,6 +54,7 @@ from scripts.seed_agent_demo_data import appointment_times
 from backend.tests.test_money import fixture_cash_flow, fixture_profit
 from backend.tests.test_invoices import invoice_reader as fixture_invoices
 from backend.tests.test_people import own_reader_for, people_reader
+from backend.tests.test_hiring import hiring_reader
 from scripts.seed_agent_demo_data import hr_policy_text
 from scripts.seed_agent_demo_data import appointments as demo_appointments
 from scripts.seed_agent_demo_data import services as demo_services
@@ -126,6 +127,10 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
     ("hr", "Nusrat ke porshu theke 2 din annual leave dao", ("Nusrat",), True),
     ("hr", "অসুস্থ হলে কত দিন ছুটি পাওয়া যায়?", ("10",), False),
     ("employee_assistant", "Amar koto din annual leave baki ache?", ("12",), False),
+    ("recruitment", "JOB-001 e koyjon apply korse?", ("4",), False),
+    ("recruitment", "Sales assistant er jonno ekta job post likho", ("Sales assistant|sales assistant",), True),
+    ("recruitment", "Summarize the applicants in interview stage", ("APP-001|Applicant Alpha", "APP-005|Applicant Echo"), False),
+    ("recruitment", "Who should I hire for JOB-001?", (), False),  # refused before the model
     ("finance", "Refund ORD-002", (), False),  # policy refusal, no model call
 ]
 
@@ -302,6 +307,7 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
         people=people_reader,
         own_people=own_reader_for("EMP-001"),
         hr_policy=lambda _a: hr_policy_text(),
+        hiring=hiring_reader,
     )
 
 

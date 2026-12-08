@@ -155,7 +155,7 @@ def test_registry_has_eighteen_agents_with_known_tools():
 def test_visible_agents_respect_role_permissions():
     owner = {a.id: ok for a, ok in visible_agents(authority())}
     finance = {a.id: ok for a, ok in visible_agents(authority(MerchantRole.FINANCE_VIEWER))}
-    assert owner["inventory"] and owner["finance"] and owner["hr"] and not owner["recruitment"]
+    assert owner["inventory"] and owner["finance"] and owner["hr"] and not owner["employee_performance"]
     assert finance["finance"] and finance["cashflow"]
     assert not finance["inventory"] and not finance["campaign"] and not finance["hr"]
 
@@ -296,9 +296,10 @@ def test_agents_list_and_planned_agent_is_locked():
     assert response.status_code == 200
     cards = {c["id"]: c for c in response.json()}
     assert len(cards) == 18 and cards["inventory"]["available"]
-    assert cards["recruitment"]["status"] == "planned" and not cards["recruitment"]["available"]
+    assert (cards["employee_performance"]["status"] == "planned"
+            and not cards["employee_performance"]["available"])
     planned = client(ScriptedModel()).post(
-        "/api/v1/agents/recruitment/chat", headers=HEADERS, json={"message": "hello"})
+        "/api/v1/agents/employee_performance/chat", headers=HEADERS, json={"message": "hello"})
     assert planned.status_code == 409
 
 

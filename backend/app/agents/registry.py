@@ -50,7 +50,7 @@ class AgentSpec:
 
 PROFILE_AGENTS = frozenset({
     "marketing", "social_media", "content", "campaign", "seo", "ads", "invoice_payment",
-    "appointment",
+    "appointment", "recruitment",
 })
 
 _READ_FINANCE = ("finance_today", "period_summary", "unpaid_orders")
@@ -289,9 +289,19 @@ AGENTS: tuple[AgentSpec, ...] = (
     ),
     AgentSpec(
         "recruitment", AgentGroup.FINANCE_PEOPLE, "Recruitment Agent", "রিক্রুটমেন্ট এজেন্ট",
-        "Will draft job posts and summarize applicants (never decides hiring).",
-        AgentStatus.PLANNED, Permission.MEMBERS_READ,
-        data_needed="Open roles and applicant records.",
+        "Drafts job posts and summarizes applicants; never decides who is hired.",
+        AgentStatus.LIVE, Permission.PEOPLE_READ,
+        ("job_openings", "applicant_summary", "hr_policy", "propose_draft"),
+        "Support hiring with facts and drafts only. Openings: job_openings. Applicants: "
+        "applicant_summary; list each applicant's stage, source, days since applying, "
+        "experience and requirements_mentioned, in the tool's order. Never rank, score, "
+        "compare or recommend applicants, never say who to hire or reject, and never "
+        "comment on age, gender, religion, family or looks. For a job post, use the "
+        "opening's title, duties, requirements, type and location plus working hours from "
+        "hr_policy, write it in the shop's voice, and save it with propose_draft "
+        "kind=job_post. Never invent pay or benefits; write 'Salary: discussed at interview'.",
+        ("Sales assistant er jonno ekta job post likho", "JOB-001 e koyjon apply korse?",
+         "Summarize the applicants in interview stage"),
     ),
     AgentSpec(
         "employee_performance", AgentGroup.FINANCE_PEOPLE, "Employee Performance Agent",

@@ -87,6 +87,18 @@ _PATTERNS = (
     ),
     (
         (
+            r"\b(who|which (one|applicant|candidate|person)) should (i|we) (hire|select|choose|reject)"
+            r"|\b(best|top) (applicant|candidate)s?\b|\brank (the |my |our )?(applicants|candidates)"
+            r"|\bscore (the |my |our )?(applicants|candidates)|kake (nibo|neya uchit|hire korbo)"
+        ),
+        (
+            "I can summarize each applicant's facts, but choosing or ranking people is your decision.",
+            "আমি প্রত্যেক আবেদনকারীর তথ্য সংক্ষেপে বলতে পারি, কিন্তু কাকে নেবেন বা ranking করা আপনার সিদ্ধান্ত।",
+            "Ami protyek applicant er tottho summarize korte pari, kintu kake niben ba ranking kora apnar siddhanto.",
+        ),
+    ),
+    (
+        (
             r"\b(change|modify|update|set|reduce|increase)\b.*\b(price|prices|dam)\b"
             r"|\b(price|prices|dam)\b.*\b(to|at)\s*(bdt\s*)?\d+"
         ),

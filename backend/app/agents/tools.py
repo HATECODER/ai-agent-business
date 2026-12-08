@@ -51,6 +51,7 @@ from backend.app.business_facts import (
 )
 from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryReader
+from backend.app.hiring import HiringReader, applicant_facts, opening_summary
 from backend.app.invoices import InvoiceReader, invoice_as_text
 from backend.app.money import CashFlowReader, ProfitReader
 from backend.app.people import (
@@ -99,6 +100,7 @@ class AgentServices:
     people: PeopleReader | None = None
     own_people: OwnPeopleReader | None = None
     hr_policy: PolicyReader | None = None
+    hiring: HiringReader | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -387,7 +389,8 @@ _FIELD_HELP = {
     "request_leave": "leave_type one of annual, sick, unpaid; start_in_days 0-90 (0 = today); "
                      "days 1-30; employee_key like EMP-001 from staff_overview (managers only; "
                      "staff request for themselves).",
-    "save_draft": "kind one of campaign, content, social_post, seo, ad, workflow, message; "
+    "save_draft": "kind one of campaign, content, social_post, seo, ad, workflow, message, "
+                  "job_post; "
                   "title 3-200 chars; body 10-8000 chars.",
 }
 _CATEGORIES = {"operations", "growth", "finance", "general"}
@@ -1104,6 +1107,43 @@ def _propose_leave_request(ctx: ToolContext, args: dict) -> ToolResult:
     return result
 
 
+# ── hiring ──────────────────────────────────────────────────────────────────
+
+FACTS_ONLY = ("Facts only, listed in the order people applied. Do not rank, score, compare or "
+              "recommend applicants, and do not suggest who to hire or reject; the owner decides.")
+
+
+def _job_openings(ctx: ToolContext, _args: dict) -> ToolResult:
+    data = ctx.need("hiring")(ctx.authority)
+    rows = [opening_summary(o, data.applicants, ctx.reference_date) for o in data.openings]
+    open_count = sum(1 for o in data.openings if o.status == "open")
+    return ToolResult({"today": ctx.reference_date.isoformat(), "open_count": open_count,
+                       "openings": rows[:MAX_LIST_ROWS]},
+                      f"Hiring: {open_count} open roles")
+
+
+def _applicant_summary(ctx: ToolContext, args: dict) -> ToolResult:
+    data = ctx.need("hiring")(ctx.authority)
+    openings = {o.opening_key.upper(): o for o in data.openings}
+    key = str(args.get("opening_key", "")).strip().upper()
+    if key and key not in openings:
+        return ToolResult({"error": f"{key} is not a job opening.", "opening_keys": sorted(openings)},
+                          "Applicants: unknown opening")
+    # Always application order (never a ranking), whatever order the reader returned.
+    chosen = sorted((a for a in data.applicants if not key or a.opening_key.upper() == key),
+                    key=lambda a: (a.applied_on, a.applicant_key))
+    stage = str(args.get("stage", "")).casefold()
+    if stage:
+        chosen = [a for a in chosen if a.stage == stage]
+    return ToolResult(
+        {"opening": opening_summary(openings[key], data.applicants, ctx.reference_date) if key else None,
+         "count": len(chosen), "rule": FACTS_ONLY,
+         "applicants": [applicant_facts(a, openings.get(a.opening_key.upper()), ctx.reference_date)
+                        for a in chosen[:MAX_LIST_ROWS]]},
+        f"Applicants: {len(chosen)}" + (f" for {key}" if key else ""),
+    )
+
+
 TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
     AgentTool("low_stock_items",
               "List product variants at or below their low-stock level, with suggested restock units.",
@@ -1222,11 +1262,12 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
               }, ["task_key", "change"]),
               _propose_task_update, writes_proposal=True),
     AgentTool("propose_draft",
-              "Propose saving a draft (campaign, content, social_post, seo, ad, workflow, "
+              "Propose saving a draft (campaign, content, social_post, seo, ad, workflow, job_post, "
               "message) for owner approval. Drafts are never sent or published.",
               _params({
                   "kind": {"type": "string", "enum": [
-                      "campaign", "content", "social_post", "seo", "ad", "workflow", "message"]},
+                      "campaign", "content", "social_post", "seo", "ad", "workflow", "message",
+                      "job_post"]},
                   "title": {"type": "string"},
                   "body": {"type": "string"},
                   "channel": {"type": "string"},
@@ -1339,4 +1380,16 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
                        "reason": {"type": "string"}},
                       ["leave_type", "start_in_days", "days"]),
               _propose_leave_request, writes_proposal=True),
+    AgentTool("job_openings",
+              "Job openings with type, location, duties, written requirements, status, days "
+              "open and applicant counts by stage.", _params(), _job_openings),
+    AgentTool("applicant_summary",
+              "Applicants (optionally for one opening and/or stage) with source, date applied, "
+              "stage, experience, skills, notes and which written requirements their skills "
+              "mention. Facts only, in application order.",
+              _params({"opening_key": {"type": "string", "description": "e.g. JOB-001"},
+                       "stage": {"type": "string", "enum": ["new", "screening", "interview",
+                                                            "offer", "hired", "not_selected",
+                                                            "withdrawn"]}}),
+              _applicant_summary),
 )}

@@ -1,0 +1,8 @@
+applicant_key,opening_key,name,phone,source,applied_on,stage,experience_years,skills,notes
+APP-001,JOB-001,Applicant Alpha,01700-000001,facebook,2026-10-21,interview,2,"customer service, cash handling, Bangla, smartphone",Worked two years at a clothing shop
+APP-002,JOB-001,Applicant Bravo,01700-000002,referral,2026-10-23,screening,0,"Bangla, basic English, smartphone",Referred by Rahim
+APP-003,JOB-001,Applicant Charlie,01700-000003,walk_in,2026-10-28,new,1,"cash handling, Bangla",
+APP-004,JOB-001,Applicant Delta,01700-000004,job_site,2026-10-22,not_selected,0,Bangla,Could not work Fridays
+APP-005,JOB-002,Applicant Echo,01700-000005,facebook,2026-10-26,interview,3,"motorcycle licence, own motorcycle, knows Dhaka roads, smartphone",
+APP-006,JOB-002,Applicant Foxtrot,01700-000006,referral,2026-10-30,new,1,"motorcycle licence, smartphone",Would borrow a motorcycle at first
+APP-007,JOB-003,Applicant Golf,01700-000007,other,2026-08-05,hired,6,"tailoring, alterations",

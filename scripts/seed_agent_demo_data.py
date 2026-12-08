@@ -2,7 +2,7 @@
 order line items for product-level sales, the demo business profile, task
 assignees/due dates, starting workflow rules, suppliers with purchase costs, and
 a service list with appointments, dated payments, variant cost prices, and
-employees with attendance, leave and an HR policy.
+employees with attendance, leave and an HR policy, and job openings with applicants.
 
 Run after ``seed_november_demo_business_facts.py --action execute``. Uses the same
 TLS Supabase migration URL rules and removes the migration credential afterwards.
@@ -41,6 +41,8 @@ EXPECTED_COSTED_VARIANTS = 12
 EXPECTED_EMPLOYEES = 3
 EXPECTED_ATTENDANCE = 21
 EXPECTED_LEAVE = 4
+EXPECTED_OPENINGS = 3
+EXPECTED_APPLICANTS = 7
 
 
 def _interactions() -> list[dict[str, str]]:
@@ -372,6 +374,59 @@ def _people_counts(connection: psycopg.Connection, workspace_id) -> tuple[int, i
                   "AND source_reference = %s"))
 
 
+def job_openings() -> list[dict[str, str]]:
+    return _csv("job_openings.csv")
+
+
+def applicants() -> list[dict[str, str]]:
+    return _csv("applicants.csv")
+
+
+def seed_hiring(connection: psycopg.Connection, workspace_id) -> tuple[int, int]:
+    for row in job_openings():
+        connection.execute(
+            """
+            INSERT INTO job_openings (id, tenant_id, opening_key, title, employment_type, location,
+                duties, requirements, status, opened_on, source_reference)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, opening_key) DO UPDATE SET
+                title = EXCLUDED.title, employment_type = EXCLUDED.employment_type,
+                location = EXCLUDED.location, duties = EXCLUDED.duties,
+                requirements = EXCLUDED.requirements, status = EXCLUDED.status,
+                opened_on = EXCLUDED.opened_on
+            """,
+            (_stable_id(workspace_id, "opening", row["opening_key"]), workspace_id,
+             row["opening_key"], row["title"], row["employment_type"], row["location"],
+             row["duties"], row["requirements"], row["status"], row["opened_on"], SOURCE_REFERENCE),
+        )
+    for row in applicants():
+        connection.execute(
+            """
+            INSERT INTO applicants (id, tenant_id, applicant_key, opening_id, name, phone, source,
+                applied_on, stage, experience_years, skills, notes, source_reference)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, applicant_key) DO UPDATE SET
+                opening_id = EXCLUDED.opening_id, name = EXCLUDED.name, phone = EXCLUDED.phone,
+                source = EXCLUDED.source, applied_on = EXCLUDED.applied_on,
+                stage = EXCLUDED.stage, experience_years = EXCLUDED.experience_years,
+                skills = EXCLUDED.skills, notes = EXCLUDED.notes
+            """,
+            (_stable_id(workspace_id, "applicant", row["applicant_key"]), workspace_id,
+             row["applicant_key"], _stable_id(workspace_id, "opening", row["opening_key"]),
+             row["name"], row["phone"], row["source"], row["applied_on"], row["stage"],
+             int(row["experience_years"]), row["skills"], row["notes"], SOURCE_REFERENCE),
+        )
+    return _hiring_counts(connection, workspace_id)
+
+
+def _hiring_counts(connection: psycopg.Connection, workspace_id) -> tuple[int, int]:
+    def count(sql: str) -> int:
+        return connection.execute(sql, (workspace_id, SOURCE_REFERENCE)).fetchone()[0]
+
+    return (count("SELECT COUNT(*) FROM job_openings WHERE tenant_id = %s AND source_reference = %s"),
+            count("SELECT COUNT(*) FROM applicants WHERE tenant_id = %s AND source_reference = %s"))
+
+
 def demo_workflow_rules() -> list[dict]:
     rules = json.loads((FIXTURE_DIR / "workflow_rules.json").read_text(encoding="utf-8"))
     for rule in rules:
@@ -481,6 +536,7 @@ def main(argv: list[str] | None = None) -> int:
                 service_count, appointment_count = seed_bookings(connection, workspace_id, version)
                 payment_count, costed = seed_money(connection, workspace_id, version)
                 people = seed_people(connection, workspace_id, version)
+                hiring = seed_hiring(connection, workspace_id)
             else:
                 links = _supplier_link_count(connection, workspace_id)
                 rules = _rule_count(connection, workspace_id)
@@ -489,6 +545,7 @@ def main(argv: list[str] | None = None) -> int:
                 service_count, appointment_count = _booking_counts(connection, workspace_id)
                 payment_count, costed = _money_counts(connection, workspace_id)
                 people = _people_counts(connection, workspace_id)
+                hiring = _hiring_counts(connection, workspace_id)
                 count = connection.execute(
                     "SELECT COUNT(*) FROM customer_interactions WHERE tenant_id = %s", (workspace_id,),
                 ).fetchone()[0]
@@ -509,6 +566,9 @@ def main(argv: list[str] | None = None) -> int:
                 raise RuntimeError(f"Expected {EXPECTED_EMPLOYEES} employees, "
                                    f"{EXPECTED_ATTENDANCE} attendance rows and {EXPECTED_LEAVE} "
                                    f"leave records, found {people}.")
+            if hiring != (EXPECTED_OPENINGS, EXPECTED_APPLICANTS):
+                raise RuntimeError(f"Expected {EXPECTED_OPENINGS} job openings and "
+                                   f"{EXPECTED_APPLICANTS} applicants, found {hiring}.")
             if rules != len(demo_workflow_rules()):
                 raise RuntimeError(f"Expected {len(demo_workflow_rules())} workflow rules, found {rules}.")
             if assigned != EXPECTED_ASSIGNED_TASKS:
@@ -529,7 +589,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Agent demo data {args.action} completed: {count} interactions, {items} order items, "
           f"profile '{shop}', {assigned} assigned tasks, {rules} workflow rules, {links} supplier links, "
           f"{service_count} services, {appointment_count} appointments, {payment_count} payments, "
-          f"{costed} cost prices, {people[0]} employees.")
+          f"{costed} cost prices, {people[0]} employees, {hiring[1]} applicants.")
     return 0
 
 

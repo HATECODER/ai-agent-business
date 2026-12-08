@@ -70,6 +70,7 @@ from backend.app.bookings import (
     database_schedule_reader,
     local_view,
 )
+from backend.app.hiring import database_hiring_reader
 from backend.app.invoices import (
     Invoice,
     InvoiceListReader,
@@ -274,6 +275,7 @@ def _database_agent_services() -> AgentServices:
         people=database_people_reader(engine),
         own_people=database_own_people_reader(engine),
         hr_policy=database_policy_reader(engine),
+        hiring=database_hiring_reader(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )

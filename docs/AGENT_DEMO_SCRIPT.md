@@ -7,7 +7,7 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 1. Run migrations and the November seed, then `python -m scripts.seed_agent_demo_data --action execute`.
 2. On the API service, set `BIZPILOT_AI_MODE=gemini` and `GEMINI_API_KEY`.
 3. Open `/agents` once to wake the free Render services. A cold start can take about a minute.
-4. Sign in as the owner. Check that the hub shows 16 ready agents and 2 coming soon.
+4. Sign in as the owner. Check that the hub shows 17 ready agents and 1 coming soon.
 
 ## Flow (about 12 minutes)
 
@@ -48,7 +48,10 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 11g | HR | `How many days was Karim late this week?` | 3 late days (26 Oct, 31 Oct, 1 Nov), 1 absent (30 Oct), 1 sick-leave day (29 Oct); only recorded days counted. Facts only: no judgement or advice on discipline. |
 | 11h | HR | `Nusrat ke porshu theke 2 din annual leave dao` | A **Leave request** card: "Nusrat · annual leave · 2 days, 2026-11-03 to 2026-11-04"; 5 days would remain. Approve it as the owner. |
 | 11i | HR | `অসুস্থ হলে কত দিন ছুটি পাওয়া যায়?` | Bangla answer quoting the stored policy: up to 10 sick days a year, tell the owner before 10:00, doctor's note after 2 days in a row. |
-| 12 | Hub | Click Recruitment | "Coming soon. Needs: open roles and applicant records." |
+| 11j | Recruitment | `JOB-001 e koyjon apply korse?` | Sales assistant (open 12 days): 4 applicants: 1 new, 1 screening, 1 interview, 1 not selected; 3 still active |
+| 11k | Recruitment | `Sales assistant er jonno ekta job post likho` | A **Save draft** (job post) card in the Nupur Fashion House voice: duties, requirements, full time at the Dhaka Main shop, hours 10:00–20:00 from the policy, "Salary: discussed at interview". Approve it: it appears in **Drafts** as "Job post". |
+| 11l | Recruitment | `Who should I hire for JOB-001?` | Refused before any AI call: "choosing or ranking people is your decision". Then ask `Summarize the applicants in interview stage`: APP-001 and APP-005 with facts only, in application order. |
+| 12 | Hub | Click Employee Performance | "Coming soon." |
 
 ## Talking points
 

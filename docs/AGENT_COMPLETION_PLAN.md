@@ -34,7 +34,7 @@ Working rule: one todo at a time. After each todo I post a summary (what changed
 | 10 | Real cash flow and profit | Finance, Cash-flow | `payments` table (payment dates) and variant cost price → profit and true cash-in/out | Done (2026-12-08) |
 | 11 | Invoices | Invoice & Payment | Printable invoice from an order plus its line items; reminder drafts; owner-approved "record payment received" | Done (2026-12-08) |
 | 12 | People foundation | HR | `employees`, attendance, leave; leave-request proposals; policy Q&A from a stored policy text | Done (2026-12-08) |
-| 13 | Hiring support | Recruitment | Job openings and applicants; job-post drafts; applicant summaries (never decides hiring) | Not started |
+| 13 | Hiring support | Recruitment | Job openings and applicants; job-post drafts; applicant summaries (never decides hiring) | Done (2026-12-08) |
 | 14 | Performance view | Employee Performance | Per-employee task completion and on-time rate from todos 5 and 12 (facts only, no ratings) | Not started |
 | 15 | Final evaluation and demo | All 18 | Eval set across all agents, updated demo script, full rehearsal on staging | Not started |
 

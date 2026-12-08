@@ -1246,3 +1246,47 @@ def test_people_data_is_owner_admin_only_self_service_scoped_and_leave_checked(m
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))
+
+
+def test_hiring_data_is_read_only_owner_admin_and_isolated(migrated_database):
+    from backend.app.authorization import AuthorizationDenied as Denied
+    from backend.app.hiring import database_hiring_reader
+
+    opening_a = UUID("10000000-0000-0000-0000-0000000000d1")
+    opening_b = UUID("20000000-0000-0000-0000-0000000000d1")
+    with migrated_database.begin() as connection:
+        for opening, tenant, key in ((opening_a, TENANT_A, "JOB-A"), (opening_b, TENANT_B, "JOB-B")):
+            connection.execute(text("""
+                INSERT INTO job_openings (id, tenant_id, opening_key, title, employment_type,
+                    requirements, opened_on)
+                VALUES (:id, :t, :k, 'Sales assistant', 'full_time', 'Bangla, cash handling',
+                    DATE '2026-10-20')
+            """), {"id": opening, "t": tenant, "k": key})
+            connection.execute(text("""
+                INSERT INTO applicants (id, tenant_id, applicant_key, opening_id, name, source,
+                    applied_on, stage, skills)
+                VALUES (gen_random_uuid(), :t, :k, :o, 'Applicant Test', 'facebook',
+                    DATE '2026-10-21', 'interview', 'Bangla')
+            """), {"t": tenant, "k": f"APP-{key}", "o": opening})
+
+    read = database_hiring_reader(migrated_database)
+    seen = read(authority_a())
+    assert [o.opening_key for o in seen.openings] == ["JOB-A"]
+    assert [(a.applicant_key, a.opening_key) for a in seen.applicants] == [("APP-JOB-A", "JOB-A")]
+    assert [o.opening_key for o in read(authority_b()).openings] == ["JOB-B"]
+    viewer = TenantAuthority(identity_id=str(IDENTITY_A), membership_id=str(MEMBERSHIP_A),
+                             tenant_id=str(TENANT_A), role=MerchantRole.VIEWER, permission_version=1)
+    with pytest.raises(Denied):
+        read(viewer)
+
+    for statement in (
+        "UPDATE applicants SET stage = 'hired'",
+        "UPDATE job_openings SET status = 'closed'",
+        "DELETE FROM applicants",
+        "INSERT INTO applicants (id, tenant_id, applicant_key, opening_id, name, source, applied_on) "
+        "SELECT gen_random_uuid(), tenant_id, 'APP-X', id, 'Forged', 'other', CURRENT_DATE "
+        "FROM job_openings LIMIT 1",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))

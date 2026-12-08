@@ -80,7 +80,8 @@ class UpdateTaskPayload(BaseModel):
 
 
 class DraftPayload(BaseModel):
-    kind: Literal["campaign", "content", "social_post", "seo", "ad", "workflow", "message"]
+    kind: Literal["campaign", "content", "social_post", "seo", "ad", "workflow", "message",
+                  "job_post"]
     title: str = Field(min_length=3, max_length=200)
     body: str = Field(min_length=10, max_length=8000)
     channel: str | None = Field(default=None, max_length=40)

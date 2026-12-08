@@ -80,7 +80,7 @@ export interface ConversationDetail extends ConversationSummary {
   messages: StoredMessage[];
 }
 
-export type DraftKind = "campaign" | "content" | "social_post" | "seo" | "ad" | "workflow" | "message";
+export type DraftKind = "campaign" | "content" | "social_post" | "seo" | "ad" | "workflow" | "message" | "job_post";
 
 export interface Draft {
   id: string;
@@ -101,6 +101,7 @@ export const DRAFT_KIND_LABELS: Record<DraftKind, string> = {
   ad: "Ad copy",
   workflow: "Workflow",
   message: "Message",
+  job_post: "Job post",
 };
 
 export interface ChatTurn {

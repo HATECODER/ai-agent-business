@@ -12,7 +12,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from backend.app.authorization import Permission, TenantAuthority, require_permission
 from backend.app.database import tenant_transaction
 
-DRAFT_KINDS = ("campaign", "content", "social_post", "seo", "ad", "workflow", "message")
+DRAFT_KINDS = ("campaign", "content", "social_post", "seo", "ad", "workflow", "message",
+               "job_post")
 
 
 class DraftsUnavailable(RuntimeError):

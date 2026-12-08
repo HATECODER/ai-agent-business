@@ -195,3 +195,23 @@ def test_people_fixtures_are_consistent_with_policy_and_tasks():
     policy = hr_policy_text()
     assert 20 <= len(policy) <= 6000 and "10:15" in policy
     assert all(word not in policy.casefold() for word in ("salary amount", "nid number"))
+
+
+def test_hiring_fixtures_hold_work_facts_only():
+    from scripts.seed_agent_demo_data import (
+        EXPECTED_APPLICANTS,
+        EXPECTED_OPENINGS,
+        applicants,
+        job_openings,
+    )
+
+    openings = {r["opening_key"]: r for r in job_openings()}
+    rows = applicants()
+    assert (len(openings), len(rows)) == (EXPECTED_OPENINGS, EXPECTED_APPLICANTS)
+    assert all(r["opening_key"] in openings and r["applied_on"] >= openings[r["opening_key"]]["opened_on"]
+               for r in rows)
+    assert all(r["name"].startswith("Applicant ") for r in rows)  # synthetic people only
+    forbidden = ("age", "gender", "religion", "married", "marital", "photo", "nid", "date_of_birth")
+    assert not set(rows[0]) & set(forbidden)
+    text = " ".join(" ".join(r.values()) for r in rows).casefold()
+    assert not any(f" {word} " in f" {text} " for word in ("muslim", "hindu", "female", "male"))
