@@ -131,6 +131,7 @@ The commercial platform runs 18 business agents (Growth, Operations, Finance & P
 
 - **Live on tenant data:** Marketing, Campaign, Task Manager, Employee Assistant, Inventory, Procurement, Appointment, Finance, Cash-flow, Invoice & Payment, HR, Recruitment, Employee Performance.
 - **Drafting:** Social Media, Content, SEO, Ads Optimization, Workflow Automation. These write drafts from catalog facts and never publish.
+- **Evaluation:** `evals/agent_final_cases.json` holds 60 final cases: one English, one Bangla and one Banglish question for each of the 18 agents, plus 6 refusals. Each case names the tool whose output must already contain the expected values, and `backend/tests/test_agent_final_evals.py` checks coverage, language labels, refusals and that grounding on every CI run, without a model. To score the live model on the same in-memory fixtures: `python -m scripts.agent_live_smoke --cases evals/agent_final_cases.json --output docs/releases/agent-final-eval.json` (needs `BIZPILOT_AI_MODE=gemini` and `GEMINI_API_KEY`). The agent demo, its core 15-minute path and the staging rehearsal record are in [docs/AGENT_DEMO_SCRIPT.md](docs/AGENT_DEMO_SCRIPT.md).
 - **Business Memory:** the `customer_timeline` tool returns a customer's orders plus their inquiries, quotation requests and complaints (`customer_interactions`, migration 0006).
 - **Safety:**
   - Tools in [backend/app/agents/tools.py](backend/app/agents/tools.py) compute every number.
@@ -164,6 +165,8 @@ Day 2 local evidence: **44 tests passed**. The offline evaluation runner also ex
 Day 3 local evidence: **51 tests passed** through the supported Windows launcher and again in a fresh Linux container. The container health/preflight checks, secret scan, static analysis, dependency audit, SQLite backup/restore, cross-process persistence and a 15-minute two-session backend load harness passed. The load harness is not a real-browser or hosted OIDC test. Current release evidence and blocked external checks are recorded in [docs/releases/2026-10-04-day3.md](docs/releases/2026-10-04-day3.md).
 
 ## Demo Script
+
+The 18-agent demo for the commercial platform is in [docs/AGENT_DEMO_SCRIPT.md](docs/AGENT_DEMO_SCRIPT.md). The steps below are for the legacy Streamlit prototype.
 
 With a valid key, use the AI Copilot tab in this order:
 

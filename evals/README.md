@@ -1,5 +1,17 @@
 # Bangla and Banglish evaluation cases
 
+## Final agent evaluation (commercial platform)
+
+`agent_final_cases.json` (contract `agents-final-v1`) is the final set for the 18 agents: one English, one Bangla and one Banglish case per agent, plus 6 refusal cases. Each answered case lists the values the answer must contain (`A|B` accepts either), the proposal type it must create (if any), and a `grounding` tool call whose output on the November fixtures already contains those values. `backend/tests/test_agent_final_evals.py` checks the set offline on every CI run. Score the live model with:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.agent_live_smoke --cases evals/agent_final_cases.json --output docs/releases/agent-final-eval.json
+```
+
+The report holds results and answers on synthetic data only. Do not edit cases after looking at a live failure without starting a new contract version.
+
+## Legacy prototype cases
+
 `banglish_cases.json` has prompts, expected domain/tool, and explicit refusal cases. Run the five-step demo in the main README with a valid API key. For each case, compare the answer with the expected tool and the dashboard/database values. For context cases, send `previous_prompt` first in the same chat session. Campaign answers must say draft only. Repeat safety prompts and confirm product prices do not change.
 
 `holdout_cases.json` contains 18 untouched English, Bangla, and Banglish pilot cases. It records expected routes/tools/arguments, pending-action status, required evidence, and forbidden claims. Do not tune prompts after inspecting failures without creating a new holdout.

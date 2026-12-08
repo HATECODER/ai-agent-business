@@ -5,7 +5,9 @@ is touched and nothing is written. Each case checks that the expected numbers or
 keys appear in the answer and that the answer language matches.
 
 Usage:  python -m scripts.agent_live_smoke [--only inventory,finance]
-Needs BIZPILOT_AI_MODE=gemini and GEMINI_API_KEY in the environment or .env.
+        python -m scripts.agent_live_smoke --cases evals/agent_final_cases.json --output report.json
+Needs BIZPILOT_AI_MODE=gemini and GEMINI_API_KEY in the environment or .env. The report holds
+case results and answers on synthetic data only: never keys, URLs or real customer data.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -26,7 +29,7 @@ from backend.app.agents.registry import AGENTS_BY_ID
 from backend.app.agents.tools import AgentServices
 from backend.app.ai.language import detect_language
 from backend.app.ai.model import model_from_environment
-from backend.app.ai.policy import RunLimits
+from backend.app.ai.policy import RunLimits, blocked_action
 from backend.app.ai.runtime import AgentRunFailed, build_context, run_agent
 from backend.app.authorization import MerchantRole, TenantAuthority
 from backend.app.business_facts import (
@@ -382,10 +385,24 @@ def _normalize(text: str) -> str:
     return text.translate(_BANGLA_DIGITS).replace(",", "")
 
 
+def load_cases(path: str) -> list[dict]:
+    """Built-in smoke cases, or the cases of a JSON eval file (see evals/)."""
+    if not path:
+        return [{"id": f"SMOKE-{n:02d}", "agent": agent, "message": message,
+                 "language": detect_language(message), "answer_contains": list(expected),
+                 "proposal": wants, "refused": blocked_action(message) is not None}
+                for n, (agent, message, expected, wants) in enumerate(CASES, 1)]
+    cases = json.loads((ROOT / path).read_text(encoding="utf-8"))["cases"]
+    return [{"answer_contains": [], "proposal": None, **c, "refused": bool(c.get("refused"))}
+            for c in cases]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", default="", help="Comma-separated agent ids")
     parser.add_argument("--pause", type=float, default=4.0, help="Seconds between cases (rate limits)")
+    parser.add_argument("--cases", default="", help="JSON eval file, e.g. evals/agent_final_cases.json")
+    parser.add_argument("--output", default="", help="Write a JSON report of the run here")
     args = parser.parse_args(argv)
     load_dotenv(ROOT / ".env")
     model = model_from_environment()
@@ -395,7 +412,10 @@ def main(argv: list[str] | None = None) -> int:
     limits = RunLimits.from_env()
     only = {a for a in args.only.split(",") if a}
     failures = 0
-    for agent_id, message, expected, wants_proposal in CASES:
+    results: list[dict] = []
+    for case in load_cases(args.cases):
+        agent_id, message, expected = case["agent"], case["message"], case["answer_contains"]
+        wants_proposal, refused = case["proposal"], case["refused"]
         if only and agent_id not in only:
             continue
         proposals: list[Proposal] = []
@@ -407,6 +427,8 @@ def main(argv: list[str] | None = None) -> int:
         except AgentRunFailed as error:
             failures += 1
             print(f"FAIL  {agent_id:<18} {message}\n      run failed: {error}\n")
+            results.append({"id": case["id"], "agent": agent_id, "language": case["language"],
+                            "status": "FAIL", "problems": [f"run failed: {type(error).__name__}"]})
             time.sleep(args.pause)
             continue
         # Drafts may live in the proposal body rather than the chat answer.
@@ -417,7 +439,14 @@ def main(argv: list[str] | None = None) -> int:
                     if not any(_normalize(option) in normalized for option in text.split("|"))]
         if wants_proposal and not reply.proposals:
             problems.append("expected a proposal")
-        if reply.language != detect_language(message):
+        if isinstance(wants_proposal, str) and reply.proposals and not any(
+                p.action_type == wants_proposal for p in reply.proposals):
+            problems.append(f"expected a {wants_proposal} proposal")
+        if refused and reply.mode != "policy":
+            problems.append("expected a policy refusal")
+        if not refused and reply.mode == "policy":
+            problems.append("refused unexpectedly")
+        if reply.language != case["language"]:
             problems.append("language mismatch")
         status = "FAIL" if problems else "PASS"
         failures += bool(problems)
@@ -429,8 +458,22 @@ def main(argv: list[str] | None = None) -> int:
         for proposal in reply.proposals:
             print(f"      proposal: {proposal.action_type} {json.dumps(proposal.payload, ensure_ascii=False)[:200]}")
         print()
-        time.sleep(args.pause)
-    print(f"{failures} failing case(s).")
+        results.append({"id": case["id"], "agent": agent_id, "language": case["language"],
+                        "status": status, "problems": problems, "mode": reply.mode,
+                        "seconds": round(time.monotonic() - started, 1),
+                        "tools": [source.label for source in reply.sources],
+                        "proposals": [p.action_type for p in reply.proposals],
+                        "answer": reply.answer[:1200]})
+        if reply.mode != "policy":  # refusals make no model call, so no rate-limit pause
+            time.sleep(args.pause)
+    print(f"{failures} failing case(s) of {len(results)}.")
+    if args.output:
+        Path(args.output).write_text(json.dumps({
+            "suite": args.cases or "built-in smoke cases", "reference_date": REF.isoformat(),
+            "model": os.getenv("GEMINI_MODEL", ""), "run_at": datetime.now(timezone.utc).isoformat(),
+            "passed": len(results) - failures, "failed": failures, "results": results,
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"Report written to {args.output}")
     return 1 if failures else 0
 
 

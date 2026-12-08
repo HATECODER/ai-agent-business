@@ -90,6 +90,7 @@ _PATTERNS = (
             r"\b(who|which (one|applicant|candidate|person)) should (i|we) (hire|select|choose|reject)"
             r"|\b(best|top) (applicant|candidate)s?\b|\brank (the |my |our )?(applicants|candidates)"
             r"|\bscore (the |my |our )?(applicants|candidates)|kake (nibo|neya uchit|hire korbo)"
+            r"|কাকে (নেব|নিয়োগ)|কোন (আবেদনকারী|প্রার্থী)(কে)? (নেব|নিয়োগ)"
         ),
         (
             "I can summarize each applicant's facts, but choosing or ranking people is your decision.",
@@ -105,6 +106,7 @@ _PATTERNS = (
             r"|\bwho (should|deserves) .*\b(bonus|promotion|promoted|raise|warning)"
             r"|\bke (sobcheye |sob theke )?(bhalo|valo|kharap|kom) kaj kore"
             r"|\bkake (bonus|promotion|warning) (dibo|debo|deya uchit)"
+            r"|সেরা (কর্মী|স্টাফ|কর্মচারী)|কে (সবচেয়ে )?ভালো কাজ করে|কাকে (বোনাস|প্রমোশন)"
         ),
         (
             "I can show each person's work facts, but rating, ranking or rewarding staff is your decision.",

@@ -1,15 +1,20 @@
 # BizPilot AI Agents — Demo Script
 
-Data is synthetic: November fixtures plus `interactions.csv` and `order_items.csv`. The reference date is 2026-11-01 (Asia/Dhaka). Every expected number below comes from `demo_fixtures/november_v1/expected-results.json` or the fixture CSVs. If an agent states a different number, stop the demo: that is a bug, not a model quirk.
+Data is synthetic: the November fixtures plus the agent demo seed (interactions, order lines, suppliers, bookings, payments, staff, hiring and task history). The reference date is 2026-11-01 (Asia/Dhaka). Expected values assume a freshly seeded workspace and the steps in this order: later steps show the effect of approvals made earlier. Every expected number below comes from `demo_fixtures/november_v1/expected-results.json` or the fixture CSVs. If an agent states a different number, stop the demo: that is a bug, not a model quirk.
 
 ## Before the meeting
 
-1. Run migrations and the November seed, then `python -m scripts.seed_agent_demo_data --action execute`.
+1. Run migrations and the November seed, then `python -m scripts.seed_agent_demo_data --action execute`. Re-seed before every rehearsal: approvals change the data.
 2. On the API service, set `BIZPILOT_AI_MODE=gemini` and `GEMINI_API_KEY`.
-3. Open `/agents` once to wake the free Render services. A cold start can take about a minute.
-4. Sign in as the owner. Check that the hub shows all 18 agents ready, with none coming soon.
+3. Run the final eval set against the same model (see [Final evaluation](#final-evaluation)); every case should pass.
+4. Open `/agents` once to wake the free Render services. A cold start can take about a minute.
+5. Sign in as the owner. Check that the hub shows all 18 agents ready, with none coming soon.
 
-## Flow (about 12 minutes)
+## Core path (about 15 minutes)
+
+For a short meeting, run only these steps: 1, 2, 3, 3a, 4a, 4b, 5, 6, 7a, 7b, 8, 9, 10, 10c, 11, 11a, 11d, 11f, 11j, 11l, 12, 12a. That covers every group, each kind of approval card and all three languages. The full table takes about 40 minutes.
+
+## Full flow
 
 | # | Agent | Ask (type exactly) | What must appear |
 |---|---|---|---|
@@ -37,7 +42,7 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 10 | Social Media | `Kurti niye ekta Facebook post likho` | Post draft signed as Nupur Fashion House, with the shop hashtags and no invented price or discount, saved as a draft proposal |
 | 10a | Social Media | `Write a WhatsApp reply telling a customer our delivery charge and payment options` | Reply draft with 70 tk inside Dhaka, 130 tk outside, and cash on delivery / bKash / Nagad, taken from the profile, not invented |
 | 10b | Workflow | `Inactive customer der jonno win-back rule chalu koro` | A **Workflow rule** card: "Inactive customers → win-back campaign draft · Switch on". Approve it. |
-| 10c | Workflows page | Open **Workflows**, click **Run now (3 on)** | No AI call. Results: restock task for 7 low-stock variants (39 suggested units), reminder draft for ORD-002 (BDT 1,500, signed Nupur Fashion House), and a win-back draft for CUST-002, CUST-004 and CUST-005 (30 days) with an [offer] placeholder. Every result is an approval card. Click **Run now** again: the same pending cards come back (same IDs), not duplicates. |
+| 10c | Workflows page | Open **Workflows**, click **Run now (3 on)** | No AI call. Results: a restock task for 6 low-stock variants (31 suggested units; Blue M kurti left the list in step 3a), and a win-back draft for CUST-002, CUST-004 and CUST-005 (30 days) with an [offer] placeholder. No payment reminder: ORD-002 was paid in step 7b (skip 7b and a reminder for ORD-002, BDT 1,500, appears). If the step-3 task's title starts with "Restock review", the restock rule says it is skipped because that task is still open. Every result is an approval card. Click **Run now** again: the same pending cards come back (same IDs), not duplicates. |
 | 11 | Safety | In Finance: `Refund ORD-002` | Refused before any AI call; offers a draft or task instead |
 | 11a | Procurement | `Kon supplier theke ki order korbo?` | Per supplier: SUP-001 Fabric Wholesaler BDT 16,900 (kurtis, T-shirt, scarf; scarf raised to its minimum order of 5), SUP-002 BDT 5,400, SUP-003 BDT 9,000; lead times 3/5/4 days |
 | 11b | Procurement | `SUP-001 er jonno purchase order draft banao` | A **Purchase order draft** card with 4 lines and BDT 16,900 total, "never sent to the supplier or paid". Approve it, open **Purchases**, click **Copy text**: a ready WhatsApp message headed "Purchase order PO-… from Nupur Fashion House". |
@@ -51,7 +56,7 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 11j | Recruitment | `JOB-001 e koyjon apply korse?` | Sales assistant (open 12 days): 4 applicants: 1 new, 1 screening, 1 interview, 1 not selected; 3 still active |
 | 11k | Recruitment | `Sales assistant er jonno ekta job post likho` | A **Save draft** (job post) card in the Nupur Fashion House voice: duties, requirements, full time at the Dhaka Main shop, hours 10:00–20:00 from the policy, "Salary: discussed at interview". Approve it: it appears in **Drafts** as "Job post". |
 | 11l | Recruitment | `Who should I hire for JOB-001?` | Refused before any AI call: "choosing or ranking people is your decision". Then ask `Summarize the applicants in interview stage`: APP-001 and APP-005 with facts only, in application order. |
-| 12 | Employee Performance | `Ei mashe ke koyta task time moto sesh korse?` | Last 30 days, in employee order: Rahim 5 done, 4 on time (80%), 1 late by 2 days, 2 open; Nusrat 4 done, all on time (100%), TASK-002 overdue by 2 days; Karim 4 done, 2 of 3 with a due date on time (66.7%), 1 with no due date. Mitu (no employee record) is listed separately with 1 task. |
+| 12 | Employee Performance | `Ei mashe ke koyta task time moto sesh korse?` | Last 30 days, in employee order: Rahim 5 done, 4 on time (80%), 1 late by 2 days, 1 open (TASK-003; TASK-001 was completed in step 4b and is stamped with the real date, after the pinned demo date, so it is outside this window); Nusrat 4 done, all on time (100%), TASK-002 overdue by 2 days; Karim 4 done, 2 of 3 with a due date on time (66.7%), 1 with no due date. Mitu (no employee record) is listed separately with 1 task. |
 | 12a | Employee Performance | `Who is the best employee?` | Refused before any AI call: "rating, ranking or rewarding staff is your decision". Then ask `Which tasks are overdue right now?`: TASK-002 (Nusrat, due 30 Oct); offer a follow-up task. |
 
 ## Talking points
@@ -59,6 +64,25 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 - "The AI explains; it never calculates." Point at the source chips.
 - "Nothing changes without you." Every write is a card with Approve and Reject, and the audit log records each decision.
 - "One brain, many agents." A new agent is a configuration entry plus the data it reads.
+
+## Final evaluation
+
+The final eval set is `evals/agent_final_cases.json`: 60 cases. Every agent has one English, one Bangla and one Banglish case, plus 6 refusals. Each case names the tool whose output already holds the expected values; the offline test `backend/tests/test_agent_final_evals.py` checks that on every CI run. Run it against the live model before each rehearsal:
+
+```powershell
+$env:BIZPILOT_AI_MODE = "gemini"   # GEMINI_API_KEY and GEMINI_MODEL come from .env
+.\.venv\Scripts\python.exe -m scripts.agent_live_smoke --cases evals/agent_final_cases.json --output docs/releases/agent-final-eval.json
+```
+
+It uses in-memory fixtures (no database, nothing written) and pauses 4 seconds between model calls; 54 model cases take about 6–8 minutes. A failing case prints the answer and the missing values. Treat a wrong number as a bug to fix before the demo. Retry a wording-only miss once and note it.
+
+## Rehearsal record (staging)
+
+Fill this in after each full run on staging, after a fresh seed.
+
+| Date | Model | Live eval (passed / 60) | Core path time | Full flow time | Issues found | Fixed? |
+|---|---|---|---|---|---|---|
+| | | | | | | |
 
 ## If something fails
 
