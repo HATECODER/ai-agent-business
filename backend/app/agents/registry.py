@@ -227,19 +227,27 @@ AGENTS: tuple[AgentSpec, ...] = (
     # ── Finance & People ────────────────────────────────────────────────────
     AgentSpec(
         "finance", AgentGroup.FINANCE_PEOPLE, "Finance Agent", "ফাইন্যান্স এজেন্ট",
-        "Explains sales, receipts and expenses for today or any recent period.",
-        AgentStatus.LIVE, Permission.FINANCE_SUMMARY_READ, _READ_FINANCE,
-        "Answer finance questions only with finance_today or period_summary numbers. "
-        "Always mention that this is an order-cohort view, not accounting or profit.",
-        ("Ajker sales koto?", "Last 7 days er expense koto?"),
+        "Explains sales, receipts, expenses and estimated profit for today or any recent period.",
+        AgentStatus.LIVE, Permission.FINANCE_SUMMARY_READ,
+        _READ_FINANCE + ("profit_summary", "cash_flow"),
+        "Answer finance questions only with tool numbers. Sales questions: finance_today or "
+        "period_summary (an order-cohort view: say so). Profit or margin questions: "
+        "profit_summary; report revenue, cost of goods, gross profit with margin, expenses and "
+        "net profit, the top products by profit, and lines without a cost price if any; say "
+        "it is an estimate using current cost prices, not accounting. Money actually received "
+        "or spent: cash_flow.",
+        ("Ajker sales koto?", "Last 30 din e profit koto holo?", "Which product makes the most profit?"),
     ),
     AgentSpec(
         "cashflow", AgentGroup.FINANCE_PEOPLE, "Cash-flow Agent", "ক্যাশ-ফ্লো এজেন্ট",
         "Shows money in, money out and money still to collect.",
-        AgentStatus.LIVE, Permission.FINANCE_SUMMARY_READ, _READ_FINANCE,
-        "Explain receipts, expenses and receivables using period_summary and unpaid_orders. "
-        "State the limitation: no opening balance or payment dates, so not a full cash-flow "
-        "statement.",
+        AgentStatus.LIVE, Permission.FINANCE_SUMMARY_READ,
+        ("cash_flow", "unpaid_orders", "period_summary"),
+        "Explain cash flow with cash_flow: cash in by payment date and method, cash out by "
+        "expense category, net cash and receivable_at_end_bdt, plus the busiest days. Use "
+        "unpaid_orders to name who still owes money. If asked how cash differs from sales, "
+        "compare with period_summary (orders by order date). State the limitation: no "
+        "opening cash balance.",
         ("Ei soptahe cash flow kemon?", "How much money is still to be collected?"),
     ),
     AgentSpec(

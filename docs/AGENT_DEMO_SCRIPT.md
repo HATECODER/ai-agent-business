@@ -23,7 +23,9 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 4b | Task Manager | `TASK-001 done hoye geche` | An **Update task** card: "TASK-001 · Confirm dispatch list → Mark as completed". Approve it; asking again no longer lists TASK-001. |
 | 4c | Employee Assistant | `Ami Rahim, amar ajker kaj ki?` | Only Rahim's tasks (TASK-003 after step 4b), with due status |
 | 5 | Finance | `আজকের বিক্রি কত?` | Bangla answer: 2 orders, BDT 5,000 revenue, BDT 3,500 received, BDT 1,500 receivable, BDT 800 expenses; order-cohort limitation stated |
-| 6 | Cash-flow | `How did the last 7 days look?` | 26 Oct – 1 Nov: BDT 5,000 revenue, BDT 3,500 receipts, BDT 1,050 expenses; says it is not a full cash-flow statement |
+| 6 | Cash-flow | `How did the last 7 days look?` | 26 Oct – 1 Nov by payment date: BDT 5,800 in (cash 3,000, bKash 2,800), BDT 1,050 out (delivery 500, packaging 300, supplies 250), net BDT 4,750; BDT 1,500 still to collect; says there is no opening cash balance |
+| 6a | Cash-flow | `How is that different from sales?` | Sales by order date were BDT 5,000 with BDT 3,500 received on those orders; cash by payment date is higher because ORD-005 and ORD-008 were paid in instalments during the week |
+| 6b | Finance | `Last 30 din e profit koto holo?` | 3 Oct – 1 Nov: revenue BDT 9,300, cost of goods BDT 4,490, gross profit BDT 4,810 (51.7%), expenses BDT 1,050, net profit BDT 3,760; top product by profit Leather Belt BP-BEL-BLK (BDT 1,500); "estimate using current cost prices" |
 | 7 | Invoice & Payment | `Kar kache taka baki? Ekta reminder draft koro` | ORD-002 / CUST-003, BDT 1,500 outstanding; a **Save draft** (message) proposal. Approve it: "draft only, nothing sent". |
 | 8 | Campaign | `Who stopped buying? Make a win-back campaign` | CUST-002, CUST-004, CUST-005 inactive 30+ days; a campaign draft proposal |
 | 9 | Campaign (Business Memory) | `CUST-002 er history bolo` | Contacted 4 times (inquiry, bulk quotation for 20 kurtis, late-delivery complaint, asking again about Blue M kurti); 1 delivered order (BDT 2,200), 1 cancelled |

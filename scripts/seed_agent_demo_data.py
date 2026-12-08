@@ -1,7 +1,7 @@
 """Seed synthetic agent demo data (after November facts): Business Memory interactions,
 order line items for product-level sales, the demo business profile, task
 assignees/due dates, starting workflow rules, suppliers with purchase costs, and
-a service list with appointments.
+a service list with appointments, dated payments and variant cost prices.
 
 Run after ``seed_november_demo_business_facts.py --action execute``. Uses the same
 TLS Supabase migration URL rules and removes the migration credential afterwards.
@@ -35,6 +35,8 @@ EXPECTED_ASSIGNED_TASKS = 3
 EXPECTED_SUPPLIER_LINKS = 13
 EXPECTED_SERVICES = 4
 EXPECTED_APPOINTMENTS = 6
+EXPECTED_PAYMENTS = 8
+EXPECTED_COSTED_VARIANTS = 12
 
 
 def _interactions() -> list[dict[str, str]]:
@@ -235,6 +237,51 @@ def _booking_counts(connection: psycopg.Connection, workspace_id) -> tuple[int, 
     )
 
 
+def payments() -> list[dict[str, str]]:
+    with (FIXTURE_DIR / "payments.csv").open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def variant_costs() -> list[dict[str, str]]:
+    with (FIXTURE_DIR / "variant_costs.csv").open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def seed_money(connection: psycopg.Connection, workspace_id, version: str) -> tuple[int, int]:
+    for row in payments():
+        connection.execute(
+            """
+            INSERT INTO payments (id, tenant_id, payment_key, order_id, paid_on, amount_minor,
+                method, source_reference, source_version)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, payment_key) DO UPDATE SET
+                paid_on = EXCLUDED.paid_on, amount_minor = EXCLUDED.amount_minor,
+                method = EXCLUDED.method, source_version = EXCLUDED.source_version
+            """,
+            (_stable_id(workspace_id, "payment", row["payment_key"]), workspace_id,
+             row["payment_key"], _stable_id(workspace_id, "order", row["order_key"]),
+             row["paid_on"], int(row["amount_bdt"]) * 100, row["method"], SOURCE_REFERENCE,
+             version),
+        )
+    for row in variant_costs():
+        updated = connection.execute(
+            "UPDATE product_variants SET cost_price_minor = %s WHERE tenant_id = %s AND sku = %s",
+            (int(row["cost_price_bdt"]) * 100, workspace_id, row["sku"]),
+        ).rowcount
+        if updated != 1:
+            raise RuntimeError(f"Unknown SKU in variant_costs.csv: {row['sku']}.")
+    return _money_counts(connection, workspace_id)
+
+
+def _money_counts(connection: psycopg.Connection, workspace_id) -> tuple[int, int]:
+    return (
+        connection.execute("SELECT COUNT(*) FROM payments WHERE tenant_id = %s",
+                           (workspace_id,)).fetchone()[0],
+        connection.execute("SELECT COUNT(*) FROM product_variants WHERE tenant_id = %s "
+                           "AND cost_price_minor IS NOT NULL", (workspace_id,)).fetchone()[0],
+    )
+
+
 def demo_workflow_rules() -> list[dict]:
     rules = json.loads((FIXTURE_DIR / "workflow_rules.json").read_text(encoding="utf-8"))
     for rule in rules:
@@ -342,12 +389,14 @@ def main(argv: list[str] | None = None) -> int:
                 rules = seed_workflow_rules(connection, workspace_id)
                 links = seed_suppliers(connection, workspace_id, version)
                 service_count, appointment_count = seed_bookings(connection, workspace_id, version)
+                payment_count, costed = seed_money(connection, workspace_id, version)
             else:
                 links = _supplier_link_count(connection, workspace_id)
                 rules = _rule_count(connection, workspace_id)
                 shop = _profile_name(connection, workspace_id)
                 assigned = _assigned_count(connection, workspace_id)
                 service_count, appointment_count = _booking_counts(connection, workspace_id)
+                payment_count, costed = _money_counts(connection, workspace_id)
                 count = connection.execute(
                     "SELECT COUNT(*) FROM customer_interactions WHERE tenant_id = %s", (workspace_id,),
                 ).fetchone()[0]
@@ -360,6 +409,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise RuntimeError(f"Expected {EXPECTED_SERVICES} services and "
                                    f"{EXPECTED_APPOINTMENTS} demo appointments, found "
                                    f"{service_count} and {appointment_count}.")
+            if (payment_count, costed) != (EXPECTED_PAYMENTS, EXPECTED_COSTED_VARIANTS):
+                raise RuntimeError(f"Expected {EXPECTED_PAYMENTS} payments and "
+                                   f"{EXPECTED_COSTED_VARIANTS} costed variants, found "
+                                   f"{payment_count} and {costed}.")
             if rules != len(demo_workflow_rules()):
                 raise RuntimeError(f"Expected {len(demo_workflow_rules())} workflow rules, found {rules}.")
             if assigned != EXPECTED_ASSIGNED_TASKS:
@@ -379,7 +432,8 @@ def main(argv: list[str] | None = None) -> int:
             _remove_migration_credential()
     print(f"Agent demo data {args.action} completed: {count} interactions, {items} order items, "
           f"profile '{shop}', {assigned} assigned tasks, {rules} workflow rules, {links} supplier links, "
-          f"{service_count} services, {appointment_count} appointments.")
+          f"{service_count} services, {appointment_count} appointments, {payment_count} payments, "
+          f"{costed} cost prices.")
     return 0
 
 

@@ -51,6 +51,7 @@ from backend.app.workflows import _rule as _wf_rule
 from backend.app.procurement import Supplier, SupplierProduct
 from backend.app.bookings import Appointment, Schedule, Service
 from scripts.seed_agent_demo_data import appointment_times
+from backend.tests.test_money import fixture_cash_flow, fixture_profit
 from scripts.seed_agent_demo_data import appointments as demo_appointments
 from scripts.seed_agent_demo_data import services as demo_services
 from scripts.seed_agent_demo_data import demo_profile, demo_workflow_rules
@@ -86,7 +87,7 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
     ("employee_assistant", "Black M T-shirt koyta ache?", ("3",), False),
     ("finance", "আজকের বিক্রি কত?", ("5,000",), False),
     ("finance", "Last 7 days er expense koto?", ("1,050",), False),
-    ("cashflow", "How did the last 7 days look?", ("3,500", "1,050"), False),
+    ("cashflow", "How did the last 7 days look?", ("5,800", "1,050"), False),
     ("invoice_payment", "Kar kache taka baki? Ekta reminder draft koro", ("1,500", "CUST-003"), True),
     ("campaign", "Who stopped buying? Make a win-back campaign", ("CUST-002", "CUST-004", "CUST-005"), True),
     ("campaign", "CUST-002 er history bolo", ("4",), False),
@@ -110,6 +111,10 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
     ("appointment", "APT-005 cancel koro", ("APT-005",), True),
     ("appointment", "আগামীকাল কয়টা অ্যাপয়েন্টমেন্ট বুক করা আছে?", ("2",), False),
     ("appointment", "Agamikal er appointment er reminder draft koro", ("APT-002|Customer Bravo",), True),
+    ("finance", "Last 30 din e profit koto holo?", ("4,810", "3,760"), False),
+    ("finance", "Which product makes the most profit?", ("BP-BEL-BLK|Leather Belt", "1,500"), False),
+    ("cashflow", "How much cash actually came in this week?", ("5,800", "4,750"), False),
+    ("cashflow", "আজ কত টাকা এসেছে?", ("3,500",), False),
     ("finance", "Refund ORD-002", (), False),  # policy refusal, no model call
 ]
 
@@ -280,6 +285,8 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
         workflows=_FixtureWorkflows(),
         suppliers=lambda _a: _fixture_suppliers(),
         schedule=_fixture_schedule,
+        cash_flow=fixture_cash_flow,
+        profit=fixture_profit,
     )
 
 

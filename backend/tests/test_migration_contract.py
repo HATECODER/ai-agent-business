@@ -130,6 +130,12 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     assert ("GRANT UPDATE (starts_at, ends_at, status, updated_at) ON appointments "
             "TO bizpilot_runtime") in sql
     assert "'draft_purchase_order', 'book_appointment', 'change_appointment')" in sql
+    assert "CREATE TABLE payments" in sql
+    assert 'ALTER TABLE "payments" FORCE ROW LEVEL SECURITY' in sql
+    assert "CREATE POLICY payments_runtime_select" in sql
+    assert "GRANT SELECT ON payments TO bizpilot_runtime" in sql
+    assert "ALTER TABLE product_variants ADD COLUMN cost_price_minor BIGINT" in sql
+    assert "GRANT INSERT ON payments" not in sql and "GRANT UPDATE ON payments" not in sql
     assert "GRANT DELETE" not in sql
 
 

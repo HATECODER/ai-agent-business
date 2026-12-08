@@ -31,7 +31,7 @@ Working rule: one todo at a time. After each todo I post a summary (what changed
 | 7 | Workflow rules that run | Workflow Automation | Stored rules (low stock → task, unpaid > 7 days → reminder draft, inactive → campaign draft) plus a "Run now" executor; results are proposals | Done (2026-12-07) |
 | 8 | Suppliers and purchase drafts | Procurement | `suppliers`, product-supplier link, purchase-order **drafts** (never sent or paid) | Done (2026-12-07) |
 | 9 | Bookings | Appointment | `services`, `appointments`; book or reschedule proposals; reminder drafts | Done (2026-12-08) |
-| 10 | Real cash flow and profit | Finance, Cash-flow | `payments` table (payment dates) and variant cost price → profit and true cash-in/out | Not started |
+| 10 | Real cash flow and profit | Finance, Cash-flow | `payments` table (payment dates) and variant cost price → profit and true cash-in/out | Done (2026-12-08) |
 | 11 | Invoices | Invoice & Payment | Printable invoice from an order plus its line items; reminder drafts; *decision needed:* allow an owner-approved "record payment received" action? | Not started |
 | 12 | People foundation | HR | `employees`, attendance, leave; leave-request proposals; policy Q&A from a stored policy text | Not started |
 | 13 | Hiring support | Recruitment | Job openings and applicants; job-post drafts; applicant summaries (never decides hiring) | Not started |

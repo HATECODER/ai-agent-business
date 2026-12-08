@@ -118,3 +118,31 @@ def test_booking_fixtures_fit_shop_hours_and_match_the_unit_test_calendar():
     # The seeded calendar never double-books the shop.
     for a in APPOINTMENTS:
         assert not clashes(APPOINTMENTS, a.starts_at, a.ends_at, a.appointment_key) or a.status != "booked"
+
+
+def test_payments_reconcile_with_orders_and_costs_match_preferred_suppliers():
+    from scripts.seed_agent_demo_data import (
+        EXPECTED_COSTED_VARIANTS,
+        EXPECTED_PAYMENTS,
+        payments,
+        supplier_products,
+        variant_costs,
+    )
+
+    orders = {r["order_key"]: r for r in _rows("orders.csv")}
+    rows = payments()
+    assert len(rows) == EXPECTED_PAYMENTS
+    paid: dict[str, int] = {}
+    for row in rows:
+        order = orders[row["order_key"]]
+        assert row["method"] in {"cash", "bkash", "nagad", "card", "bank", "other"}
+        assert int(row["amount_bdt"]) > 0 and row["paid_on"] >= order["order_date"]
+        paid[row["order_key"]] = paid.get(row["order_key"], 0) + int(row["amount_bdt"])
+    # Payment events add up to each order's recorded amount received: the old order-cohort
+    # receipts and the new cash-flow view never disagree about totals.
+    for key, order in orders.items():
+        assert paid.get(key, 0) == int(order["amount_received_bdt"]), key
+    costs = {r["sku"]: r["cost_price_bdt"] for r in variant_costs()}
+    preferred = {r["sku"]: r["unit_cost_bdt"] for r in supplier_products() if r["preferred"] == "true"}
+    assert len(costs) == EXPECTED_COSTED_VARIANTS and costs == preferred
+    assert set(costs) == {r["sku"] for r in _rows("inventory.csv")}

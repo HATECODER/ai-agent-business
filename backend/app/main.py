@@ -70,6 +70,7 @@ from backend.app.bookings import (
     database_schedule_reader,
     local_view,
 )
+from backend.app.money import database_cash_flow_reader, database_profit_reader
 from backend.app.procurement import (
     DatabasePurchaseDraftStore,
     ProcurementUnavailable,
@@ -244,6 +245,8 @@ def _database_agent_services() -> AgentServices:
         workflows=DatabaseWorkflowStore(engine),
         suppliers=database_supplier_reader(engine),
         schedule=database_schedule_reader(engine),
+        cash_flow=database_cash_flow_reader(engine),
+        profit=database_profit_reader(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )

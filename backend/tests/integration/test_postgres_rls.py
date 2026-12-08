@@ -1031,3 +1031,73 @@ def test_bookings_are_checked_serialized_and_isolated(migrated_database):
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))
+
+
+def test_payments_and_cost_prices_feed_cash_flow_and_profit_per_tenant(migrated_database):
+    from backend.app.money import database_cash_flow_reader, database_profit_reader
+
+    order_a = UUID("10000000-0000-0000-0000-0000000000a9")
+    order_b = UUID("20000000-0000-0000-0000-0000000000a9")
+    customer_a = UUID("10000000-0000-0000-0000-0000000000a8")
+    customer_b = UUID("20000000-0000-0000-0000-0000000000a8")
+    with migrated_database.begin() as connection:
+        for tenant, customer, order, variant in ((TENANT_A, customer_a, order_a, VARIANT_A),
+                                                 (TENANT_B, customer_b, order_b, VARIANT_B)):
+            connection.execute(text("""
+                INSERT INTO customers (id, tenant_id, customer_key, display_name,
+                                       source_reference, source_version, observed_at)
+                VALUES (:c, :t, 'MONEY-CUST', 'Money Customer', 'test', 'v1', CURRENT_TIMESTAMP)
+            """), {"c": customer, "t": tenant})
+            connection.execute(text("""
+                INSERT INTO orders (id, tenant_id, customer_id, order_key, order_date, status,
+                    total_amount_minor, amount_received_minor, source_reference, source_version,
+                    observed_at)
+                VALUES (:o, :t, :c, 'MONEY-ORD', DATE '2027-03-01', 'delivered', 300000, 200000,
+                    'test', 'v1', CURRENT_TIMESTAMP)
+            """), {"o": order, "t": tenant, "c": customer})
+            connection.execute(text("""
+                INSERT INTO order_items (id, tenant_id, order_id, line_no, variant_id, sku,
+                    product_name, variant_name, quantity, unit_price_minor, line_total_minor,
+                    source_reference, source_version)
+                SELECT gen_random_uuid(), :t, :o, 1, v.id, v.sku, 'Shirt', 'M', 2, 150000, 300000,
+                    'test', 'v1'
+                FROM product_variants v WHERE v.id = :v
+            """), {"t": tenant, "o": order, "v": variant})
+            connection.execute(text(
+                "UPDATE product_variants SET cost_price_minor = 60000 WHERE id = :v"), {"v": variant})
+            for key, day, amount, method in (("MONEY-P1", "2027-03-01", 120000, "cash"),
+                                             ("MONEY-P2", "2027-03-04", 80000, "bkash")):
+                connection.execute(text("""
+                    INSERT INTO payments (id, tenant_id, payment_key, order_id, paid_on,
+                        amount_minor, method, source_reference, source_version)
+                    VALUES (gen_random_uuid(), :t, :k, :o, CAST(:d AS date), :a, :m, 'test', 'v1')
+                """), {"t": tenant, "k": key, "o": order, "d": day, "a": amount, "m": method})
+
+    cash = database_cash_flow_reader(migrated_database)
+    # Other tests' orders are dated 2026; anything they still owe is the baseline.
+    baseline = cash(authority_a(), date(2027, 2, 1), date(2027, 2, 28)).receivable_at_end_bdt
+    flow = cash(authority_a(), date(2027, 3, 1), date(2027, 3, 3))
+    assert (flow.cash_in_bdt, flow.cash_in_by_method) == (1200, {"cash": 1200})
+    assert flow.receivable_at_end_bdt - baseline == 1800
+    later = cash(authority_a(), date(2027, 3, 1), date(2027, 3, 7))
+    assert (later.cash_in_bdt, later.payment_count) == (2000, 2)
+    assert later.receivable_at_end_bdt - baseline == 1000
+    profit = database_profit_reader(migrated_database)(authority_a(), date(2027, 3, 1),
+                                                         date(2027, 3, 31))
+    assert (profit.revenue_bdt, profit.cost_of_goods_bdt, profit.gross_profit_bdt) == (3000, 1200, 1800)
+    assert profit.lines_without_cost == 0 and profit.gross_margin_pct == 60.0
+    # Tenant B's identical rows never leak into tenant A's totals (A saw exactly one order).
+    assert database_cash_flow_reader(migrated_database)(
+        authority_b(), date(2027, 3, 1), date(2027, 3, 7)).cash_in_bdt == 2000
+
+    for statement in (
+        "UPDATE payments SET amount_minor = 1",
+        "DELETE FROM payments",
+        "INSERT INTO payments (id, tenant_id, payment_key, order_id, paid_on, amount_minor, "
+        "method, source_reference, source_version) SELECT gen_random_uuid(), tenant_id, 'X', id, "
+        "CURRENT_DATE, 100, 'cash', 'x', 'x' FROM orders LIMIT 1",
+        "UPDATE product_variants SET cost_price_minor = 1",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))

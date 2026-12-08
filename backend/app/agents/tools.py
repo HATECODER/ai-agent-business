@@ -40,6 +40,7 @@ from backend.app.business_facts import (
 )
 from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryReader
+from backend.app.money import CashFlowReader, ProfitReader
 from backend.app.procurement import SupplierReader, restock_plan
 from backend.app.workflows import RULES as WORKFLOW_RULES
 from backend.app.workflows import WorkflowStore, describe, run_workflows
@@ -69,6 +70,8 @@ class AgentServices:
     workflows: WorkflowStore | None = None
     suppliers: SupplierReader | None = None
     schedule: ScheduleReader | None = None
+    cash_flow: CashFlowReader | None = None
+    profit: ProfitReader | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -849,6 +852,40 @@ def _appointment_reminders(ctx: ToolContext, args: dict) -> ToolResult:
     )
 
 
+# ── cash flow and profit ────────────────────────────────────────────────────
+
+def _window(ctx: ToolContext, args: dict, default: int) -> tuple[date, date]:
+    days = _days(args, default, 1, 90)
+    return ctx.reference_date - timedelta(days=days - 1), ctx.reference_date
+
+
+def _cash_flow(ctx: ToolContext, args: dict) -> ToolResult:
+    start, end = _window(ctx, args, 7)
+    summary = ctx.need("cash_flow")(ctx.authority, start, end)
+    data = summary.model_dump(mode="json")
+    data["rule"] = ("cash in = payments by the date they were received; cash out = recorded "
+                    "expenses by date; net = in - out; receivable = confirmed/delivered orders "
+                    "placed by the end date minus payments received for them by then.")
+    data["limitation"] = ("No opening cash balance, and supplier purchases count only when "
+                          "recorded as expenses.")
+    return ToolResult(data, f"Cash flow: in BDT {summary.cash_in_bdt:,}, out BDT "
+                            f"{summary.cash_out_bdt:,} ({start.isoformat()} to {end.isoformat()})")
+
+
+def _profit_summary(ctx: ToolContext, args: dict) -> ToolResult:
+    start, end = _window(ctx, args, 30)
+    summary = ctx.need("profit")(ctx.authority, start, end)
+    data = summary.model_dump(mode="json")
+    data["products"] = data["products"][:MAX_LIST_ROWS]
+    data["rule"] = ("revenue = confirmed/delivered order lines placed in the window; cost of "
+                    "goods = units x current cost price; gross profit = revenue - cost of goods "
+                    "(costed lines only); net profit = gross profit - expenses in the window.")
+    data["limitation"] = ("Uses today's cost prices, not the cost at the time of sale; an "
+                          "estimate, not accounting or tax figures.")
+    return ToolResult(data, f"Profit: gross BDT {summary.gross_profit_bdt:,}, net BDT "
+                            f"{summary.net_profit_bdt:,} ({start.isoformat()} to {end.isoformat()})")
+
+
 TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
     AgentTool("low_stock_items",
               "List product variants at or below their low-stock level, with suggested restock units.",
@@ -1027,4 +1064,16 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
               "reminder. Reminders are saved as drafts with propose_draft, never sent.",
               _params({"days": {"type": "integer", "minimum": 1, "maximum": 7}}),
               _appointment_reminders),
+    AgentTool("cash_flow",
+              "Real cash flow for the last N days ending today (default 7): money received by "
+              "payment date and method, expenses by category, net cash, money still to collect, "
+              "and a day-by-day list. Never compute dates yourself; pass the number of days.",
+              _params({"days": {"type": "integer", "minimum": 1, "maximum": 90}}),
+              _cash_flow),
+    AgentTool("profit_summary",
+              "Estimated profit for the last N days ending today (default 30): revenue, cost of "
+              "goods from cost prices, gross profit and margin, expenses, net profit, and profit "
+              "per product.",
+              _params({"days": {"type": "integer", "minimum": 1, "maximum": 90}}),
+              _profit_summary),
 )}
