@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -9,7 +10,32 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 
 class ModelUnavailable(RuntimeError):
-    """The configured provider could not answer; no fallback provider is used."""
+    """The configured provider could not answer; no fallback provider is used.
+
+    ``str(error)`` is the provider error type (e.g. ``RateLimitError``). ``detail`` is a
+    short, log-safe reason: HTTP status plus the provider's message, with anything that
+    looks like a key or token removed.
+    """
+
+    def __init__(self, kind: str, detail: str = "") -> None:
+        super().__init__(kind)
+        self.detail = detail
+
+
+_TOKEN_LIKE = re.compile(r"[A-Za-z0-9_.\-]{30,}")
+
+
+def _safe_detail(error: Exception) -> str:
+    """Status and provider message for logs; never the request, key or a long token."""
+    status = getattr(error, "status_code", None)
+    body = getattr(error, "body", None)
+    if isinstance(body, list) and body:
+        body = body[0]
+    if isinstance(body, dict):
+        body = body.get("error", body)
+    message = body.get("message", "") if isinstance(body, dict) else ""
+    message = _TOKEN_LIKE.sub("[redacted]", " ".join(str(message).split()))[:200]
+    return " ".join(part for part in (f"HTTP {status}" if status else "", message) if part)
 
 
 @dataclass(frozen=True)
@@ -74,7 +100,7 @@ class OpenAICompatibleModel:
         try:
             response = self._client.chat.completions.create(**kwargs)
         except OpenAIError as error:
-            raise ModelUnavailable(type(error).__name__) from None
+            raise ModelUnavailable(type(error).__name__, _safe_detail(error)) from None
         message = response.choices[0].message
         calls = []
         for call in message.tool_calls or ():

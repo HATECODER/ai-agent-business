@@ -19,7 +19,7 @@ from backend.app.agents.registry import (
 )
 from backend.app.agents.tools import TOOLS, AgentServices
 from backend.app.ai.language import detect_language
-from backend.app.ai.model import ModelReply, ModelUnavailable, ToolCall
+from backend.app.ai.model import ChatRequest, ModelReply, ModelUnavailable, ToolCall
 from backend.app.ai.policy import (
     DailyRunCounter,
     RunLimitError,
@@ -250,6 +250,38 @@ def test_model_loop_is_bounded_and_provider_errors_are_sanitized():
     with pytest.raises(AgentRunFailed) as error:
         run("finance", "sales today?", Broken())
     assert "secret" not in str(error.value)
+
+
+def test_provider_errors_log_status_and_reason_without_tokens(caplog):
+    from openai import OpenAIError
+
+    from backend.app.ai.model import OpenAICompatibleModel
+
+    fake_token = "AQ." + "x" * 40  # shaped like a key; must never reach the log
+
+    class BadRequestError(OpenAIError):  # same shape as the SDK's status errors
+        status_code = 400
+        body = [{"error": {"code": 400, "status": "INVALID_ARGUMENT",
+                           "message": f"API key not valid. Please pass a valid API key. {fake_token}"}}]
+
+    class Client:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**_kwargs):
+                    raise BadRequestError("bad request")
+
+    model = OpenAICompatibleModel("unused", "gemini-test")
+    model._client = Client()
+    with pytest.raises(ModelUnavailable) as error:
+        model.complete(ChatRequest(messages=[{"role": "user", "content": "hi"}]))
+    assert str(error.value) == "BadRequestError"
+    assert error.value.detail == "HTTP 400 API key not valid. Please pass a valid API key. [redacted]"
+
+    with caplog.at_level("WARNING"), pytest.raises(AgentRunFailed) as failed:
+        run("finance", "sales today?", model)
+    assert "API key not valid" in caplog.text and fake_token not in caplog.text
+    assert "API key" not in str(failed.value)  # the user sees only the generic message
 
 
 def test_period_tool_computes_dates_not_the_model():

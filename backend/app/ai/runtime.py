@@ -149,7 +149,8 @@ def run_agent(
                 timeout_seconds=min(20, limits.deadline_seconds),
             ))
         except ModelUnavailable as error:
-            LOGGER.warning("Model call failed: %s", error)
+            # detail is the provider's status and reason, already stripped of key-like text.
+            LOGGER.warning("Model call failed: %s %s", error, getattr(error, "detail", ""))
             if str(error) == "RateLimitError":
                 raise AgentRunFailed(
                     "The AI usage limit was reached. Please wait a minute and try again."
