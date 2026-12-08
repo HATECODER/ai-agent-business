@@ -1,0 +1,5 @@
+request_key,employee_key,leave_type,start_date,end_date,reason
+LV-001,EMP-002,annual,2026-03-10,2026-03-14,Eid holiday at home
+LV-002,EMP-002,annual,2026-10-20,2026-10-21,Family event
+LV-003,EMP-003,sick,2026-10-29,2026-10-29,Fever
+LV-004,EMP-001,annual,2026-11-10,2026-11-11,Sister's wedding

@@ -80,6 +80,11 @@ from backend.app.invoices import (
     invoice_as_text,
 )
 from backend.app.money import database_cash_flow_reader, database_profit_reader
+from backend.app.people import (
+    database_own_people_reader,
+    database_people_reader,
+    database_policy_reader,
+)
 from backend.app.procurement import (
     DatabasePurchaseDraftStore,
     ProcurementUnavailable,
@@ -266,6 +271,9 @@ def _database_agent_services() -> AgentServices:
         cash_flow=database_cash_flow_reader(engine),
         profit=database_profit_reader(engine),
         invoices=database_invoice_reader(engine),
+        people=database_people_reader(engine),
+        own_people=database_own_people_reader(engine),
+        hr_policy=database_policy_reader(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )

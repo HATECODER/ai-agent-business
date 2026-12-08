@@ -1164,3 +1164,85 @@ def test_recording_a_payment_is_owner_approved_checked_and_isolated(migrated_dat
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))
+
+
+def test_people_data_is_owner_admin_only_self_service_scoped_and_leave_checked(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.authorization import AuthorizationDenied as Denied
+    from backend.app.people import (
+        database_own_people_reader,
+        database_people_reader,
+        database_policy_reader,
+    )
+
+    employee_a = UUID("10000000-0000-0000-0000-0000000000c1")
+    other_a = UUID("10000000-0000-0000-0000-0000000000c2")
+    employee_b = UUID("20000000-0000-0000-0000-0000000000c1")
+    with migrated_database.begin() as connection:
+        for employee, tenant, key, name, membership in (
+            (employee_a, TENANT_A, "EMP-A1", "Linked Staff", MEMBERSHIP_A),
+            (other_a, TENANT_A, "EMP-A2", "Other Staff", None),
+            (employee_b, TENANT_B, "EMP-B1", "Tenant B Staff", MEMBERSHIP_B),
+        ):
+            connection.execute(text("""
+                INSERT INTO employees (id, tenant_id, employee_key, name, role_title, joined_on,
+                    annual_leave_days, membership_id)
+                VALUES (:id, :t, :k, :n, 'Staff', DATE '2026-01-01', 5, :m)
+            """), {"id": employee, "t": tenant, "k": key, "n": name, "m": membership})
+        connection.execute(text("""
+            INSERT INTO attendance (tenant_id, employee_id, work_date, status, check_in)
+            VALUES (:t, :e, DATE '2026-11-01', 'late', TIME '10:30')
+        """), {"t": TENANT_A, "e": employee_a})
+        connection.execute(text("""
+            INSERT INTO hr_policies (tenant_id, policy_text)
+            VALUES (:t, 'Staff start at 10:00. Annual leave is 5 days.')
+        """), {"t": TENANT_A})
+
+    people = database_people_reader(migrated_database)
+    seen = people(authority_a(), date(2026, 11, 1), date(2026, 11, 1))
+    assert [e.employee_key for e in seen.employees] == ["EMP-A1", "EMP-A2"]
+    assert [(r.employee_key, r.status) for r in seen.attendance] == [("EMP-A1", "late")]
+    assert [e.employee_key for e in people(authority_b(), date(2026, 11, 1),
+                                           date(2026, 11, 1)).employees] == ["EMP-B1"]
+    viewer = TenantAuthority(identity_id=str(IDENTITY_A), membership_id=str(MEMBERSHIP_A),
+                             tenant_id=str(TENANT_A), role=MerchantRole.VIEWER, permission_version=1)
+    with pytest.raises(Denied):
+        people(viewer, date(2026, 11, 1), date(2026, 11, 1))
+    own = database_own_people_reader(migrated_database)(viewer, date(2026, 11, 1), date(2026, 11, 1))
+    assert [e.employee_key for e in own.employees] == ["EMP-A1"]  # never EMP-A2
+    assert database_policy_reader(migrated_database)(viewer).startswith("Staff start at 10:00")
+    assert database_policy_reader(migrated_database)(authority_b()) is None
+
+    store = DatabaseProposalStore(migrated_database)
+    leave = {"employee_key": "EMP-A1", "leave_type": "annual", "start_date": "2026-11-10",
+             "end_date": "2026-11-12", "days": 3}
+    proposal = store.propose(viewer, "employee_assistant", "request_leave", leave)
+    with pytest.raises(Denied):
+        store.approve(viewer, proposal.id, "corr-0")  # staff cannot approve their own leave
+    result = store.approve(authority_a(), proposal.id, "corr-1").result
+    assert result["status"] == "approved" and result["annual_remaining_after"] == 2
+    overlap = store.propose(authority_a(), "hr", "request_leave",
+                            {**leave, "leave_type": "sick", "start_date": "2026-11-12",
+                             "end_date": "2026-11-12", "days": 1})
+    with pytest.raises(ProposalRejected, match="already has approved leave"):
+        store.approve(authority_a(), overlap.id, "corr-2")
+    over = store.propose(authority_a(), "hr", "request_leave",
+                         {**leave, "start_date": "2026-12-01", "end_date": "2026-12-03"})
+    with pytest.raises(ProposalRejected, match="2 annual leave day"):
+        store.approve(authority_a(), over.id, "corr-3")
+    forged = store.propose(authority_b(), "hr", "request_leave", leave)
+    with pytest.raises(ProposalRejected, match="not found"):
+        store.approve(authority_b(), forged.id, "corr-4")
+
+    for statement in (
+        "UPDATE employees SET annual_leave_days = 60",
+        "UPDATE employees SET membership_id = NULL",
+        "INSERT INTO attendance (tenant_id, employee_id, work_date, status) SELECT tenant_id, id, "
+        "DATE '2026-11-02', 'present' FROM employees LIMIT 1",
+        "UPDATE leave_requests SET status = 'cancelled'",
+        "DELETE FROM leave_requests",
+        "UPDATE hr_policies SET policy_text = 'Forged policy text that is long enough'",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))

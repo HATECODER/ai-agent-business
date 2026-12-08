@@ -142,6 +142,17 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     assert "CREATE POLICY payments_runtime_insert" in sql
     assert "CREATE POLICY orders_runtime_update" in sql
     assert "'change_appointment', 'record_payment')" in sql
+    for table in ("employees", "attendance", "leave_requests", "hr_policies"):
+        assert f"CREATE TABLE {table}" in sql
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+        assert f"CREATE POLICY {table}_runtime_select" in sql
+    assert "GRANT SELECT ON employees, attendance, hr_policies TO bizpilot_runtime" in sql
+    assert "GRANT SELECT, INSERT ON leave_requests TO bizpilot_runtime" in sql
+    assert "CREATE POLICY leave_requests_runtime_insert" in sql
+    assert "'record_payment', 'request_leave')" in sql
+    for forbidden in ("salary", "national_id", "nid", "bank_account"):
+        assert f'sa.Column("{forbidden}"' not in (
+            BACKEND_ROOT / "migrations" / "versions" / "0017_people.py").read_text(encoding="utf-8")
     assert "GRANT DELETE" not in sql
 
 

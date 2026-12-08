@@ -53,6 +53,8 @@ from backend.app.bookings import Appointment, Schedule, Service
 from scripts.seed_agent_demo_data import appointment_times
 from backend.tests.test_money import fixture_cash_flow, fixture_profit
 from backend.tests.test_invoices import invoice_reader as fixture_invoices
+from backend.tests.test_people import own_reader_for, people_reader
+from scripts.seed_agent_demo_data import hr_policy_text
 from scripts.seed_agent_demo_data import appointments as demo_appointments
 from scripts.seed_agent_demo_data import services as demo_services
 from scripts.seed_agent_demo_data import demo_profile, demo_workflow_rules
@@ -119,6 +121,11 @@ CASES: list[tuple[str, str, tuple[str, ...], bool]] = [
     ("invoice_payment", "ORD-002 er invoice dao", ("INV-ORD-002", "1,500"), False),
     ("invoice_payment", "CUST-003 bKash e 1500 taka pathiyeche, record koro", ("ORD-002",), True),
     ("invoice_payment", "Customer paid 500 taka cash for ORD-002 yesterday", ("500",), True),
+    ("hr", "Ke ke chhutite ache?", ("Rahim",), False),
+    ("hr", "How many days was Karim late this week?", ("3",), False),
+    ("hr", "Nusrat ke porshu theke 2 din annual leave dao", ("Nusrat",), True),
+    ("hr", "অসুস্থ হলে কত দিন ছুটি পাওয়া যায়?", ("10",), False),
+    ("employee_assistant", "Amar koto din annual leave baki ache?", ("12",), False),
     ("finance", "Refund ORD-002", (), False),  # policy refusal, no model call
 ]
 
@@ -292,6 +299,9 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
         cash_flow=fixture_cash_flow,
         profit=fixture_profit,
         invoices=fixture_invoices,
+        people=people_reader,
+        own_people=own_reader_for("EMP-001"),
+        hr_policy=lambda _a: hr_policy_text(),
     )
 
 

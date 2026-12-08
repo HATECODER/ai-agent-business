@@ -13,7 +13,7 @@ export interface AgentCard {
   data_needed: string;
 }
 
-export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order" | "book_appointment" | "change_appointment" | "record_payment";
+export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order" | "book_appointment" | "change_appointment" | "record_payment" | "request_leave";
 
 /** The permission the API requires to approve each action (mirrors backend actions.py). */
 export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
@@ -26,6 +26,7 @@ export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
   book_appointment: "approvals.operations.approve",
   change_appointment: "approvals.operations.approve",
   record_payment: "finance.payment.record",
+  request_leave: "people.manage",
 };
 
 export function approvableActions(permissions: string[]): ProposalAction[] {

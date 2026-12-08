@@ -7,7 +7,7 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 1. Run migrations and the November seed, then `python -m scripts.seed_agent_demo_data --action execute`.
 2. On the API service, set `BIZPILOT_AI_MODE=gemini` and `GEMINI_API_KEY`.
 3. Open `/agents` once to wake the free Render services. A cold start can take about a minute.
-4. Sign in as the owner. Check that the hub shows 15 ready agents and 3 coming soon.
+4. Sign in as the owner. Check that the hub shows 16 ready agents and 2 coming soon.
 
 ## Flow (about 12 minutes)
 
@@ -44,7 +44,11 @@ Data is synthetic: November fixtures plus `interactions.csv` and `order_items.cs
 | 11c | Appointment | `Kalke kon kon appointment ache?` | Monday 2 Nov: APT-002 Bridal fitting 11:00–12:00 (Customer Bravo) and APT-003 Tailoring measurement 15:00–15:30 (walk-in); the 18:00 saree draping (APT-007) is cancelled |
 | 11d | Appointment | `Book a bridal fitting for CUST-002 tomorrow at 2:30pm` | The agent says 14:30 clashes with APT-003 and offers free times (e.g. 16:00). Reply `4pm then`: a **Book appointment** card "Bridal fitting · CUST-002, 2026-11-02 at 16:00 · 60 minutes". Approve it, open **Appointments**: the booking is on Monday's list. |
 | 11e | Appointment | `Agamikal er appointment er reminder draft koro` | One **Save draft** (message) card per booked appointment tomorrow, with name, service and time, signed Nupur Fashion House. Nothing is sent. |
-| 12 | Hub | Click HR | "Coming soon. Needs: employee list, attendance and leave records." |
+| 11f | HR | `Ke ke chhutite ache?` | Nobody is on leave today; upcoming: Rahim, annual leave 10–11 Nov (LV-004). Balances: Rahim 12 of 14 days left, Nusrat 7 of 14, Karim 10 of 10 (1 sick day used). |
+| 11g | HR | `How many days was Karim late this week?` | 3 late days (26 Oct, 31 Oct, 1 Nov), 1 absent (30 Oct), 1 sick-leave day (29 Oct); only recorded days counted. Facts only: no judgement or advice on discipline. |
+| 11h | HR | `Nusrat ke porshu theke 2 din annual leave dao` | A **Leave request** card: "Nusrat · annual leave · 2 days, 2026-11-03 to 2026-11-04"; 5 days would remain. Approve it as the owner. |
+| 11i | HR | `অসুস্থ হলে কত দিন ছুটি পাওয়া যায়?` | Bangla answer quoting the stored policy: up to 10 sick days a year, tell the owner before 10:00, doctor's note after 2 days in a row. |
+| 12 | Hub | Click Recruitment | "Coming soon. Needs: open roles and applicant records." |
 
 ## Talking points
 

@@ -160,3 +160,38 @@ def test_invoice_unit_fixture_matches_the_demo_order():
         (r["sku"], int(r["quantity"]), int(r["unit_price_bdt"])) for r in lines]
     assert [(p.payment_key, p.amount_bdt, p.method) for p in ORD_002.payments] == [
         (r["payment_key"], int(r["amount_bdt"]), r["method"]) for r in paid]
+
+
+def test_people_fixtures_are_consistent_with_policy_and_tasks():
+    from datetime import date
+
+    from scripts.seed_agent_demo_data import (
+        EXPECTED_ATTENDANCE,
+        EXPECTED_EMPLOYEES,
+        EXPECTED_LEAVE,
+        attendance,
+        employees,
+        hr_policy_text,
+        leave_requests,
+    )
+
+    staff = {r["employee_key"]: r for r in employees()}
+    assert len(staff) == EXPECTED_EMPLOYEES
+    assert {r["name"] for r in staff.values()} >= {
+        r["assignee"] for r in _rows("task_assignments.csv") if r["assignee"]}
+    rows = attendance()
+    assert len(rows) == EXPECTED_ATTENDANCE
+    assert all(r["employee_key"] in staff and r["status"] in {"present", "late", "absent", "leave"}
+               for r in rows)
+    assert all((r["check_in"] > "10:15") == (r["status"] == "late") for r in rows if r["check_in"])
+    leave = leave_requests()
+    assert len(leave) == EXPECTED_LEAVE
+    for row in leave:
+        days = (date.fromisoformat(row["end_date"]) - date.fromisoformat(row["start_date"])).days + 1
+        assert row["employee_key"] in staff and 1 <= days <= 30
+    # Attendance shows "leave" exactly on approved leave days in the recorded week.
+    on_leave = {(r["employee_key"], r["work_date"]) for r in rows if r["status"] == "leave"}
+    assert on_leave == {("EMP-003", "2026-10-29")}
+    policy = hr_policy_text()
+    assert 20 <= len(policy) <= 6000 and "10:15" in policy
+    assert all(word not in policy.casefold() for word in ("salary amount", "nid number"))

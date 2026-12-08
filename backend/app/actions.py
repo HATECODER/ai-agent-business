@@ -241,6 +241,27 @@ class RecordPaymentPayload(BaseModel):
         return self
 
 
+
+class RequestLeavePayload(BaseModel):
+    """Leave for one employee; overlap and the annual balance are re-checked on approval."""
+
+    employee_key: str = Field(min_length=1, max_length=40)
+    employee_name: str = Field(default="", max_length=80)
+    leave_type: Literal["annual", "sick", "unpaid"]
+    start_date: date
+    end_date: date
+    days: int = Field(ge=1, le=30)
+    reason: str = Field(default="", max_length=200)
+
+    _reason = field_validator("reason", mode="before")(lambda v: " ".join(str(v or "").split()))
+
+    @model_validator(mode="after")
+    def _consistent_days(self) -> "RequestLeavePayload":
+        if (self.end_date - self.start_date).days + 1 != self.days:
+            raise ValueError("days must match the start and end dates")
+        return self
+
+
 ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "create_task": TaskPayload,
     "save_draft": DraftPayload,
@@ -251,6 +272,7 @@ ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "book_appointment": BookAppointmentPayload,
     "change_appointment": ChangeAppointmentPayload,
     "record_payment": RecordPaymentPayload,
+    "request_leave": RequestLeavePayload,
 }
 
 ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
@@ -264,6 +286,8 @@ ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
     "change_appointment": Permission.APPROVE_OPERATIONS,
     # Money: only owners and admins may confirm a payment was received.
     "record_payment": Permission.FINANCE_RECORD_PAYMENT,
+    # Staff decisions: only owners and admins approve leave.
+    "request_leave": Permission.PEOPLE_MANAGE,
 }
 
 
@@ -707,6 +731,71 @@ def _execute_record_payment(connection: Connection, authority: TenantAuthority,
             "note": "Recorded in BizPilot only. No money was moved and no receipt was sent."}
 
 
+
+def _execute_request_leave(connection: Connection, authority: TenantAuthority,
+                           proposal: Proposal) -> dict:
+    payload = RequestLeavePayload.model_validate(proposal.payload)
+    tenant = UUID(authority.tenant_id)
+    employee = connection.execute(
+        text("SELECT id, name, annual_leave_days FROM employees "
+             "WHERE tenant_id = :t AND employee_key = :k AND active"),
+        {"t": tenant, "k": payload.employee_key},
+    ).mappings().one_or_none()
+    if employee is None:
+        raise ProposalRejected(f"Employee {payload.employee_key} was not found. Nothing was saved.")
+    # One leave decision per employee at a time, so two approvals cannot both pass the checks.
+    connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+                       {"k": f"bizpilot-leave:{tenant}:{employee['id']}"})
+    clash = connection.execute(
+        text("""
+            SELECT request_key FROM leave_requests
+            WHERE tenant_id = :t AND employee_id = :e AND status = 'approved'
+              AND start_date <= :end AND end_date >= :start
+            ORDER BY start_date LIMIT 1
+        """),
+        {"t": tenant, "e": employee["id"], "start": payload.start_date, "end": payload.end_date},
+    ).scalar_one_or_none()
+    if clash:
+        raise ProposalRejected(
+            f"{employee['name']} already has approved leave {clash} on those dates. "
+            "Nothing was saved.")
+    remaining = None
+    if payload.leave_type == "annual":
+        used = connection.execute(
+            text("""
+                SELECT COALESCE(SUM(days), 0) FROM leave_requests
+                WHERE tenant_id = :t AND employee_id = :e AND status = 'approved'
+                  AND leave_type = 'annual'
+                  AND EXTRACT(YEAR FROM start_date) = :year
+            """),
+            {"t": tenant, "e": employee["id"], "year": payload.start_date.year},
+        ).scalar_one()
+        remaining = employee["annual_leave_days"] - int(used)
+        if payload.days > remaining:
+            raise ProposalRejected(
+                f"{employee['name']} has {max(0, remaining)} annual leave day(s) left, not "
+                f"{payload.days}. Nothing was saved.")
+    key = f"LV-{str(proposal.id)[:8].upper()}"
+    connection.execute(
+        text("""
+            INSERT INTO leave_requests (id, tenant_id, request_key, employee_id, leave_type,
+                start_date, end_date, days, status, reason, proposal_id,
+                decided_by_membership_id, source_reference)
+            VALUES (:id, :t, :k, :e, :type, :start, :end, :days, 'approved', :reason, :p, :m,
+                'bizpilot-agent')
+        """),
+        {"id": uuid4(), "t": tenant, "k": key, "e": employee["id"], "type": payload.leave_type,
+         "start": payload.start_date, "end": payload.end_date, "days": payload.days,
+         "reason": payload.reason, "p": proposal.id, "m": UUID(authority.membership_id)},
+    )
+    result = {"request_key": key, "employee": employee["name"], "leave_type": payload.leave_type,
+              "start_date": payload.start_date.isoformat(), "end_date": payload.end_date.isoformat(),
+              "days": payload.days, "status": "approved"}
+    if remaining is not None:
+        result["annual_remaining_after"] = remaining - payload.days
+    return result
+
+
 EXECUTORS: dict[str, Executor] = {
     "create_task": _execute_create_task,
     "save_draft": _execute_save_draft,
@@ -717,6 +806,7 @@ EXECUTORS: dict[str, Executor] = {
     "book_appointment": _execute_book_appointment,
     "change_appointment": _execute_change_appointment,
     "record_payment": _execute_record_payment,
+    "request_leave": _execute_request_leave,
 }
 
 

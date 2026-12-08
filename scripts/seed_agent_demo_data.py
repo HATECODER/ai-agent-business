@@ -1,7 +1,8 @@
 """Seed synthetic agent demo data (after November facts): Business Memory interactions,
 order line items for product-level sales, the demo business profile, task
 assignees/due dates, starting workflow rules, suppliers with purchase costs, and
-a service list with appointments, dated payments and variant cost prices.
+a service list with appointments, dated payments, variant cost prices, and
+employees with attendance, leave and an HR policy.
 
 Run after ``seed_november_demo_business_facts.py --action execute``. Uses the same
 TLS Supabase migration URL rules and removes the migration credential afterwards.
@@ -37,6 +38,9 @@ EXPECTED_SERVICES = 4
 EXPECTED_APPOINTMENTS = 6
 EXPECTED_PAYMENTS = 8
 EXPECTED_COSTED_VARIANTS = 12
+EXPECTED_EMPLOYEES = 3
+EXPECTED_ATTENDANCE = 21
+EXPECTED_LEAVE = 4
 
 
 def _interactions() -> list[dict[str, str]]:
@@ -282,6 +286,92 @@ def _money_counts(connection: psycopg.Connection, workspace_id) -> tuple[int, in
     )
 
 
+def _csv(name: str) -> list[dict[str, str]]:
+    with (FIXTURE_DIR / name).open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def employees() -> list[dict[str, str]]:
+    return _csv("employees.csv")
+
+
+def attendance() -> list[dict[str, str]]:
+    return _csv("attendance.csv")
+
+
+def leave_requests() -> list[dict[str, str]]:
+    return _csv("leave_requests.csv")
+
+
+def hr_policy_text() -> str:
+    return (FIXTURE_DIR / "hr_policy.md").read_text(encoding="utf-8").strip()
+
+
+def seed_people(connection: psycopg.Connection, workspace_id, version: str) -> tuple[int, int, int]:
+    for row in employees():
+        connection.execute(
+            """
+            INSERT INTO employees (id, tenant_id, employee_key, name, role_title, phone,
+                joined_on, annual_leave_days, source_reference, source_version)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, employee_key) DO UPDATE SET
+                name = EXCLUDED.name, role_title = EXCLUDED.role_title, phone = EXCLUDED.phone,
+                joined_on = EXCLUDED.joined_on, annual_leave_days = EXCLUDED.annual_leave_days,
+                source_version = EXCLUDED.source_version
+            """,
+            (_stable_id(workspace_id, "employee", row["employee_key"]), workspace_id,
+             row["employee_key"], row["name"], row["role_title"], row["phone"], row["joined_on"],
+             int(row["annual_leave_days"]), SOURCE_REFERENCE, version),
+        )
+    for row in attendance():
+        connection.execute(
+            """
+            INSERT INTO attendance (tenant_id, employee_id, work_date, status, check_in,
+                source_reference)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, employee_id, work_date) DO UPDATE SET
+                status = EXCLUDED.status, check_in = EXCLUDED.check_in
+            """,
+            (workspace_id, _stable_id(workspace_id, "employee", row["employee_key"]),
+             row["work_date"], row["status"], row["check_in"] or None, SOURCE_REFERENCE),
+        )
+    for row in leave_requests():
+        days = (date.fromisoformat(row["end_date"]) - date.fromisoformat(row["start_date"])).days + 1
+        connection.execute(
+            """
+            INSERT INTO leave_requests (id, tenant_id, request_key, employee_id, leave_type,
+                start_date, end_date, days, status, reason, source_reference)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'approved', %s, %s)
+            ON CONFLICT (tenant_id, request_key) DO UPDATE SET
+                leave_type = EXCLUDED.leave_type, start_date = EXCLUDED.start_date,
+                end_date = EXCLUDED.end_date, days = EXCLUDED.days, reason = EXCLUDED.reason
+            """,
+            (_stable_id(workspace_id, "leave", row["request_key"]), workspace_id,
+             row["request_key"], _stable_id(workspace_id, "employee", row["employee_key"]),
+             row["leave_type"], row["start_date"], row["end_date"], days, row["reason"],
+             SOURCE_REFERENCE),
+        )
+    connection.execute(
+        """
+        INSERT INTO hr_policies (tenant_id, policy_text) VALUES (%s, %s)
+        ON CONFLICT (tenant_id) DO UPDATE SET policy_text = EXCLUDED.policy_text,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (workspace_id, hr_policy_text()),
+    )
+    return _people_counts(connection, workspace_id)
+
+
+def _people_counts(connection: psycopg.Connection, workspace_id) -> tuple[int, int, int]:
+    def count(sql: str) -> int:
+        return connection.execute(sql, (workspace_id, SOURCE_REFERENCE)).fetchone()[0]
+
+    return (count("SELECT COUNT(*) FROM employees WHERE tenant_id = %s AND source_reference = %s"),
+            count("SELECT COUNT(*) FROM attendance WHERE tenant_id = %s AND source_reference = %s"),
+            count("SELECT COUNT(*) FROM leave_requests WHERE tenant_id = %s "
+                  "AND source_reference = %s"))
+
+
 def demo_workflow_rules() -> list[dict]:
     rules = json.loads((FIXTURE_DIR / "workflow_rules.json").read_text(encoding="utf-8"))
     for rule in rules:
@@ -390,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
                 links = seed_suppliers(connection, workspace_id, version)
                 service_count, appointment_count = seed_bookings(connection, workspace_id, version)
                 payment_count, costed = seed_money(connection, workspace_id, version)
+                people = seed_people(connection, workspace_id, version)
             else:
                 links = _supplier_link_count(connection, workspace_id)
                 rules = _rule_count(connection, workspace_id)
@@ -397,6 +488,7 @@ def main(argv: list[str] | None = None) -> int:
                 assigned = _assigned_count(connection, workspace_id)
                 service_count, appointment_count = _booking_counts(connection, workspace_id)
                 payment_count, costed = _money_counts(connection, workspace_id)
+                people = _people_counts(connection, workspace_id)
                 count = connection.execute(
                     "SELECT COUNT(*) FROM customer_interactions WHERE tenant_id = %s", (workspace_id,),
                 ).fetchone()[0]
@@ -413,6 +505,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise RuntimeError(f"Expected {EXPECTED_PAYMENTS} payments and "
                                    f"{EXPECTED_COSTED_VARIANTS} costed variants, found "
                                    f"{payment_count} and {costed}.")
+            if people != (EXPECTED_EMPLOYEES, EXPECTED_ATTENDANCE, EXPECTED_LEAVE):
+                raise RuntimeError(f"Expected {EXPECTED_EMPLOYEES} employees, "
+                                   f"{EXPECTED_ATTENDANCE} attendance rows and {EXPECTED_LEAVE} "
+                                   f"leave records, found {people}.")
             if rules != len(demo_workflow_rules()):
                 raise RuntimeError(f"Expected {len(demo_workflow_rules())} workflow rules, found {rules}.")
             if assigned != EXPECTED_ASSIGNED_TASKS:
@@ -433,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Agent demo data {args.action} completed: {count} interactions, {items} order items, "
           f"profile '{shop}', {assigned} assigned tasks, {rules} workflow rules, {links} supplier links, "
           f"{service_count} services, {appointment_count} appointments, {payment_count} payments, "
-          f"{costed} cost prices.")
+          f"{costed} cost prices, {people[0]} employees.")
     return 0
 
 

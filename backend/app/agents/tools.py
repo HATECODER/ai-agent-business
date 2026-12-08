@@ -19,7 +19,12 @@ from backend.app.actions import (
     ProposalRejected,
     ProposalStore,
 )
-from backend.app.authorization import Permission, TenantAuthority, require_permission
+from backend.app.authorization import (
+    AuthorizationDenied,
+    Permission,
+    TenantAuthority,
+    require_permission,
+)
 from backend.app.bookings import (
     HOURS_TEXT,
     Appointment,
@@ -48,6 +53,17 @@ from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryReader
 from backend.app.invoices import InvoiceReader, invoice_as_text
 from backend.app.money import CashFlowReader, ProfitReader
+from backend.app.people import (
+    LEAVE_TYPES,
+    PEOPLE_PERMISSION,
+    OwnPeopleReader,
+    PeopleReader,
+    PolicyReader,
+    attendance_counts,
+    leave_balance,
+    overlapping,
+    upcoming_leave,
+)
 from backend.app.procurement import SupplierReader, restock_plan
 from backend.app.workflows import RULES as WORKFLOW_RULES
 from backend.app.workflows import WorkflowStore, describe, run_workflows
@@ -80,6 +96,9 @@ class AgentServices:
     cash_flow: CashFlowReader | None = None
     profit: ProfitReader | None = None
     invoices: InvoiceReader | None = None
+    people: PeopleReader | None = None
+    own_people: OwnPeopleReader | None = None
+    hr_policy: PolicyReader | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -365,6 +384,9 @@ _FIELD_HELP = {
     "record_payment": "order_key like ORD-002 from unpaid_orders; method one of cash, bkash, "
                       "nagad, card, bank, other; amount_bdt whole taka up to the amount still "
                       "owed (omit for the full amount); paid_days_ago 0-30 (0 = today).",
+    "request_leave": "leave_type one of annual, sick, unpaid; start_in_days 0-90 (0 = today); "
+                     "days 1-30; employee_key like EMP-001 from staff_overview (managers only; "
+                     "staff request for themselves).",
     "save_draft": "kind one of campaign, content, social_post, seo, ad, workflow, message; "
                   "title 3-200 chars; body 10-8000 chars.",
 }
@@ -959,6 +981,129 @@ def _propose_payment_record(ctx: ToolContext, args: dict) -> ToolResult:
     return result
 
 
+# ── people ──────────────────────────────────────────────────────────────────
+
+NOT_LINKED = ("Your login is not linked to an employee record, so I can't show personal "
+              "leave. Ask the owner to link it.")
+
+
+def _year_window(ctx: ToolContext, days: int = 1) -> tuple[date, date]:
+    return ctx.reference_date - timedelta(days=days - 1), ctx.reference_date
+
+
+def _leave_row(record, names: dict[str, str]) -> dict:
+    return {**record.model_dump(mode="json"), "name": names.get(record.employee_key, "")}
+
+
+def _is_manager(ctx: ToolContext) -> bool:
+    try:
+        require_permission(ctx.authority, PEOPLE_PERMISSION)
+    except AuthorizationDenied:
+        return False
+    return True
+
+
+def _staff_overview(ctx: ToolContext, _args: dict) -> ToolResult:
+    start, end = _year_window(ctx)
+    data = ctx.need("people")(ctx.authority, start, end)
+    names = {e.employee_key: e.name for e in data.employees}
+    today = {r.employee_key: r.status for r in data.attendance if r.work_date == end}
+    return ToolResult(
+        {"today": end.isoformat(), "count": len(data.employees),
+         "employees": [{**e.model_dump(mode="json"),
+                        "today_attendance": today.get(e.employee_key, "not recorded"),
+                        "leave": leave_balance(e, data.leave, end.year)}
+                       for e in data.employees[:MAX_LIST_ROWS]],
+         "upcoming_leave": [_leave_row(r, names) for r in upcoming_leave(data.leave, end)][:MAX_LIST_ROWS]},
+        f"Staff: {len(data.employees)} employees",
+    )
+
+
+def _attendance_summary(ctx: ToolContext, args: dict) -> ToolResult:
+    days = _days(args, 7, 1, 31)
+    start, end = _year_window(ctx, days)
+    data = ctx.need("people")(ctx.authority, start, end)
+    rows = attendance_counts(data.employees, data.attendance)
+    return ToolResult(
+        {"from": start.isoformat(), "to": end.isoformat(), "employees": rows,
+         "rule": "Counts only days with an attendance record; unrecorded days are not absences."},
+        f"Attendance: {len(rows)} employees, {start.isoformat()} to {end.isoformat()}",
+    )
+
+
+def _hr_policy(ctx: ToolContext, _args: dict) -> ToolResult:
+    policy = ctx.need("hr_policy")(ctx.authority)
+    if not policy:
+        return ToolResult({"found": False, "note": "No HR policy is saved for this shop."},
+                          "HR policy: none saved")
+    return ToolResult({"found": True, "policy_text": policy,
+                       "rule": "Answer only from this text; if it does not cover the question, "
+                               "say so and suggest asking the owner."}, "HR policy")
+
+
+def _my_leave_balance(ctx: ToolContext, _args: dict) -> ToolResult:
+    start, end = _year_window(ctx)
+    data = ctx.need("own_people")(ctx.authority, start, end)
+    if data is None:
+        return ToolResult({"linked": False, "note": NOT_LINKED}, "My leave: login not linked")
+    me = data.employees[0]
+    names = {me.employee_key: me.name}
+    return ToolResult(
+        {"linked": True, **leave_balance(me, data.leave, end.year),
+         "upcoming_leave": [_leave_row(r, names) for r in upcoming_leave(data.leave, end)]},
+        f"My leave: {me.name}",
+    )
+
+
+def _propose_leave_request(ctx: ToolContext, args: dict) -> ToolResult:
+    leave_type = str(args.get("leave_type", "")).casefold()
+    start_in, days = _int_arg(args, "start_in_days"), _int_arg(args, "days")
+    if (leave_type not in LEAVE_TYPES or start_in is None or not 0 <= start_in <= 90
+            or days is None or not 1 <= days <= 30):
+        return ToolResult({"error": "Give leave_type, start_in_days and days.",
+                           "fix": _FIELD_HELP["request_leave"]}, "Proposal: request_leave rejected")
+    window = _year_window(ctx)
+    if _is_manager(ctx):
+        data = ctx.need("people")(ctx.authority, *window)
+        wanted = str(args.get("employee_key", "")).strip().casefold()
+        matches = [e for e in data.employees
+                   if wanted and (e.employee_key.casefold() == wanted or wanted in e.name.casefold())]
+        if len(matches) != 1:
+            return ToolResult({"error": "Name exactly one employee.",
+                               "employees": [{"employee_key": e.employee_key, "name": e.name}
+                                             for e in data.employees]},
+                              "Proposal: request_leave needs one employee")
+        employee = matches[0]
+    else:
+        data = ctx.need("own_people")(ctx.authority, *window)
+        if data is None:
+            return ToolResult({"error": NOT_LINKED}, "Proposal: request_leave login not linked")
+        employee = data.employees[0]
+    start = ctx.reference_date + timedelta(days=start_in)
+    end = start + timedelta(days=days - 1)
+    clash = overlapping(data.leave, employee.employee_key, start, end)
+    if clash:
+        return ToolResult({"error": f"{employee.name} already has approved leave "
+                                    f"{clash[0].request_key} ({clash[0].start_date} to "
+                                    f"{clash[0].end_date})."}, "Proposal: request_leave overlaps")
+    balance = leave_balance(employee, data.leave, start.year)
+    if leave_type == "annual" and days > balance["annual_remaining"]:
+        return ToolResult({"error": f"{employee.name} has {balance['annual_remaining']} annual "
+                                    "leave day(s) left.", "balance": balance},
+                          "Proposal: request_leave over balance")
+    result = _propose(ctx, "request_leave", {
+        "employee_key": employee.employee_key, "employee_name": employee.name,
+        "leave_type": leave_type, "start_date": start.isoformat(), "end_date": end.isoformat(),
+        "days": days, "reason": str(args.get("reason") or "")[:200]})
+    if "proposal_id" in result.data:
+        result.data.update({"employee": employee.name, "start_date": start.isoformat(),
+                            "end_date": end.isoformat(), "days": days,
+                            "approval": "An owner or admin approves leave."})
+        if leave_type == "annual":
+            result.data["annual_remaining_after_if_approved"] = balance["annual_remaining"] - days
+    return result
+
+
 TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
     AgentTool("low_stock_items",
               "List product variants at or below their low-stock level, with suggested restock units.",
@@ -1167,4 +1312,31 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
                        "note": {"type": "string"}},
                       ["order_key", "method"]),
               _propose_payment_record, writes_proposal=True),
+    AgentTool("staff_overview",
+              "Employees with role, phone, join date, today's attendance, leave balance for this "
+              "year (annual allowance, used, remaining; sick and unpaid used) and upcoming leave.",
+              _params(), _staff_overview),
+    AgentTool("attendance_summary",
+              "Attendance counts per employee (present, late, absent, leave) for the last N days "
+              "ending today (default 7), with late and absent dates.",
+              _params({"days": {"type": "integer", "minimum": 1, "maximum": 31}}),
+              _attendance_summary),
+    AgentTool("hr_policy",
+              "The shop's written HR policy (leave, hours, conduct). Answer policy questions "
+              "only from this text.", _params(), _hr_policy),
+    AgentTool("my_leave_balance",
+              "The caller's own leave balance and upcoming leave (only if their login is linked "
+              "to an employee record).", _params(), _my_leave_balance),
+    AgentTool("propose_leave_request",
+              "Propose leave for approval by an owner or admin. Managers name the employee; "
+              "staff request for themselves. Never work out dates: pass start_in_days.",
+              _params({"employee_key": {"type": "string",
+                                        "description": "EMP-001 or a name (managers only)"},
+                       "leave_type": {"type": "string", "enum": list(LEAVE_TYPES)},
+                       "start_in_days": {"type": "integer", "minimum": 0, "maximum": 90,
+                                         "description": "0 = today, 1 = tomorrow"},
+                       "days": {"type": "integer", "minimum": 1, "maximum": 30},
+                       "reason": {"type": "string"}},
+                      ["leave_type", "start_in_days", "days"]),
+              _propose_leave_request, writes_proposal=True),
 )}

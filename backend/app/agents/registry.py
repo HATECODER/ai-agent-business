@@ -164,11 +164,15 @@ AGENTS: tuple[AgentSpec, ...] = (
         "employee_assistant", AgentGroup.OPERATIONS, "Employee Assistant", "এমপ্লয়ি অ্যাসিস্ট্যান্ট",
         "Answers staff questions about stock, prices and today's tasks.",
         AgentStatus.LIVE, Permission.COPILOT_USE,
-        ("inventory_lookup", "low_stock_items", "pending_tasks", "propose_task_update"),
+        ("inventory_lookup", "low_stock_items", "pending_tasks", "propose_task_update",
+         "my_leave_balance", "hr_policy", "propose_leave_request"),
         "Help shop staff quickly: stock, price and location of products, and their tasks. "
         "When someone names themselves (e.g. 'ami Rahim'), pass that name as assignee to "
         "pending_tasks. When they say a task is done or started, call propose_task_update; "
-        "a manager approves it. Keep answers short.",
+        "a manager approves it. For their own leave balance use my_leave_balance (it only "
+        "knows the caller's own record; a typed name does not change that). Policy questions: "
+        "hr_policy. To ask for leave: propose_leave_request with start_in_days and days. "
+        "Keep answers short.",
         ("Black M T-shirt koyta ache?", "Ami Rahim, amar ajker kaj ki?",
          "What's the price of the Blue kurti?"),
     ),
@@ -269,9 +273,19 @@ AGENTS: tuple[AgentSpec, ...] = (
     ),
     AgentSpec(
         "hr", AgentGroup.FINANCE_PEOPLE, "HR Agent", "এইচআর এজেন্ট",
-        "Will answer leave, attendance and policy questions.",
-        AgentStatus.PLANNED, Permission.MEMBERS_READ,
-        data_needed="Employee list, attendance and leave records.",
+        "Answers staff, attendance, leave balance and HR policy questions, and proposes leave.",
+        AgentStatus.LIVE, Permission.PEOPLE_READ,
+        ("staff_overview", "attendance_summary", "hr_policy", "propose_leave_request",
+         "propose_task"),
+        "Answer people questions only from tool data. Staff, leave balances and who is on "
+        "leave: staff_overview. Late or absent patterns: attendance_summary (counts only "
+        "recorded days). Policy questions: hr_policy, quoting the relevant rule; if the "
+        "policy does not cover it, say so. To give someone leave, call propose_leave_request "
+        "with start_in_days and days (never compute dates); an owner or admin approves it. "
+        "Report facts only: never judge, rate or recommend firing, hiring, pay or discipline, "
+        "and never reveal one employee's details to another.",
+        ("Ke ke chhutite ache?", "How many days was Karim late this week?",
+         "Nusrat ke porshu theke 2 din annual leave dao"),
     ),
     AgentSpec(
         "recruitment", AgentGroup.FINANCE_PEOPLE, "Recruitment Agent", "রিক্রুটমেন্ট এজেন্ট",

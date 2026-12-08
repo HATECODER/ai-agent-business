@@ -1,0 +1,4 @@
+employee_key,name,role_title,phone,joined_on,annual_leave_days
+EMP-001,Rahim,Shop assistant,01900-000001,2025-03-01,14
+EMP-002,Nusrat,Packing and dispatch,01900-000002,2025-07-15,14
+EMP-003,Karim,Delivery rider,01900-000003,2026-02-01,10
