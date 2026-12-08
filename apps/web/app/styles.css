@@ -220,3 +220,10 @@ a.agent-card:hover { border-color: var(--green); transform: translateY(-2px); }
 .supplier-table th, .supplier-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e3e8e5; }
 .supplier-table tr.low td { color: #9a3b12; }
 .supplier-table tr.muted td { color: var(--muted); text-decoration: line-through; }
+.invoice-sheet h2 { font-size: 16px; margin: 18px 0 6px; }
+.invoice-due { font-size: 20px; }
+@media print {
+  .sidebar, .no-print { display: none !important; }
+  .app-shell { display: block; }
+  .invoice-sheet { box-shadow: none; border: none; }
+}

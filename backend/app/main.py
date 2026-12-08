@@ -70,6 +70,15 @@ from backend.app.bookings import (
     database_schedule_reader,
     local_view,
 )
+from backend.app.invoices import (
+    Invoice,
+    InvoiceListReader,
+    InvoiceRow,
+    InvoicesUnavailable,
+    database_invoice_list_reader,
+    database_invoice_reader,
+    invoice_as_text,
+)
 from backend.app.money import database_cash_flow_reader, database_profit_reader
 from backend.app.procurement import (
     DatabasePurchaseDraftStore,
@@ -186,6 +195,15 @@ class PurchasesView(BaseModel):
     drafts: list[PurchaseDraftView]
 
 
+class InvoiceView(Invoice):
+    text: str
+
+
+class InvoiceList(BaseModel):
+    reference_date: str
+    invoices: list[InvoiceRow]
+
+
 class AppointmentRow(BaseModel):
     appointment_key: str
     date: str
@@ -247,6 +265,7 @@ def _database_agent_services() -> AgentServices:
         schedule=database_schedule_reader(engine),
         cash_flow=database_cash_flow_reader(engine),
         profit=database_profit_reader(engine),
+        invoices=database_invoice_reader(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )
@@ -278,6 +297,7 @@ def create_app(
     profile_store: ProfileStore | None = None,
     workflow_store: WorkflowStore | None = None,
     purchase_store: PurchaseDraftStore | None = None,
+    invoice_list_reader: InvoiceListReader | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -302,6 +322,7 @@ def create_app(
     app.state.profile_store = profile_store
     app.state.workflow_store = workflow_store
     app.state.purchase_store = purchase_store
+    app.state.invoice_list_reader = invoice_list_reader
 
     @app.middleware("http")
     async def correlation_id(request: Request, call_next):
@@ -847,6 +868,58 @@ def create_app(
         except ProcurementUnavailable:
             deny_request(request, "purchases_unavailable", 503, "Purchases unavailable.")
         return _draft_view(request, authority, draft)
+
+    def _shop_profile(request: Request, authority: TenantAuthority):
+        loader = _services(request).profile
+        if loader is None:
+            return None
+        try:
+            return loader(authority)
+        except Exception:  # noqa: BLE001 - the profile only adds the shop heading
+            return None
+
+    @app.get("/api/v1/invoices", response_model=InvoiceList)
+    def list_invoices(
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> InvoiceList:
+        reader = request.app.state.invoice_list_reader
+        if reader is None:
+            try:
+                reader = database_invoice_list_reader(create_database_engine())
+            except RuntimeError:
+                deny_request(request, "invoices_configuration", 503, "Invoices unavailable.")
+            request.app.state.invoice_list_reader = reader
+        today = business_date()
+        try:
+            rows = reader(authority, today)
+        except AuthorizationDenied:
+            deny_request(request, "invoices_permission_denied", 403, "Permission denied.")
+        except InvoicesUnavailable:
+            deny_request(request, "invoices_unavailable", 503, "Invoices unavailable.")
+        return InvoiceList(reference_date=today.isoformat(), invoices=rows)
+
+    @app.get("/api/v1/invoices/{order_key}", response_model=InvoiceView)
+    def get_invoice(
+        order_key: str,
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> InvoiceView:
+        if not order_key or len(order_key) > 120:
+            deny_request(request, "invoice_not_found", 404, "Invoice not found.")
+        reader = _services(request).invoices
+        if reader is None:
+            deny_request(request, "invoices_configuration", 503, "Invoices unavailable.")
+        try:
+            invoice = reader(authority, order_key)
+        except AuthorizationDenied:
+            deny_request(request, "invoices_permission_denied", 403, "Permission denied.")
+        except InvoicesUnavailable:
+            deny_request(request, "invoices_unavailable", 503, "Invoices unavailable.")
+        if invoice is None:
+            deny_request(request, "invoice_not_found", 404, "Invoice not found.")
+        return InvoiceView(**invoice.model_dump(),
+                           text=invoice_as_text(invoice, _shop_profile(request, authority)))
 
     @app.get("/api/v1/appointments", response_model=AppointmentsView)
     def list_appointments(

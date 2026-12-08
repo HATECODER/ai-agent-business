@@ -1093,10 +1093,73 @@ def test_payments_and_cost_prices_feed_cash_flow_and_profit_per_tenant(migrated_
     for statement in (
         "UPDATE payments SET amount_minor = 1",
         "DELETE FROM payments",
-        "INSERT INTO payments (id, tenant_id, payment_key, order_id, paid_on, amount_minor, "
-        "method, source_reference, source_version) SELECT gen_random_uuid(), tenant_id, 'X', id, "
-        "CURRENT_DATE, 100, 'cash', 'x', 'x' FROM orders LIMIT 1",
         "UPDATE product_variants SET cost_price_minor = 1",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))
+
+
+def test_recording_a_payment_is_owner_approved_checked_and_isolated(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.authorization import AuthorizationDenied as Denied
+    from backend.app.invoices import database_invoice_reader
+
+    order = UUID("10000000-0000-0000-0000-0000000000b9")
+    customer = UUID("10000000-0000-0000-0000-0000000000b8")
+    with migrated_database.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO customers (id, tenant_id, customer_key, display_name,
+                                   source_reference, source_version, observed_at)
+            VALUES (:c, :t, 'PAY-CUST', 'Paying Customer', 'test', 'v1', CURRENT_TIMESTAMP)
+        """), {"c": customer, "t": TENANT_A})
+        connection.execute(text("""
+            INSERT INTO orders (id, tenant_id, customer_id, order_key, order_date, status,
+                total_amount_minor, amount_received_minor, source_reference, source_version,
+                observed_at)
+            VALUES (:o, :t, :c, 'PAY-ORD', DATE '2027-04-01', 'delivered', 300000, 100000,
+                'test', 'v1', CURRENT_TIMESTAMP)
+        """), {"o": order, "t": TENANT_A, "c": customer})
+
+    store = DatabaseProposalStore(migrated_database)
+    payment = {"order_key": "PAY-ORD", "amount_minor": 150000, "method": "bkash",
+               "paid_on": "2027-04-02", "outstanding_before_minor": 200000}
+    proposal = store.propose(authority_a(), "invoice_payment", "record_payment", payment)
+    # Operations staff can approve tasks and stock, but never money.
+    operations = TenantAuthority(identity_id=str(IDENTITY_A), membership_id=str(MEMBERSHIP_A),
+                                 tenant_id=str(TENANT_A), role=MerchantRole.OPERATIONS,
+                                 permission_version=1)
+    with pytest.raises(Denied):
+        store.approve(operations, proposal.id, "corr-0")
+    result = store.approve(authority_a(), proposal.id, "corr-1").result
+    assert result["outstanding_after_bdt"] == 500 and result["status"] == "partly paid"
+
+    invoice = database_invoice_reader(migrated_database)(authority_a(), "pay-ord")
+    assert (invoice.total_bdt, invoice.received_bdt, invoice.outstanding_bdt) == (3000, 2500, 500)
+    assert [(p.payment_key, p.amount_bdt, p.method) for p in invoice.payments] == [
+        (result["payment_key"], 1500, "bkash")]
+    assert invoice.customer_name == "Paying Customer"
+    assert database_invoice_reader(migrated_database)(authority_b(), "PAY-ORD") is None
+
+    # The same proposal body again is stale: BDT 500 is now owed, not 2,000.
+    stale = store.propose(authority_a(), "invoice_payment", "record_payment",
+                          {**payment, "amount_minor": 50000})
+    with pytest.raises(ProposalRejected, match="now has BDT 500 outstanding"):
+        store.approve(authority_a(), stale.id, "corr-2")
+    # Tenant B cannot record money against tenant A's order.
+    forged = store.propose(authority_b(), "invoice_payment", "record_payment", payment)
+    with pytest.raises(ProposalRejected, match="not found"):
+        store.approve(authority_b(), forged.id, "corr-3")
+    final = store.propose(authority_a(), "invoice_payment", "record_payment",
+                          {**payment, "amount_minor": 50000, "outstanding_before_minor": 50000})
+    assert store.approve(authority_a(), final.id, "corr-4").result["status"] == "paid in full"
+
+    for statement in (
+        "UPDATE orders SET total_amount_minor = 1",
+        "UPDATE orders SET status = 'cancelled'",
+        "UPDATE orders SET amount_received_minor = total_amount_minor + 1",  # check constraint
+        "UPDATE payments SET amount_minor = 1",
+        "DELETE FROM payments",
     ):
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:

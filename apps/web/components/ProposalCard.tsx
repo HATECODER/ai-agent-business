@@ -14,6 +14,7 @@ const ACTION_LABELS: Record<AgentProposal["action_type"], string> = {
   draft_purchase_order: "Purchase order draft",
   book_appointment: "Book appointment",
   change_appointment: "Change appointment",
+  record_payment: "Record payment",
 };
 
 const WORKFLOW_NAMES: Record<string, string> = {
@@ -59,6 +60,14 @@ Assignee: ${owner} · ${dueText(payload.due_date)}` };
     return {
       title: `${String(payload.supplier_name || payload.supplier_key || "Supplier")} · ${lines.length} lines`,
       detail: `${body}\nTotal: ${bdt(Number(payload.total_minor ?? 0))}${payload.note ? `\nNote: ${String(payload.note)}` : ""}\nDraft only: never sent to the supplier or paid.`,
+    };
+  }
+  if (proposal.action_type === "record_payment") {
+    const amount = Number(payload.amount_minor ?? 0);
+    const owed = Number(payload.outstanding_before_minor ?? 0);
+    return {
+      title: `${String(payload.order_key ?? "Order")}${payload.customer_key ? ` · ${String(payload.customer_key)}` : ""} · ${bdt(amount)}`,
+      detail: `Received by ${String(payload.method ?? "")} on ${String(payload.paid_on ?? "")}\nOwed ${bdt(owed)} → ${bdt(owed - amount)} after recording${payload.note ? `\nNote: ${String(payload.note)}` : ""}\nRecords only: no money moves. Owner or admin approval.`,
     };
   }
   if (proposal.action_type === "book_appointment") {
@@ -135,7 +144,7 @@ export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; 
     </div>
     <strong>{summary.title}</strong>
     <pre className="proposal-body">{summary.detail}</pre>
-    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : proposal.action_type === "set_workflow_rule" ? "The rule was saved." : proposal.action_type === "draft_purchase_order" ? "Saved in Purchases as a draft. Nothing was sent or paid." : proposal.action_type === "book_appointment" ? "Booked. See it on the Appointments page." : proposal.action_type === "change_appointment" ? "The appointment was updated." : ""}</p>}
+    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : proposal.action_type === "set_workflow_rule" ? "The rule was saved." : proposal.action_type === "draft_purchase_order" ? "Saved in Purchases as a draft. Nothing was sent or paid." : proposal.action_type === "book_appointment" ? "Booked. See it on the Appointments page." : proposal.action_type === "change_appointment" ? "The appointment was updated." : proposal.action_type === "record_payment" ? "Payment recorded. The invoice and unpaid list are updated." : ""}</p>}
     {proposal.status === "rejected" && <p className="proposal-done">Rejected. Nothing was changed.</p>}
     {error && <p className="proposal-error" role="alert">{error}</p>}
     {proposal.status === "pending" && (canApprove

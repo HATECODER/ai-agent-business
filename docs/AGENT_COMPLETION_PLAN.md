@@ -32,7 +32,7 @@ Working rule: one todo at a time. After each todo I post a summary (what changed
 | 8 | Suppliers and purchase drafts | Procurement | `suppliers`, product-supplier link, purchase-order **drafts** (never sent or paid) | Done (2026-12-07) |
 | 9 | Bookings | Appointment | `services`, `appointments`; book or reschedule proposals; reminder drafts | Done (2026-12-08) |
 | 10 | Real cash flow and profit | Finance, Cash-flow | `payments` table (payment dates) and variant cost price → profit and true cash-in/out | Done (2026-12-08) |
-| 11 | Invoices | Invoice & Payment | Printable invoice from an order plus its line items; reminder drafts; *decision needed:* allow an owner-approved "record payment received" action? | Not started |
+| 11 | Invoices | Invoice & Payment | Printable invoice from an order plus its line items; reminder drafts; owner-approved "record payment received" | Done (2026-12-08) |
 | 12 | People foundation | HR | `employees`, attendance, leave; leave-request proposals; policy Q&A from a stored policy text | Not started |
 | 13 | Hiring support | Recruitment | Job openings and applicants; job-post drafts; applicant summaries (never decides hiring) | Not started |
 | 14 | Performance view | Employee Performance | Per-employee task completion and on-time rate from todos 5 and 12 (facts only, no ratings) | Not started |
@@ -42,5 +42,5 @@ Order logic: verify first (1). Shared platform pieces next (2). Then data that u
 
 ## Decisions needed later
 
-- **Todo 11:** may an agent propose "record payment received" (owner-approved)? The current rules forbid payment tools.
+- **Todo 11 (decided 2026-12-08):** yes. "Record payment received" is allowed as a proposal that only an owner or admin can approve. Refunds, transfers and payouts stay forbidden.
 - **Todo 12–14:** which staff data is acceptable to store (attendance, leave)? Who may see it (owner only, or managers too)?

@@ -192,21 +192,18 @@ def database_cash_flow_reader(engine: Engine) -> CashFlowReader:
                             """), params).mappings()]
                 expenses = _expenses(connection, params)
                 # Still to collect at the end date: confirmed/delivered orders placed by then,
-                # less the payments received for them by then. An order with no payment rows
-                # at all (imported before payments existed) falls back to its recorded
-                # amount received, so it is never shown as wholly unpaid.
+                # less what had been received for them by then. amount_received_minor always
+                # includes every payment row (recording a payment raises both), so received
+                # by the end date = amount received now - payments dated after the end date.
+                # Orders imported before payments existed keep their recorded amount.
                 receivable = connection.execute(text("""
-                    SELECT COALESCE(SUM(GREATEST(o.total_amount_minor - CASE
-                        WHEN ever.order_id IS NULL THEN o.amount_received_minor
-                        ELSE COALESCE(paid.amount, 0) END, 0)), 0)
+                    SELECT COALESCE(SUM(GREATEST(o.total_amount_minor
+                        - (o.amount_received_minor - COALESCE(later.amount, 0)), 0)), 0)
                     FROM orders o
                     LEFT JOIN (
                         SELECT order_id, SUM(amount_minor) AS amount FROM payments
-                        WHERE tenant_id = :t AND paid_on <= :end GROUP BY order_id
-                    ) paid ON paid.order_id = o.id
-                    LEFT JOIN (
-                        SELECT DISTINCT order_id FROM payments WHERE tenant_id = :t
-                    ) ever ON ever.order_id = o.id
+                        WHERE tenant_id = :t AND paid_on > :end GROUP BY order_id
+                    ) later ON later.order_id = o.id
                     WHERE o.tenant_id = :t AND o.status IN ('confirmed', 'delivered')
                       AND o.order_date <= :end
                 """), params).scalar_one()

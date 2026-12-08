@@ -64,6 +64,7 @@ class Permission(StrEnum):
     CAMPAIGNS_DRAFT = "campaigns.draft"
     FINANCE_SUMMARY_READ = "finance.summary.read"
     FINANCE_EXPORT = "finance.export"
+    FINANCE_RECORD_PAYMENT = "finance.payment.record"
     APPROVALS_READ = "approvals.read"
     APPROVE_OPERATIONS = "approvals.operations.approve"
     APPROVE_CAMPAIGN_DRAFT = "approvals.campaign_draft.approve"
@@ -119,6 +120,7 @@ _ADMIN_GRANTS = _grants(
     Permission.CAMPAIGNS_READ,
     Permission.CAMPAIGNS_DRAFT,
     Permission.FINANCE_SUMMARY_READ,
+    Permission.FINANCE_RECORD_PAYMENT,
     Permission.APPROVALS_READ,
     Permission.APPROVE_OPERATIONS,
     Permission.APPROVE_CAMPAIGN_DRAFT,

@@ -3,7 +3,7 @@ import "server-only";
 import { merchantInventoryItem, type InventoryItem } from "./inventory";
 import { getAuth0Client } from "./auth0";
 import { hasCompleteBffConfiguration, readBffConfig } from "./bff-config";
-import type { AgentCard, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
+import type { AgentCard, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, InvoiceList, InvoiceView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
 
 export interface WorkspaceSession {
   workspace_id: string;
@@ -453,6 +453,39 @@ export async function loadAppointmentsWorkspace(): Promise<AppointmentsLoad> {
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
       view: (await viewResponse.json()) as AppointmentsView,
     };
+  } catch {
+    return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}
+
+export type InvoicesLoad =
+  | { state: "configuration" | "signed_out" | "denied" | "unavailable" | "not_found"; workspaceName: string }
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; list: InvoiceList | null; invoice: InvoiceView | null };
+
+/** The invoice list, or one invoice when orderKey is given (validated by the caller). */
+export async function loadInvoicesWorkspace(orderKey?: string): Promise<InvoicesLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration", workspaceName: "Merchant workspace" };
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration", workspaceName: config.workspaceName };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const { token } = await auth0.getAccessToken();
+    const path = orderKey ? `/api/v1/invoices/${encodeURIComponent(orderKey)}` : "/api/v1/invoices";
+    const [workspaceResponse, viewResponse] = await Promise.all([
+      apiFetch("/api/v1/workspace", token, config.workspaceId),
+      apiFetch(path, token, config.workspaceId),
+    ]);
+    if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(viewResponse.status)) {
+      return { state: "denied", workspaceName: config.workspaceName };
+    }
+    if (viewResponse.status === 404) return { state: "not_found", workspaceName: config.workspaceName };
+    if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: config.workspaceName };
+    const workspace = (await workspaceResponse.json()) as WorkspaceSession;
+    return orderKey
+      ? { state: "ready", workspaceName: config.workspaceName, workspace, list: null, invoice: (await viewResponse.json()) as InvoiceView }
+      : { state: "ready", workspaceName: config.workspaceName, workspace, list: (await viewResponse.json()) as InvoiceList, invoice: null };
   } catch {
     return { state: "unavailable", workspaceName: config.workspaceName };
   }

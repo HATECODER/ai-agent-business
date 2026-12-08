@@ -13,7 +13,7 @@ export interface AgentCard {
   data_needed: string;
 }
 
-export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order" | "book_appointment" | "change_appointment";
+export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order" | "book_appointment" | "change_appointment" | "record_payment";
 
 /** The permission the API requires to approve each action (mirrors backend actions.py). */
 export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
@@ -25,6 +25,7 @@ export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
   draft_purchase_order: "approvals.operations.approve",
   book_appointment: "approvals.operations.approve",
   change_appointment: "approvals.operations.approve",
+  record_payment: "finance.payment.record",
 };
 
 export function approvableActions(permissions: string[]): ProposalAction[] {
@@ -295,3 +296,17 @@ export interface AppointmentRow {
   status: "booked" | "completed" | "cancelled" | "no_show"; note: string;
 }
 export interface AppointmentsView { reference_date: string; shop_hours: string; services: BookingService[]; appointments: AppointmentRow[]; }
+
+export const ORDER_KEY_PATTERN = /^[A-Za-z0-9-]{1,120}$/;
+export interface InvoiceLine { line_no: number; sku: string; product: string; quantity: number; unit_price_bdt: number; line_total_bdt: number; }
+export interface InvoicePayment { payment_key: string; paid_on: string; method: string; amount_bdt: number; }
+export interface InvoiceView {
+  invoice_number: string; order_key: string; order_date: string; status: string;
+  customer_key: string; customer_name: string | null; lines: InvoiceLine[];
+  total_bdt: number; received_bdt: number; outstanding_bdt: number; payments: InvoicePayment[]; text: string;
+}
+export interface InvoiceRow {
+  invoice_number: string; order_key: string; order_date: string; status: string; customer_key: string;
+  total_bdt: number; received_bdt: number; outstanding_bdt: number;
+}
+export interface InvoiceList { reference_date: string; invoices: InvoiceRow[]; }

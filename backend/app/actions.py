@@ -217,6 +217,30 @@ class ChangeAppointmentPayload(BaseModel):
         return self
 
 
+
+PAYMENT_METHODS = ("cash", "bkash", "nagad", "card", "bank", "other")
+
+
+class RecordPaymentPayload(BaseModel):
+    """Money received for one order, bound to the outstanding amount seen when proposed."""
+
+    order_key: str = Field(min_length=1, max_length=120)
+    customer_key: str = Field(default="", max_length=120)
+    amount_minor: int = Field(gt=0)
+    method: Literal["cash", "bkash", "nagad", "card", "bank", "other"]
+    paid_on: date
+    outstanding_before_minor: int = Field(gt=0)
+    note: str = Field(default="", max_length=160)
+
+    _note = field_validator("note", mode="before")(lambda v: " ".join(str(v or "").split()))
+
+    @model_validator(mode="after")
+    def _not_more_than_owed(self) -> "RecordPaymentPayload":
+        if self.amount_minor > self.outstanding_before_minor:
+            raise ValueError("payment is more than the amount still owed")
+        return self
+
+
 ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "create_task": TaskPayload,
     "save_draft": DraftPayload,
@@ -226,6 +250,7 @@ ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "draft_purchase_order": DraftPurchaseOrderPayload,
     "book_appointment": BookAppointmentPayload,
     "change_appointment": ChangeAppointmentPayload,
+    "record_payment": RecordPaymentPayload,
 }
 
 ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
@@ -237,6 +262,8 @@ ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
     "draft_purchase_order": Permission.APPROVE_OPERATIONS,
     "book_appointment": Permission.APPROVE_OPERATIONS,
     "change_appointment": Permission.APPROVE_OPERATIONS,
+    # Money: only owners and admins may confirm a payment was received.
+    "record_payment": Permission.FINANCE_RECORD_PAYMENT,
 }
 
 
@@ -633,6 +660,53 @@ def _execute_change_appointment(connection: Connection, authority: TenantAuthori
             "note": "Rescheduled in BizPilot only. The customer was not messaged."}
 
 
+
+def _execute_record_payment(connection: Connection, authority: TenantAuthority,
+                            proposal: Proposal) -> dict:
+    payload = RecordPaymentPayload.model_validate(proposal.payload)
+    tenant = UUID(authority.tenant_id)
+    order = connection.execute(
+        text("""
+            SELECT id, order_key, status, total_amount_minor, amount_received_minor
+            FROM orders WHERE tenant_id = :t AND order_key = :k FOR UPDATE
+        """),
+        {"t": tenant, "k": payload.order_key},
+    ).mappings().one_or_none()
+    if order is None or order["status"] not in ("confirmed", "delivered"):
+        raise ProposalRejected(
+            f"Order {payload.order_key} was not found or is not confirmed or delivered. "
+            "Nothing was recorded.")
+    outstanding = order["total_amount_minor"] - order["amount_received_minor"]
+    if outstanding != payload.outstanding_before_minor:
+        raise ProposalRejected(
+            f"{payload.order_key} now has BDT {outstanding // 100:,} outstanding, not "
+            f"BDT {payload.outstanding_before_minor // 100:,}. Reject it and ask again. "
+            "Nothing was recorded.")
+    key = f"PAY-{str(proposal.id)[:8].upper()}"
+    connection.execute(
+        text("""
+            INSERT INTO payments (id, tenant_id, payment_key, order_id, paid_on, amount_minor,
+                method, source_reference, source_version, proposal_id, recorded_by_membership_id)
+            VALUES (:id, :t, :k, :o, :paid_on, :amount, :method, 'bizpilot-agent', :version,
+                :p, :m)
+        """),
+        {"id": uuid4(), "t": tenant, "k": key, "o": order["id"], "paid_on": payload.paid_on,
+         "amount": payload.amount_minor, "method": payload.method, "version": str(proposal.id),
+         "p": proposal.id, "m": UUID(authority.membership_id)},
+    )
+    connection.execute(
+        text("UPDATE orders SET amount_received_minor = amount_received_minor + :amount "
+             "WHERE tenant_id = :t AND id = :id"),
+        {"amount": payload.amount_minor, "t": tenant, "id": order["id"]},
+    )
+    left = outstanding - payload.amount_minor
+    return {"payment_key": key, "order_key": order["order_key"],
+            "amount_bdt": payload.amount_minor // 100, "method": payload.method,
+            "paid_on": payload.paid_on.isoformat(), "outstanding_after_bdt": left // 100,
+            "status": "paid in full" if left == 0 else "partly paid",
+            "note": "Recorded in BizPilot only. No money was moved and no receipt was sent."}
+
+
 EXECUTORS: dict[str, Executor] = {
     "create_task": _execute_create_task,
     "save_draft": _execute_save_draft,
@@ -642,6 +716,7 @@ EXECUTORS: dict[str, Executor] = {
     "draft_purchase_order": _execute_draft_purchase_order,
     "book_appointment": _execute_book_appointment,
     "change_appointment": _execute_change_appointment,
+    "record_payment": _execute_record_payment,
 }
 
 

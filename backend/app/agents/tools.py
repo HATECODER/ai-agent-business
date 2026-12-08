@@ -12,7 +12,13 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
-from backend.app.actions import STOCK_REASONS, Proposal, ProposalRejected, ProposalStore
+from backend.app.actions import (
+    PAYMENT_METHODS,
+    STOCK_REASONS,
+    Proposal,
+    ProposalRejected,
+    ProposalStore,
+)
 from backend.app.authorization import Permission, TenantAuthority, require_permission
 from backend.app.bookings import (
     HOURS_TEXT,
@@ -40,6 +46,7 @@ from backend.app.business_facts import (
 )
 from backend.app.business_profile import BusinessProfile
 from backend.app.inventory import InventoryItem, InventoryReader
+from backend.app.invoices import InvoiceReader, invoice_as_text
 from backend.app.money import CashFlowReader, ProfitReader
 from backend.app.procurement import SupplierReader, restock_plan
 from backend.app.workflows import RULES as WORKFLOW_RULES
@@ -72,6 +79,7 @@ class AgentServices:
     schedule: ScheduleReader | None = None
     cash_flow: CashFlowReader | None = None
     profit: ProfitReader | None = None
+    invoices: InvoiceReader | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -354,6 +362,9 @@ _FIELD_HELP = {
                         "(0 = today); time like 15:30 inside shop hours 10:00-20:00.",
     "change_appointment": "appointment_key like APT-001 from appointment_schedule; change one of "
                           "reschedule (needs day_offset and time) or cancel (no time).",
+    "record_payment": "order_key like ORD-002 from unpaid_orders; method one of cash, bkash, "
+                      "nagad, card, bank, other; amount_bdt whole taka up to the amount still "
+                      "owed (omit for the full amount); paid_days_ago 0-30 (0 = today).",
     "save_draft": "kind one of campaign, content, social_post, seo, ad, workflow, message; "
                   "title 3-200 chars; body 10-8000 chars.",
 }
@@ -886,6 +897,68 @@ def _profit_summary(ctx: ToolContext, args: dict) -> ToolResult:
                             f"{summary.net_profit_bdt:,} ({start.isoformat()} to {end.isoformat()})")
 
 
+# ── invoices and recorded payments ──────────────────────────────────────────
+
+def _profile_or_none(ctx: ToolContext):
+    loader = ctx.services.profile
+    if loader is None:
+        return None
+    try:
+        return loader(ctx.authority)
+    except Exception:  # noqa: BLE001 - the profile only adds the shop name
+        return None
+
+
+def _invoice_for_order(ctx: ToolContext, args: dict) -> ToolResult:
+    key = str(args.get("order_key", "")).strip().upper()
+    invoice = ctx.need("invoices")(ctx.authority, key)
+    if invoice is None:
+        return ToolResult({"found": False, "order_key": key}, f"Invoice: {key or 'order'} not found")
+    data = invoice.model_dump(mode="json")
+    data["found"] = True
+    data["text"] = invoice_as_text(invoice, _profile_or_none(ctx))
+    data["note"] = "BizPilot never sends invoices; the owner prints or copies this text."
+    return ToolResult(data, f"Invoice: {invoice.invoice_number}, BDT {invoice.outstanding_bdt:,} due")
+
+
+def _propose_payment_record(ctx: ToolContext, args: dict) -> ToolResult:
+    key = str(args.get("order_key", "")).strip().upper()
+    method = str(args.get("method", "")).casefold()
+    if method not in PAYMENT_METHODS:
+        return ToolResult({"error": "Unknown payment method.", "fix": _FIELD_HELP["record_payment"]},
+                          "Proposal: record_payment rejected")
+    invoice = ctx.need("invoices")(ctx.authority, key)
+    if invoice is None or invoice.status not in ("confirmed", "delivered"):
+        return ToolResult({"error": f"{key or 'That order'} is not a confirmed or delivered order."},
+                          "Proposal: record_payment rejected")
+    if invoice.outstanding_bdt <= 0:
+        return ToolResult({"order_key": invoice.order_key, "outstanding_bdt": 0,
+                           "note": "This order is already paid in full; nothing to record."},
+                          f"Invoice: {invoice.order_key} already paid")
+    amount = _int_arg(args, "amount_bdt")
+    amount = invoice.outstanding_bdt if amount is None else amount
+    if not 0 < amount <= invoice.outstanding_bdt:
+        return ToolResult({"error": f"Amount must be between 1 and {invoice.outstanding_bdt:,} BDT "
+                                    "(the amount still owed).", "outstanding_bdt": invoice.outstanding_bdt},
+                          "Proposal: record_payment rejected")
+    days_ago = _int_arg(args, "paid_days_ago") or 0
+    if not 0 <= days_ago <= 30:
+        return ToolResult({"error": "paid_days_ago must be 0-30.", "fix": _FIELD_HELP["record_payment"]},
+                          "Proposal: record_payment rejected")
+    paid_on = ctx.reference_date - timedelta(days=days_ago)
+    result = _propose(ctx, "record_payment", {
+        "order_key": invoice.order_key, "customer_key": invoice.customer_key,
+        "amount_minor": amount * 100, "method": method, "paid_on": paid_on.isoformat(),
+        "outstanding_before_minor": invoice.outstanding_bdt * 100,
+        "note": str(args.get("note") or "")[:160]})
+    if "proposal_id" in result.data:
+        result.data.update({"order_key": invoice.order_key, "amount_bdt": amount,
+                            "paid_on": paid_on.isoformat(),
+                            "outstanding_after_if_approved_bdt": invoice.outstanding_bdt - amount,
+                            "approval": "Only an owner or admin can approve recording money."})
+    return result
+
+
 TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
     AgentTool("low_stock_items",
               "List product variants at or below their low-stock level, with suggested restock units.",
@@ -1076,4 +1149,22 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
               "per product.",
               _params({"days": {"type": "integer", "minimum": 1, "maximum": 90}}),
               _profit_summary),
+    AgentTool("invoice_for_order",
+              "The invoice for one order: line items, total, payments received and amount due, "
+              "plus ready-to-print text.",
+              _params({"order_key": {"type": "string", "description": "e.g. ORD-002"}},
+                      ["order_key"]),
+              _invoice_for_order),
+    AgentTool("propose_payment_record",
+              "Propose recording money received for one order, for owner or admin approval. "
+              "Records only; never moves money or contacts the customer.",
+              _params({"order_key": {"type": "string", "description": "e.g. ORD-002"},
+                       "method": {"type": "string", "enum": list(PAYMENT_METHODS)},
+                       "amount_bdt": {"type": "integer", "minimum": 1,
+                                      "description": "Whole taka; omit for the full amount owed"},
+                       "paid_days_ago": {"type": "integer", "minimum": 0, "maximum": 30,
+                                         "description": "0 = today, 1 = yesterday"},
+                       "note": {"type": "string"}},
+                      ["order_key", "method"]),
+              _propose_payment_record, writes_proposal=True),
 )}

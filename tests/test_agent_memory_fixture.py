@@ -146,3 +146,17 @@ def test_payments_reconcile_with_orders_and_costs_match_preferred_suppliers():
     preferred = {r["sku"]: r["unit_cost_bdt"] for r in supplier_products() if r["preferred"] == "true"}
     assert len(costs) == EXPECTED_COSTED_VARIANTS and costs == preferred
     assert set(costs) == {r["sku"] for r in _rows("inventory.csv")}
+
+
+def test_invoice_unit_fixture_matches_the_demo_order():
+    from backend.tests.test_invoices import ORD_002
+
+    order = {r["order_key"]: r for r in _rows("orders.csv")}["ORD-002"]
+    lines = [r for r in _rows("order_items.csv") if r["order_key"] == "ORD-002"]
+    paid = [r for r in _rows("payments.csv") if r["order_key"] == "ORD-002"]
+    assert (ORD_002.total_bdt, ORD_002.received_bdt) == (
+        int(order["total_amount_bdt"]), int(order["amount_received_bdt"]))
+    assert [(l.sku, l.quantity, l.unit_price_bdt) for l in ORD_002.lines] == [
+        (r["sku"], int(r["quantity"]), int(r["unit_price_bdt"])) for r in lines]
+    assert [(p.payment_key, p.amount_bdt, p.method) for p in ORD_002.payments] == [
+        (r["payment_key"], int(r["amount_bdt"]), r["method"]) for r in paid]

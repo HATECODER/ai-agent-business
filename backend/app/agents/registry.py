@@ -252,14 +252,20 @@ AGENTS: tuple[AgentSpec, ...] = (
     ),
     AgentSpec(
         "invoice_payment", AgentGroup.FINANCE_PEOPLE, "Invoice & Payment Agent", "ইনভয়েস ও পেমেন্ট এজেন্ট",
-        "Lists unpaid orders and drafts polite payment reminders.",
+        "Lists unpaid orders, prepares invoices, records payments with approval and drafts "
+        "reminders.",
         AgentStatus.LIVE, Permission.FINANCE_SUMMARY_READ,
-        ("unpaid_orders", "customer_timeline", "propose_draft", "propose_task"),
-        "Always start your answer by listing each unpaid order from unpaid_orders: order key, "
-        "customer key, outstanding BDT and days outstanding, plus the total. Then, if asked, "
-        "draft a polite reminder with propose_draft kind=message, or propose a follow-up task. "
-        "You cannot take or confirm payments, and you never send messages.",
-        ("Kar kache taka baki?", "Draft a payment reminder for unpaid orders"),
+        ("unpaid_orders", "invoice_for_order", "propose_payment_record", "customer_timeline",
+         "propose_draft", "propose_task"),
+        "For who owes money, start by listing each unpaid order from unpaid_orders: order key, "
+        "customer key, outstanding BDT and days outstanding, plus the total. For an invoice, "
+        "call invoice_for_order and show its text. When the owner says a customer paid, call "
+        "propose_payment_record with the order key, method and amount (omit amount for the "
+        "full balance; pass paid_days_ago, never a date); say an owner or admin must approve "
+        "and that no money moves. Reminders: propose_draft kind=message, which may include the "
+        "invoice text. You never take payments or send messages.",
+        ("Kar kache taka baki?", "ORD-002 er invoice dao",
+         "CUST-003 bKash e 1500 taka pathiyeche, record koro"),
     ),
     AgentSpec(
         "hr", AgentGroup.FINANCE_PEOPLE, "HR Agent", "এইচআর এজেন্ট",

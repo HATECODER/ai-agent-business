@@ -135,7 +135,13 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     assert "CREATE POLICY payments_runtime_select" in sql
     assert "GRANT SELECT ON payments TO bizpilot_runtime" in sql
     assert "ALTER TABLE product_variants ADD COLUMN cost_price_minor BIGINT" in sql
-    assert "GRANT INSERT ON payments" not in sql and "GRANT UPDATE ON payments" not in sql
+    # 0016: payments are append-only; on orders only the amount received may change.
+    assert "GRANT INSERT ON payments TO bizpilot_runtime" in sql
+    assert "GRANT UPDATE ON payments" not in sql and "GRANT UPDATE ON orders" not in sql
+    assert "GRANT UPDATE (amount_received_minor) ON orders TO bizpilot_runtime" in sql
+    assert "CREATE POLICY payments_runtime_insert" in sql
+    assert "CREATE POLICY orders_runtime_update" in sql
+    assert "'change_appointment', 'record_payment')" in sql
     assert "GRANT DELETE" not in sql
 
 
