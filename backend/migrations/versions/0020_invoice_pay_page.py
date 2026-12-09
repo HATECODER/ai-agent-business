@@ -72,7 +72,7 @@ AS $$
 $$
 """
 
-_SUBMIT_CLAIM = f"""
+_SUBMIT_CLAIM = """
 CREATE OR REPLACE FUNCTION bizpilot_submit_payment_claim(
     link_token_hash text, claim_method text, claim_trx_id text, claim_sender_last3 text
 ) RETURNS text
@@ -114,10 +114,10 @@ BEGIN
     IF claim_method = 'cod' THEN
         trx := NULL;
         last3 := NULL;
-    ELSIF trx IS NULL OR trx !~ '^[A-Z0-9]{{8,12}}$' OR last3 IS NULL OR last3 !~ '^[0-9]{{3}}$' THEN
+    ELSIF trx IS NULL OR trx !~ '^[A-Z0-9]{8,12}$' OR last3 IS NULL OR last3 !~ '^[0-9]{3}$' THEN
         RETURN 'invalid';
     END IF;
-    IF (SELECT COUNT(*) FROM public.payment_claims WHERE link_id = link.id) >= {MAX_CLAIMS_PER_LINK} THEN
+    IF (SELECT COUNT(*) FROM public.payment_claims WHERE link_id = link.id) >= 3 THEN  -- MAX_CLAIMS_PER_LINK
         RETURN 'limit';
     END IF;
     IF trx IS NOT NULL AND EXISTS (
