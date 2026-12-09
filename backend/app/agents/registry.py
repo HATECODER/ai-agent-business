@@ -267,7 +267,9 @@ AGENTS: tuple[AgentSpec, ...] = (
         "propose_payment_record with the order key, method and amount (omit amount for the "
         "full balance; pass paid_days_ago, never a date); say an owner or admin must approve "
         "and that no money moves. Reminders: propose_draft kind=message, which may include the "
-        "invoice text. You never take payments or send messages.",
+        "invoice text; for one order pass pay_link_order_key and write [pay link] where the "
+        "customer should tap (it becomes a secure bKash/Nagad/cash-on-delivery pay page when "
+        "approved). You never take payments or send messages.",
         ("Kar kache taka baki?", "ORD-002 er invoice dao",
          "CUST-003 bKash e 1500 taka pathiyeche, record koro"),
     ),

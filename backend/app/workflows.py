@@ -291,11 +291,12 @@ def _unpaid(services, authority, today: date, params: dict) -> tuple[str, list[t
             f"Assalamu alaikum! This is a friendly reminder from {shop} about order "
             f"{order.order_key} from {order.order_date:%d %b %Y}. BDT {order.outstanding_bdt:,} "
             f"is still due (total BDT {order.total_bdt:,}, received BDT {order.received_bdt:,}). "
-            f"You can pay by {pay}. Please ignore this if you have already paid. Thank you!"
+            f"You can pay by {pay}, or here: [pay link] . Please ignore this if you have already "
+            "paid. Thank you!"
         )
         drafts.append(("save_draft", {"kind": "message",
                                       "title": f"Payment reminder: {order.order_key} ({order.customer_key})",
-                                      "body": body}))
+                                      "body": body, "pay_link_order_key": order.order_key}))
     total = sum(o.outstanding_bdt for o in orders)
     return (f"{len(orders)} unpaid orders, BDT {total:,} outstanding; "
             f"{len(drafts)} reminder drafts proposed.", drafts)

@@ -30,6 +30,9 @@ services:
         value: "30"
       - key: BIZPILOT_IMPORT_MODE
         value: "validated"
+      # Invoice pay links: the web service's public https address (same as APP_BASE_URL).
+      - key: BIZPILOT_PUBLIC_APP_URL
+        sync: false
       # AI agents (backend/app/ai). Set BIZPILOT_AI_MODE=offline to keep only the
       # deterministic November copilot answers.
       - key: BIZPILOT_AI_MODE

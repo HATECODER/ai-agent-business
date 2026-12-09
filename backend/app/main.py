@@ -148,6 +148,7 @@ from backend.app.inventory_import import (
     database_import_previewer,
 )
 from backend.app.import_policy import import_checker_from_environment
+from backend.app.pay_api import PayServices, pay_router, pay_services_from_env
 
 
 class WorkspaceSession(BaseModel):
@@ -315,6 +316,7 @@ def create_app(
     purchase_store: PurchaseDraftStore | None = None,
     invoice_list_reader: InvoiceListReader | None = None,
     import_apply_planner: ImportApplyPlanner | None = None,
+    pay_services: PayServices | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -328,6 +330,7 @@ def create_app(
     app.state.import_previewer = import_previewer
     app.state.import_error_reporter = import_error_reporter
     app.state.import_apply_planner = import_apply_planner
+    app.state.pay_services = pay_services
 
     def _import_service(request: Request, name: str):
         """One of the import services, configured on first use; 503 when imports are off."""
@@ -1060,6 +1063,12 @@ def create_app(
             deny_request(request, "profile_unavailable", 503, "Business profile unavailable.")
         return ProfileView(profile=profile, can_edit=True)
 
+    def _pay(request: Request) -> PayServices:
+        if request.app.state.pay_services is None:
+            request.app.state.pay_services = pay_services_from_env()
+        return request.app.state.pay_services
+
+    app.include_router(pay_router(_pay, _proposals))
     return app
 
 

@@ -136,7 +136,10 @@ Note: ${String(payload.note)}` : ""}`,
       detail: `${TASK_CHANGE_LABELS[change] ?? change}${what}`,
     };
   }
-  return { title, detail: `${String(payload.kind ?? "draft")}${payload.channel ? ` · ${String(payload.channel)}` : ""}\n\n${String(payload.body ?? "")}` };
+  const linkNote = typeof payload.pay_link_order_key === "string" && payload.pay_link_order_key
+    ? `\n\nOn approval, [pay link] becomes a secure pay page for ${payload.pay_link_order_key} (bKash, Nagad, cash on delivery).`
+    : "";
+  return { title, detail: `${String(payload.kind ?? "draft")}${payload.channel ? ` · ${String(payload.channel)}` : ""}\n\n${String(payload.body ?? "")}${linkNote}` };
 }
 
 function importResult(result: Record<string, unknown> | null): string {

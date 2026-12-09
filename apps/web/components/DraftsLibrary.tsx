@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import type { Draft, DraftKind } from "@/lib/agent-types";
 import { DRAFT_KIND_LABELS } from "@/lib/agent-types";
+import { whatsappUrl } from "@/lib/pay";
 import { AppSidebar } from "./AppSidebar";
 
 interface Props {
@@ -69,6 +70,7 @@ export function DraftsLibrary({ workspaceName, roleLabel, state, drafts, canArch
             <pre className="proposal-body">{draft.body}</pre>
             <div className="proposal-actions">
               <button type="button" className="primary-button" onClick={() => copy(draft)}>Copy text</button>
+              {draft.kind === "message" && <a className="secondary-button" href={whatsappUrl(draft.body)} target="_blank" rel="noopener noreferrer">Open in WhatsApp</a>}
               {canArchive && draft.status === "draft" && <button type="button" className="secondary-button" onClick={() => archive(draft)}>Archive</button>}
             </div>
           </article>)}

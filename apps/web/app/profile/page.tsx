@@ -12,5 +12,7 @@ export default async function ProfilePage() {
     state={result.state}
     profile={ready ? result.view.profile : null}
     canEdit={ready && result.view.can_edit}
+    payment={ready ? result.payment : undefined}
+    canEditPayment={ready && result.workspace.permissions.includes("finance.payment.record")}
   />;
 }

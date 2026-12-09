@@ -1,16 +1,20 @@
 import type { InvoiceList } from "@/lib/agent-types";
+import type { PaymentClaim } from "@/lib/pay";
 import { AppSidebar } from "./AppSidebar";
+import { PaymentClaims } from "./PaymentClaims";
 
 interface Props {
   workspaceName: string;
   roleLabel: string;
   state: "configuration" | "signed_out" | "denied" | "unavailable" | "not_found" | "ready";
   list: InvoiceList | null;
+  claims: PaymentClaim[];
+  canRecord: boolean;
 }
 
 const taka = (value: number) => `BDT ${value.toLocaleString("en-US")}`;
 
-export function InvoicesBoard({ workspaceName, roleLabel, state, list }: Props) {
+export function InvoicesBoard({ workspaceName, roleLabel, state, list, claims, canRecord }: Props) {
   const rows = list?.invoices ?? [];
   const due = rows.reduce((sum, row) => sum + row.outstanding_bdt, 0);
   return <div className="app-shell">
@@ -27,6 +31,7 @@ export function InvoicesBoard({ workspaceName, roleLabel, state, list }: Props) 
       {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see invoices.</span></section>}
       {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Invoices are visible to owners, admins and finance viewers.</span></section>}
       {(state === "unavailable" || state === "configuration" || state === "not_found") && <section className="notice error"><strong>Invoices unavailable</strong><span>Try again in a minute.</span></section>}
+      {state === "ready" && <PaymentClaims claims={claims} canRecord={canRecord} />}
       {state === "ready" && <section className="panel purchase-section">
         <p className="answer-meta">Up to {list?.reference_date} · {rows.length} invoices · {taka(due)} still to collect</p>
         <table className="supplier-table">

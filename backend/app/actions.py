@@ -27,6 +27,13 @@ from backend.app.bookings import local_start, parse_time, within_hours
 from backend.app.business_date import BUSINESS_TIMEZONE
 from backend.app.database import tenant_transaction
 from backend.app.inventory_import import ImportApplyRejected, apply_import
+from backend.app.pay_links import (
+    PAY_LINK_PLACEHOLDER,
+    PayRejected,
+    insert_pay_link,
+    mark_claim_recorded,
+    public_app_url,
+)
 from backend.app.workflows import RULES as WORKFLOW_RULES
 from backend.app.workflows import WorkflowRuleInvalid, upsert_rule, validate_params
 
@@ -86,6 +93,8 @@ class DraftPayload(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     body: str = Field(min_length=10, max_length=8000)
     channel: str | None = Field(default=None, max_length=40)
+    # On approval, "[pay link]" in the body becomes a fresh pay link for this order.
+    pay_link_order_key: str | None = Field(default=None, max_length=120)
 
 
 STOCK_REASONS = {
@@ -233,6 +242,8 @@ class RecordPaymentPayload(BaseModel):
     paid_on: date
     outstanding_before_minor: int = Field(gt=0)
     note: str = Field(default="", max_length=160)
+    # Set when the payment comes from a customer's pay-page report; approval closes it.
+    claim_id: UUID | None = None
 
     _note = field_validator("note", mode="before")(lambda v: " ".join(str(v or "").split()))
 
@@ -332,9 +343,15 @@ def validate_payload(action_type: str, payload: dict) -> dict:
     if model is None:
         raise ProposalRejected("Unsupported action.")
     try:
-        return model.model_validate(payload).model_dump(mode="json")
+        clean = model.model_validate(payload).model_dump(mode="json")
     except ValidationError as error:
         raise ProposalRejected("The proposed action has invalid fields.") from error
+    # Optional links added later stay out of the payload when unused, so older payloads
+    # (and their hashes) are unchanged.
+    for key in ("claim_id", "pay_link_order_key"):
+        if clean.get(key, "") is None:
+            del clean[key]
+    return clean
 
 
 class ProposalStore(Protocol):
@@ -441,6 +458,17 @@ def _execute_save_draft(connection: Connection, authority: TenantAuthority,
                         proposal: Proposal) -> dict:
     payload = DraftPayload.model_validate(proposal.payload)
     draft_id = uuid4()
+    body, link_note = payload.body, ""
+    if payload.pay_link_order_key and PAY_LINK_PLACEHOLDER in body:
+        if not public_app_url():
+            link_note = " Pay links are not configured, so [pay link] was left in the text."
+        else:
+            try:
+                link = insert_pay_link(connection, authority, payload.pay_link_order_key)
+                body = body.replace(PAY_LINK_PLACEHOLDER, link.url)
+                link_note = f" A pay link for {link.order_key} was added (valid 30 days)."
+            except PayRejected as error:
+                link_note = f" No pay link was added: {error}"
     connection.execute(
         text("""
             INSERT INTO drafts (id, tenant_id, proposal_id, agent_id, kind, title, body, channel)
@@ -449,12 +477,12 @@ def _execute_save_draft(connection: Connection, authority: TenantAuthority,
         {
             "id": draft_id, "tenant_id": UUID(authority.tenant_id),
             "proposal_id": proposal.id, "agent_id": proposal.agent_id,
-            "kind": payload.kind, "title": payload.title, "body": payload.body,
+            "kind": payload.kind, "title": payload.title, "body": body,
             "channel": payload.channel,
         },
     )
     return {"draft_id": str(draft_id), "kind": payload.kind, "status": "draft",
-            "note": "Saved as a draft only. Nothing was sent or published."}
+            "note": "Saved as a draft only. Nothing was sent or published." + link_note}
 
 
 def _execute_adjust_stock(connection: Connection, authority: TenantAuthority,
@@ -740,6 +768,11 @@ def _execute_record_payment(connection: Connection, authority: TenantAuthority,
              "WHERE tenant_id = :t AND id = :id"),
         {"amount": payload.amount_minor, "t": tenant, "id": order["id"]},
     )
+    if payload.claim_id is not None:
+        try:
+            mark_claim_recorded(connection, authority, payload.claim_id, proposal.id, payload.method)
+        except PayRejected as error:
+            raise ProposalRejected(f"{error} Nothing was recorded.") from error
     left = outstanding - payload.amount_minor
     return {"payment_key": key, "order_key": order["order_key"],
             "amount_bdt": payload.amount_minor // 100, "method": payload.method,

@@ -4,7 +4,9 @@ import { useState } from "react";
 
 import type { BusinessProfile, BusinessProfileInput, ProfileChannel, ProfileLanguage, ProfileTone } from "@/lib/agent-types";
 import { PROFILE_CHANNELS, PROFILE_TEXT_LIMITS } from "@/lib/agent-types";
+import type { PaymentSettings } from "@/lib/pay";
 import { AppSidebar } from "./AppSidebar";
+import { PaymentSettingsForm } from "./PaymentSettingsForm";
 
 interface Props {
   workspaceName: string;
@@ -12,6 +14,8 @@ interface Props {
   state: "configuration" | "signed_out" | "denied" | "unavailable" | "ready";
   profile: BusinessProfile | null;
   canEdit: boolean;
+  payment?: PaymentSettings | null;
+  canEditPayment?: boolean;
 }
 
 const EMPTY: BusinessProfileInput = {
@@ -35,7 +39,7 @@ const TEXT_FIELDS: { key: TextField; label: string; hint: string; long?: boolean
   { key: "hashtags", label: "Hashtags", hint: "e.g. #NupurFashion #DhakaFashion" },
 ];
 
-export function BusinessProfileForm({ workspaceName, roleLabel, state, profile, canEdit }: Props) {
+export function BusinessProfileForm({ workspaceName, roleLabel, state, profile, canEdit, payment, canEditPayment }: Props) {
   const [form, setForm] = useState<BusinessProfileInput>(profile ? { ...EMPTY, ...profile } : EMPTY);
   const [savedAt, setSavedAt] = useState(profile?.updated_at ?? null);
   const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string } | null>(null);
@@ -127,6 +131,7 @@ export function BusinessProfileForm({ workspaceName, roleLabel, state, profile, 
           </div>}
         </fieldset>
       </form>}
+      {state === "ready" && payment && <PaymentSettingsForm initial={payment} canEdit={Boolean(canEditPayment)} />}
     </main>
   </div>;
 }

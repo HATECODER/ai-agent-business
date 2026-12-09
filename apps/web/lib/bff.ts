@@ -3,6 +3,7 @@ import "server-only";
 import { merchantInventoryItem, type InventoryItem } from "./inventory";
 import { getAuth0Client } from "./auth0";
 import { hasCompleteBffConfiguration, readBffConfig } from "./bff-config";
+import type { ClaimBody, PaymentClaim, PaymentSettings, PublicInvoice } from "./pay";
 import type { AgentCard, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, InvoiceList, InvoiceView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
 
 export interface WorkspaceSession {
@@ -320,7 +321,7 @@ export function forwardProposalDecision(proposalId: string, decision: "approve" 
 
 export type ProfileLoad =
   | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
-  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; view: ProfileView };
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; view: ProfileView; payment: PaymentSettings | null };
 
 export async function loadProfileWorkspace(): Promise<ProfileLoad> {
   if (!hasCompleteBffConfiguration()) return { state: "configuration", workspaceName: "Merchant workspace" };
@@ -331,9 +332,10 @@ export async function loadProfileWorkspace(): Promise<ProfileLoad> {
     const session = await auth0.getSession();
     if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
     const { token } = await auth0.getAccessToken();
-    const [workspaceResponse, profileResponse] = await Promise.all([
+    const [workspaceResponse, profileResponse, paymentResponse] = await Promise.all([
       apiFetch("/api/v1/workspace", token, config.workspaceId),
       apiFetch("/api/v1/business-profile", token, config.workspaceId),
+      apiFetch("/api/v1/payment-settings", token, config.workspaceId),
     ]);
     if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(profileResponse.status)) {
       return { state: "denied", workspaceName: config.workspaceName };
@@ -344,6 +346,7 @@ export async function loadProfileWorkspace(): Promise<ProfileLoad> {
       workspaceName: config.workspaceName,
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
       view: (await profileResponse.json()) as ProfileView,
+      payment: paymentResponse.ok ? (await paymentResponse.json()) as PaymentSettings : null,
     };
   } catch {
     return { state: "unavailable", workspaceName: config.workspaceName };
@@ -464,7 +467,7 @@ export async function loadAppointmentsWorkspace(): Promise<AppointmentsLoad> {
 
 export type InvoicesLoad =
   | { state: "configuration" | "signed_out" | "denied" | "unavailable" | "not_found"; workspaceName: string }
-  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; list: InvoiceList | null; invoice: InvoiceView | null };
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; list: InvoiceList | null; invoice: InvoiceView | null; claims: PaymentClaim[] };
 
 /** The invoice list, or one invoice when orderKey is given (validated by the caller). */
 export async function loadInvoicesWorkspace(orderKey?: string): Promise<InvoicesLoad> {
@@ -487,9 +490,10 @@ export async function loadInvoicesWorkspace(orderKey?: string): Promise<Invoices
     if (viewResponse.status === 404) return { state: "not_found", workspaceName: config.workspaceName };
     if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: config.workspaceName };
     const workspace = (await workspaceResponse.json()) as WorkspaceSession;
-    return orderKey
-      ? { state: "ready", workspaceName: config.workspaceName, workspace, list: null, invoice: (await viewResponse.json()) as InvoiceView }
-      : { state: "ready", workspaceName: config.workspaceName, workspace, list: (await viewResponse.json()) as InvoiceList, invoice: null };
+    if (orderKey) return { state: "ready", workspaceName: config.workspaceName, workspace, list: null, invoice: (await viewResponse.json()) as InvoiceView, claims: [] };
+    const claimsResponse = await apiFetch("/api/v1/payment-claims", token, config.workspaceId);
+    const claims = claimsResponse.ok ? ((await claimsResponse.json()) as { claims: PaymentClaim[] }).claims : [];
+    return { state: "ready", workspaceName: config.workspaceName, workspace, list: (await viewResponse.json()) as InvoiceList, invoice: null, claims };
   } catch {
     return { state: "unavailable", workspaceName: config.workspaceName };
   }
@@ -497,4 +501,55 @@ export async function loadInvoicesWorkspace(orderKey?: string): Promise<Invoices
 
 export function forwardImportApplyProposal(previewId: string): Promise<Response> {
   return forwardJson(`/api/v1/inventory/imports/${encodeURIComponent(previewId)}/propose-apply`, undefined, "Import unavailable.");
+}
+
+export function forwardPayLink(orderKey: string): Promise<Response> {
+  return forwardJson(`/api/v1/invoices/${encodeURIComponent(orderKey)}/pay-link`, undefined, "Pay links unavailable.");
+}
+
+export function forwardPaymentSettings(body: PaymentSettings): Promise<Response> {
+  return forwardJson("/api/v1/payment-settings", body, "Payment settings unavailable.", "PUT");
+}
+
+export function forwardClaimDecision(claimId: string, decision: "propose" | "dismiss"): Promise<Response> {
+  return forwardJson(`/api/v1/payment-claims/${encodeURIComponent(claimId)}/${decision}`, undefined, "Payment reports unavailable.");
+}
+
+/** Public pay page calls: no login and no workspace header; the link token is the only key. */
+async function publicApiPost(path: string, body: unknown): Promise<Response> {
+  const config = readBffConfig();
+  return fetch(new URL(path, config.apiBaseUrl), {
+    method: "POST",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+}
+
+export type PublicInvoiceLoad = { state: "ready"; invoice: PublicInvoice } | { state: "not_found" | "busy" | "unavailable" };
+
+export async function loadPublicInvoice(token: string): Promise<PublicInvoiceLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "unavailable" };
+  try {
+    const response = await publicApiPost("/api/v1/public/pay/invoice", { token });
+    if (response.status === 404) return { state: "not_found" };
+    if (response.status === 429) return { state: "busy" };
+    if (!response.ok) return { state: "unavailable" };
+    return { state: "ready", invoice: (await response.json()) as PublicInvoice };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+export async function forwardPublicClaim(token: string, body: ClaimBody): Promise<Response> {
+  try {
+    const upstream = await publicApiPost("/api/v1/public/pay/claim", { token, ...body });
+    return new Response(await upstream.arrayBuffer(), {
+      status: upstream.status,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
+  } catch {
+    return Response.json({ detail: "This page is unavailable right now." }, { status: 503 });
+  }
 }

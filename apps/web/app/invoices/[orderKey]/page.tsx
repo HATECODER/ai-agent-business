@@ -17,5 +17,6 @@ export default async function InvoicePage({ params }: { params: Promise<{ orderK
     roleLabel={ready ? result.workspace.role : "Session unavailable"}
     state={result.state}
     invoice={ready ? result.invoice : null}
+    permissions={ready ? result.workspace.permissions : []}
   />;
 }

@@ -666,6 +666,7 @@ def _propose_draft(ctx: ToolContext, args: dict) -> ToolResult:
         "title": str(args.get("title", ""))[:200],
         "body": str(args.get("body", ""))[:8000],
         "channel": args.get("channel") or None,
+        "pay_link_order_key": str(args.get("pay_link_order_key") or "").strip()[:120] or None,
     })
 
 
@@ -1298,6 +1299,10 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
                   "title": {"type": "string"},
                   "body": {"type": "string"},
                   "channel": {"type": "string"},
+                  "pay_link_order_key": {
+                      "type": "string",
+                      "description": "For a payment reminder about one order: its order key. Put "
+                                     "[pay link] in the body; it becomes a secure pay link on approval."},
               }, ["kind", "title", "body"]),
               _propose_draft, writes_proposal=True),
     AgentTool("product_sales",

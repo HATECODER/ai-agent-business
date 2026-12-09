@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import type { InvoiceView } from "@/lib/agent-types";
+import type { PayLinkResponse } from "@/lib/pay";
 import { AppSidebar } from "./AppSidebar";
 
 interface Props {
@@ -10,12 +11,33 @@ interface Props {
   roleLabel: string;
   state: "configuration" | "signed_out" | "denied" | "unavailable" | "not_found" | "ready";
   invoice: InvoiceView | null;
+  permissions: string[];
 }
 
 const taka = (value: number) => `BDT ${value.toLocaleString("en-US")}`;
 
-export function InvoiceSheet({ workspaceName, roleLabel, state, invoice }: Props) {
+export function InvoiceSheet({ workspaceName, roleLabel, state, invoice, permissions }: Props) {
   const [notice, setNotice] = useState("");
+  const [link, setLink] = useState<PayLinkResponse | null>(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+  const canLink = permissions.includes("finance.payment.record") && Boolean(invoice?.outstanding_bdt);
+
+  async function createLink() {
+    if (!invoice) return;
+    setLinkBusy(true); setNotice("");
+    try {
+      const response = await fetch(`/api/bff/invoices/${encodeURIComponent(invoice.order_key)}/pay-link`, { method: "POST", credentials: "same-origin" });
+      const payload = (await response.json()) as PayLinkResponse | { detail?: string };
+      if (!response.ok || !("url" in payload)) { setNotice("detail" in payload && payload.detail ? payload.detail : "Could not create a pay link."); return; }
+      setLink(payload);
+    } catch { setNotice("Could not create a pay link."); } finally { setLinkBusy(false); }
+  }
+
+  async function copyLink() {
+    if (!link) return;
+    try { await navigator.clipboard.writeText(link.message); setNotice("Message with the pay link copied."); }
+    catch { setNotice("Copy failed. Select the text and copy it manually."); }
+  }
 
   async function copy() {
     if (!invoice) return;
@@ -34,7 +56,17 @@ export function InvoiceSheet({ workspaceName, roleLabel, state, invoice }: Props
           <a className="secondary-button" href="/invoices">All invoices</a>
           <button type="button" className="secondary-button" onClick={copy}>Copy text</button>
           <button type="button" className="primary-button" onClick={() => window.print()}>Print</button>
+          {canLink && <button type="button" className="secondary-button" disabled={linkBusy} onClick={createLink}>{linkBusy ? "Creating…" : "Create pay link"}</button>}
         </div>
+        {link && <section className="panel no-print pay-link-panel" aria-live="polite">
+          <strong>Pay link ready (valid until {link.expires_at.slice(0, 10)})</strong>
+          <p>The customer sees this bill and your bKash, Nagad or cash-on-delivery options, then tells you the transaction ID. You check it and approve before anything is recorded.</p>
+          <pre className="proposal-body">{link.message}</pre>
+          <div className="proposal-actions">
+            <a className="primary-button" href={link.whatsapp_url} target="_blank" rel="noopener noreferrer">Open in WhatsApp</a>
+            <button type="button" className="secondary-button" onClick={copyLink}>Copy message</button>
+          </div>
+        </section>}
         {notice && <p className="notice info no-print" role="status">{notice}</p>}
         <article className="panel invoice-sheet">
           <header className="page-header">

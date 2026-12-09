@@ -11,5 +11,7 @@ export default async function InvoicesPage() {
     roleLabel={ready ? result.workspace.role : "Session unavailable"}
     state={result.state}
     list={ready ? result.list : null}
+    claims={ready ? result.claims : []}
+    canRecord={ready && result.workspace.permissions.includes("finance.payment.record")}
   />;
 }

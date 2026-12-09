@@ -227,3 +227,18 @@ a.agent-card:hover { border-color: var(--green); transform: translateY(-2px); }
   .app-shell { display: block; }
   .invoice-sheet { box-shadow: none; border: none; }
 }
+
+/* Public pay page (no sidebar, phone first) */
+.pay-page { max-width: 520px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+.pay-card { display: grid; gap: 10px; }
+.pay-card h1 { font-size: 1.5rem; margin: 0; }
+.pay-methods { display: flex; flex-wrap: wrap; gap: 8px; }
+.pay-steps { display: grid; gap: 8px; }
+.pay-copy-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; }
+.pay-copy-row span { color: #66716b; }
+.pay-form { display: grid; gap: 10px; }
+.pay-form label { display: grid; gap: 4px; font-weight: 600; }
+.pay-form input { padding: 10px; border-radius: 9px; border: 1px solid #cbd3cf; font-size: 1rem; }
+.pay-footer { font-size: 0.85rem; color: #66716b; text-align: center; }
+.claim-list { display: grid; gap: 10px; }
+.claim-row { display: grid; gap: 6px; padding: 12px; border: 1px solid #e3e8e5; border-radius: 10px; }

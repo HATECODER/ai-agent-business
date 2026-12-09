@@ -1446,3 +1446,146 @@ def test_csv_import_apply_is_approved_checked_once_and_isolated(migrated_databas
         with pytest.raises(DBAPIError):
             with tenant_transaction(engine, authority_a()) as connection:
                 connection.execute(text(statement))
+
+
+def test_pay_page_links_claims_and_recording_are_safe_and_isolated(migrated_database, monkeypatch):
+    import json as jsonlib
+
+    from backend.app.actions import DatabaseProposalStore
+    from backend.app.authorization import AuthorizationDenied as Denied
+    from backend.app.authorization import Permission
+    from backend.app.pay_links import (
+        ClaimInput,
+        DatabaseClaimStore,
+        DatabasePaymentSettingsStore,
+        PaymentSettingsInput,
+        PayRejected,
+        database_pay_link_creator,
+        database_public_pay,
+        token_hash,
+    )
+
+    monkeypatch.setenv("BIZPILOT_PUBLIC_APP_URL", "https://app.example")
+    engine = migrated_database
+    customer = UUID("10000000-0000-0000-0000-0000000000c8")
+    orders = {"PAYPAGE-ORD": UUID("10000000-0000-0000-0000-0000000000c9"),
+              "PAYPAGE-ORD2": UUID("10000000-0000-0000-0000-0000000000ca")}
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO customers (id, tenant_id, customer_key, display_name,
+                                   source_reference, source_version, observed_at)
+            VALUES (:c, :t, 'PAYPAGE-CUST', 'Private Name', 'test', 'v1', CURRENT_TIMESTAMP)
+        """), {"c": customer, "t": TENANT_A})
+        for key, order in orders.items():
+            connection.execute(text("""
+                INSERT INTO orders (id, tenant_id, customer_id, order_key, order_date, status,
+                    total_amount_minor, amount_received_minor, source_reference, source_version,
+                    observed_at)
+                VALUES (:o, :t, :c, :k, DATE '2027-05-01', 'delivered', 300000, 100000,
+                    'test', 'v1', CURRENT_TIMESTAMP)
+            """), {"o": order, "t": TENANT_A, "c": customer, "k": key})
+        connection.execute(text("""
+            INSERT INTO order_items (id, tenant_id, order_id, line_no, variant_id, sku,
+                product_name, variant_name, quantity, unit_price_minor, line_total_minor,
+                source_reference, source_version)
+            VALUES (gen_random_uuid(), :t, :o, 1, :v, 'A-SHIRT-M', 'Tenant A Shirt', 'Medium',
+                2, 150000, 300000, 'test', 'v1')
+        """), {"t": TENANT_A, "o": orders["PAYPAGE-ORD"], "v": VARIANT_A})
+
+    operations = TenantAuthority(identity_id=str(IDENTITY_A), membership_id=str(MEMBERSHIP_A),
+                                 tenant_id=str(TENANT_A), role=MerchantRole.OPERATIONS,
+                                 permission_version=1)
+    settings = DatabasePaymentSettingsStore(engine)
+    with pytest.raises(Denied):  # where money goes is owner/admin only
+        settings.save(operations, PaymentSettingsInput(bkash_number="01712345678"), "corr")
+    settings.save(authority_a(), PaymentSettingsInput(bkash_number="+880 1712-345678", cod_enabled=True), "corr")
+    assert settings.get(authority_a()).bkash_number == "01712345678"
+    assert settings.get(authority_b()).bkash_number is None
+
+    create = database_pay_link_creator(engine)
+    with pytest.raises(Denied):
+        create(operations, "PAYPAGE-ORD", "corr")
+    with pytest.raises(PayRejected):
+        create(authority_b(), "PAYPAGE-ORD", "corr")  # tenant B cannot see the order
+    link = create(authority_a(), "paypage-ord", "corr")
+    assert link.url.startswith("https://app.example/pay/") and link.outstanding_bdt == 2000
+    token = link.url.rsplit("/", 1)[1]
+    with tenant_transaction(engine, authority_a()) as connection:
+        stored = connection.execute(text(
+            "SELECT token_hash FROM invoice_links WHERE order_id = :o"), {"o": orders["PAYPAGE-ORD"]}).scalar_one()
+    assert stored == token_hash(token) and token not in stored
+
+    read, claim = database_public_pay(engine)
+    invoice = read(token)
+    assert (invoice.outstanding_bdt, invoice.bkash_number, invoice.nagad_number, invoice.cod_enabled) == (
+        2000, "01712345678", None, True)
+    assert [line.product for line in invoice.lines] == ["Tenant A Shirt Medium"]
+    public_text = jsonlib.dumps(invoice.model_dump(mode="json"))
+    assert "PAYPAGE-CUST" not in public_text and "Private Name" not in public_text
+    assert read("A" * 22) is None and read("not-a-token") is None
+
+    def report(method, trx="", last3=""):
+        return claim(ClaimInput(token=token, method=method, trx_id=trx, sender_last3=last3)).status
+
+    assert report("nagad", "AB12CD34EF", "678") == "method_off"
+    assert report("bkash", "bad", "678") == "invalid"
+    assert report("bkash", "ab12cd34ef", "678") == "received"
+    assert report("bkash", "AB12CD34EF", "678") == "duplicate"
+    assert report("cod") == "received"
+    assert report("bkash", "ZZ99YY88XX", "111") == "received"
+    assert report("bkash", "QQ11WW22EE", "222") == "limit"  # 3 reports per link
+
+    claims = DatabaseClaimStore(engine)
+    assert claims.list_pending(authority_b()) == []
+    pending = {(c.method, c.trx_id): c for c in claims.list_pending(authority_a())
+               if c.order_key == "PAYPAGE-ORD"}
+    assert set(pending) == {("bkash", "AB12CD34EF"), ("cod", None), ("bkash", "ZZ99YY88XX")}
+    with pytest.raises(PayRejected, match="Cash on delivery"):
+        claims.payment_payload(authority_a(), pending[("cod", None)].id, date(2027, 5, 2))
+    with pytest.raises(Denied):
+        claims.payment_payload(operations, pending[("bkash", "AB12CD34EF")].id, date(2027, 5, 2))
+
+    store = DatabaseProposalStore(engine)
+    payload = claims.payment_payload(authority_a(), pending[("bkash", "AB12CD34EF")].id, date(2027, 5, 2))
+    assert payload["amount_minor"] == 200000 and "AB12CD34EF" in payload["note"]
+    proposal = store.propose(authority_a(), "invoice_payment", "record_payment", payload,
+                             required=Permission.FINANCE_RECORD_PAYMENT)
+    assert store.approve(authority_a(), proposal.id, "corr-pay").result["status"] == "paid in full"
+    with tenant_transaction(engine, authority_a()) as connection:
+        status = connection.execute(text("SELECT status, proposal_id FROM payment_claims WHERE id = :id"),
+                                    {"id": pending[("bkash", "AB12CD34EF")].id}).one()
+    assert (status.status, status.proposal_id) == ("recorded", proposal.id)
+    with pytest.raises(PayRejected, match="already paid"):
+        claims.payment_payload(authority_a(), pending[("bkash", "ZZ99YY88XX")].id, date(2027, 5, 2))
+    claims.dismiss(authority_a(), pending[("cod", None)].id, "corr")
+    with pytest.raises(PayRejected):
+        claims.dismiss(authority_a(), pending[("cod", None)].id, "corr")
+    assert read(token).outstanding_bdt == 0
+    assert report("cod") == "paid"
+
+    # A pay link in a reminder draft is made only when the draft is approved.
+    draft = store.propose(authority_a(), "invoice_payment", "save_draft", {
+        "kind": "message", "title": "Reminder PAYPAGE-ORD2",
+        "body": "Assalamu alaikum! BDT 2,000 is due. Pay here: [pay link] . Thank you!",
+        "pay_link_order_key": "PAYPAGE-ORD2"})
+    result = store.approve(authority_a(), draft.id, "corr-draft").result
+    with tenant_transaction(engine, authority_a()) as connection:
+        body = connection.execute(text("SELECT body FROM drafts WHERE id = :id"),
+                                  {"id": UUID(result["draft_id"])}).scalar_one()
+    assert "https://app.example/pay/" in body and "[pay link]" not in body
+
+    # Expired links stop working; the app cannot forge claims or change links.
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE invoice_links SET expires_at = created_at + INTERVAL '1 second' "
+                                "WHERE token_hash = :h"), {"h": token_hash(token)})
+    assert read(token) is None
+    for statement in (
+        "INSERT INTO payment_claims (id, tenant_id, link_id, order_id, method, amount_minor) "
+        "SELECT gen_random_uuid(), tenant_id, id, order_id, 'cod', 1 FROM invoice_links LIMIT 1",
+        "UPDATE payment_claims SET amount_minor = 1",
+        "UPDATE invoice_links SET token_hash = repeat('0', 64)",
+        "DELETE FROM payment_claims",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(engine, authority_a()) as connection:
+                connection.execute(text(statement))
