@@ -1576,7 +1576,8 @@ def test_pay_page_links_claims_and_recording_are_safe_and_isolated(migrated_data
 
     # Expired links stop working; the app cannot forge claims or change links.
     with engine.begin() as connection:
-        connection.execute(text("UPDATE invoice_links SET expires_at = created_at + INTERVAL '1 second' "
+        connection.execute(text("UPDATE invoice_links SET created_at = CURRENT_TIMESTAMP - INTERVAL '31 days', "
+                                "expires_at = CURRENT_TIMESTAMP - INTERVAL '1 day' "
                                 "WHERE token_hash = :h"), {"h": token_hash(token)})
     assert read(token) is None
     for statement in (
