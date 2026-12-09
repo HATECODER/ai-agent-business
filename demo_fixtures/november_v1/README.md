@@ -19,4 +19,4 @@ Run the validator from the repository root:
 ```
 
 These files are not production imports and contain no merchant or customer
-personal data. CSV preview remains review-only and must not change inventory.
+personal data. A CSV preview never changes inventory by itself; only an approved "Apply CSV import" card does (Decision 0012).

@@ -1,5 +1,6 @@
 import { InventoryWorkspace } from "@/components/InventoryWorkspace";
 import { loadInventoryWorkspace } from "@/lib/bff";
+import { csvImportEnabled } from "@/lib/inventory";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,7 @@ export default async function InventoryPage() {
       permissions={ready ? result.workspace.permissions : []}
       items={ready ? result.inventory.items : []}
       connectionState={result.state}
-      previewAvailable={process.env.BIZPILOT_IMPORT_PREVIEW_ENABLED?.trim().toLowerCase() === "true"}
+      previewAvailable={csvImportEnabled(process.env)}
     />
   );
 }

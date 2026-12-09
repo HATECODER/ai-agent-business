@@ -162,6 +162,19 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     for forbidden in ("salary", "national_id", "nid", "bank_account"):
         assert f'sa.Column("{forbidden}"' not in (
             BACKEND_ROOT / "migrations" / "versions" / "0017_people.py").read_text(encoding="utf-8")
+    # CSV import apply: kept rows, one apply per preview, import-only inserts, no price grant.
+    for table in ("inventory_import_rows", "inventory_import_applications"):
+        assert f"CREATE TABLE {table}" in sql
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+        assert f"CREATE POLICY {table}_runtime_insert" in sql
+    assert "uq_import_applications_preview UNIQUE (tenant_id, preview_id)" in sql
+    for table in ("products", "product_variants", "inventory_balances"):
+        assert f"CREATE POLICY {table}_runtime_import_insert" in sql
+    assert "source_kind = 'csv_snapshot' AND source_reference LIKE 'import:%'" in sql
+    assert "GRANT UPDATE (low_stock_threshold) ON inventory_balances TO bizpilot_runtime" in sql
+    assert "ON product_variants TO bizpilot_runtime" not in sql.replace(
+        "GRANT INSERT ON products, product_variants, inventory_balances TO bizpilot_runtime", "")
+    assert "'request_leave', 'apply_inventory_import')" in sql
     assert "GRANT DELETE" not in sql
 
 

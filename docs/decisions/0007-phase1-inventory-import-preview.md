@@ -4,7 +4,7 @@ Date: 2026-10-09
 
 ## Status
 
-Accepted by the Product Owner on 2026-10-09. Inventory apply remains disabled.
+Accepted by the Product Owner on 2026-10-09. Amended on 2026-12-09 by [Decision 0012](0012-csv-import-strict-validation.md): previews keep their validated rows, and an owner-approved `apply_inventory_import` proposal applies them. The `apply_enabled: false` and "no apply endpoint" statements below describe the original boundary.
 
 ## Implemented boundary
 

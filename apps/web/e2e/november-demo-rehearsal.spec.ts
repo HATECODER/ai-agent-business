@@ -40,9 +40,10 @@ async function runWalkthrough(page: Page) {
   await expect(stockRows.getByText("Out of stock", { exact: true })).toHaveCount(2);
   await page.getByLabel("Needs attention").uncheck();
 
-  await expect(page.getByText("Live CSV preview is not enabled")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Preview unavailable" })).toBeDisabled();
-  await expect(page.getByText("No stock is changed in this phase")).toBeVisible();
+  // Staging runs BIZPILOT_IMPORT_MODE=validated: the upload is on, and stock changes only after approval.
+  await expect(page.getByText("Live CSV preview is not enabled")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Preview CSV" })).toBeDisabled();
+  await expect(page.getByText("Stock changes only after an owner or manager approves")).toBeVisible();
 
   await page.getByRole("link", { name: "Assistant", exact: true }).click();
   await expect(page.getByRole("heading", { name: /BizPilot Assistant/u })).toBeVisible();
@@ -77,6 +78,6 @@ for (const device of [
     }));
     expect(sizing.body).toBeLessThanOrEqual(sizing.viewport);
     await expect(page.getByRole("navigation").getByRole("link", { name: "Assistant", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Preview unavailable" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Preview CSV" })).toBeVisible();
   });
 }

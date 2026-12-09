@@ -89,3 +89,10 @@ export function formatObservedAt(value: string): string {
     timeZone: "Asia/Dhaka",
   }).format(date);
 }
+
+/** CSV import is on when the web service has BIZPILOT_IMPORT_MODE=validated or clamav (or the old preview flag). */
+export function csvImportEnabled(env: Record<string, string | undefined>): boolean {
+  const mode = env.BIZPILOT_IMPORT_MODE?.trim().toLowerCase();
+  if (mode) return mode === "validated" || mode === "clamav";
+  return env.BIZPILOT_IMPORT_PREVIEW_ENABLED?.trim().toLowerCase() === "true";
+}

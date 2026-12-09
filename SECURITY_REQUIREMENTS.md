@@ -121,7 +121,7 @@ References: [OWASP object-level authorization](https://api-security.owasp.org/ed
 | `SEC-INP-002` | BUILD | Use parameterized SQL and safe subprocess argument lists; never concatenate untrusted input into SQL, shell, template, or paths. |
 | `SEC-INP-003` | PRODUCTION | Encode untrusted output for HTML/URL/JSON context and configure CSP plus reviewed security headers. |
 | `SEC-INP-004` | PRODUCTION | Configure exact origins, host validation, HTTPS redirects, request/body limits, timeouts, and endpoint rate limits. |
-| `SEC-INP-005` | FEATURE:UPLOAD | Allowlisted extension/MIME, random storage name, path confinement, file/row/decompression limits, quarantine, and malware scan. |
+| `SEC-INP-005` | FEATURE:UPLOAD | Allowlisted extension/MIME, random storage name, path confinement, file/row/decompression limits, quarantine, and malware scan. Inventory CSV import uses the documented deviation in Decision 0012 (in-memory text parsing, content-signature checks, no stored file); any upload that is stored or re-served still needs the scan. |
 | `SEC-INP-006` | FEATURE:UPLOAD | Never execute macros/formulas. Protect spreadsheet exports from formula injection. |
 | `SEC-INP-007` | FEATURE:UPLOAD | Tenant-scope upload, preview, job, error file, signed download, retention, and deletion. |
 | `SEC-INP-008` | FEATURE:WEBHOOK | Verify signature on the raw body, deduplicate delivery IDs, tolerate retries/out-of-order events, and reject invalid replays. |
@@ -274,8 +274,9 @@ Record commit/artifact digest, enabled features/stage, gate results, identity/te
 ### Not yet implemented; related production feature must remain disabled
 
 - production Platform Admin/support console;
-- production malware-scanner deployment, proxy upload limits, retained-file
-  quarantine, expired-preview purge, and inventory import apply;
+- production malware-scanner deployment (not needed for inventory CSV under
+  Decision 0012), proxy upload limits, retained-file quarantine and
+  expired-preview purge;
 - connector/webhook ingestion and reconciliation;
 - private object storage and tenant-scoped exports;
 - managed merchant browser session/BFF, production MFA, CSRF, session rotation,

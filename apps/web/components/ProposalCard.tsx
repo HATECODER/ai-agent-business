@@ -16,6 +16,7 @@ const ACTION_LABELS: Record<AgentProposal["action_type"], string> = {
   change_appointment: "Change appointment",
   record_payment: "Record payment",
   request_leave: "Leave request",
+  apply_inventory_import: "Apply CSV import",
 };
 
 const WORKFLOW_NAMES: Record<string, string> = {
@@ -61,6 +62,16 @@ Assignee: ${owner} · ${dueText(payload.due_date)}` };
     return {
       title: `${String(payload.supplier_name || payload.supplier_key || "Supplier")} · ${lines.length} lines`,
       detail: `${body}\nTotal: ${bdt(Number(payload.total_minor ?? 0))}${payload.note ? `\nNote: ${String(payload.note)}` : ""}\nDraft only: never sent to the supplier or paid.`,
+    };
+  }
+  if (proposal.action_type === "apply_inventory_import") {
+    const prices = Number(payload.price_differences ?? 0);
+    const priceNote = prices ? `\n${prices} row${prices === 1 ? "" : "s"} show a different price: import never changes prices.` : "";
+    return {
+      title: `${String(payload.filename ?? "CSV file")} · ${Number(payload.new_rows ?? 0)} new, ${Number(payload.change_rows ?? 0)} changed`,
+      detail: `New SKUs are added. Existing items get the file's quantity and low-stock threshold; names and prices stay as they are.
+${Number(payload.unchanged_rows ?? 0)} unchanged rows are skipped.${priceNote}
+Stock is checked again on approval. If anything changed since the preview, nothing is applied.`,
     };
   }
   if (proposal.action_type === "request_leave") {
@@ -128,6 +139,11 @@ Note: ${String(payload.note)}` : ""}`,
   return { title, detail: `${String(payload.kind ?? "draft")}${payload.channel ? ` · ${String(payload.channel)}` : ""}\n\n${String(payload.body ?? "")}` };
 }
 
+function importResult(result: Record<string, unknown> | null): string {
+  const count = (key: string) => Number(result?.[key] ?? 0);
+  return `Imported: ${count("variants_created")} new SKUs, ${count("balances_created") + count("balances_updated")} stock rows set, ${count("movements")} stock movements recorded.`;
+}
+
 export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; canApprove: boolean }) {
   const [proposal, setProposal] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -154,7 +170,7 @@ export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; 
     </div>
     <strong>{summary.title}</strong>
     <pre className="proposal-body">{summary.detail}</pre>
-    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : proposal.action_type === "set_workflow_rule" ? "The rule was saved." : proposal.action_type === "draft_purchase_order" ? "Saved in Purchases as a draft. Nothing was sent or paid." : proposal.action_type === "book_appointment" ? "Booked. See it on the Appointments page." : proposal.action_type === "change_appointment" ? "The appointment was updated." : proposal.action_type === "record_payment" ? "Payment recorded. The invoice and unpaid list are updated." : proposal.action_type === "request_leave" ? "Leave approved and saved." : ""}</p>}
+    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : proposal.action_type === "set_workflow_rule" ? "The rule was saved." : proposal.action_type === "draft_purchase_order" ? "Saved in Purchases as a draft. Nothing was sent or paid." : proposal.action_type === "book_appointment" ? "Booked. See it on the Appointments page." : proposal.action_type === "change_appointment" ? "The appointment was updated." : proposal.action_type === "record_payment" ? "Payment recorded. The invoice and unpaid list are updated." : proposal.action_type === "request_leave" ? "Leave approved and saved." : proposal.action_type === "apply_inventory_import" ? importResult(proposal.result) : ""}</p>}
     {proposal.status === "rejected" && <p className="proposal-done">Rejected. Nothing was changed.</p>}
     {error && <p className="proposal-error" role="alert">{error}</p>}
     {proposal.status === "pending" && (canApprove

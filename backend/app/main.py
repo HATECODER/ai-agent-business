@@ -137,15 +137,17 @@ from backend.app.inventory import (
 )
 from backend.app.inventory_import import (
     MAX_FILE_BYTES,
+    ImportApplyPlanner,
     ImportErrorReporter,
     ImportPreviewUnavailable,
     ImportRejected,
     InventoryImportPreview,
     InventoryImportPreviewer,
     database_error_reporter,
+    database_import_apply_planner,
     database_import_previewer,
 )
-from backend.app.malware_scanner import clamd_scanner_from_environment
+from backend.app.import_policy import import_checker_from_environment
 
 
 class WorkspaceSession(BaseModel):
@@ -285,13 +287,14 @@ def _database_agent_services() -> AgentServices:
 
 
 def _configure_import_services(app: FastAPI) -> bool:
-    """Lazily activate preview only when the complete private scanner config exists."""
-    scanner = clamd_scanner_from_environment()
-    if scanner is None:
+    """Lazily activate CSV import when BIZPILOT_IMPORT_MODE is validated or clamav."""
+    checker = import_checker_from_environment()
+    if checker is None:
         return False
     engine = create_database_engine()
-    app.state.import_previewer = database_import_previewer(engine, scanner)
+    app.state.import_previewer = database_import_previewer(engine, checker)
     app.state.import_error_reporter = database_error_reporter(engine)
+    app.state.import_apply_planner = database_import_apply_planner(engine)
     return True
 
 
@@ -311,6 +314,7 @@ def create_app(
     workflow_store: WorkflowStore | None = None,
     purchase_store: PurchaseDraftStore | None = None,
     invoice_list_reader: InvoiceListReader | None = None,
+    import_apply_planner: ImportApplyPlanner | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -323,6 +327,20 @@ def create_app(
     app.state.inventory_reader = inventory_reader
     app.state.import_previewer = import_previewer
     app.state.import_error_reporter = import_error_reporter
+    app.state.import_apply_planner = import_apply_planner
+
+    def _import_service(request: Request, name: str):
+        """One of the import services, configured on first use; 503 when imports are off."""
+        service = getattr(request.app.state, name)
+        if service is None:
+            try:
+                configured = _configure_import_services(request.app)
+            except (RuntimeError, ValueError):
+                configured = False
+            if not configured:
+                deny_request(request, "inventory_import_configuration", 503, "Import preview unavailable.")
+            service = getattr(request.app.state, name)
+        return service
     app.state.copilot_reader = copilot_reader
     app.state.agent_services = agent_services
     app.state.agent_model = agent_model
@@ -408,20 +426,7 @@ def create_app(
             deny_request(
                 request, "inventory_import_permission_denied", 403, "Permission denied."
             )
-        previewer = request.app.state.import_previewer
-        if previewer is None:
-            try:
-                configured = _configure_import_services(request.app)
-            except (RuntimeError, ValueError):
-                configured = False
-            if not configured:
-                deny_request(
-                    request,
-                    "inventory_import_configuration",
-                    503,
-                    "Import preview unavailable.",
-                )
-            previewer = request.app.state.import_previewer
+        previewer = _import_service(request, "import_previewer")
         try:
             content = await file.read(MAX_FILE_BYTES + 1)
         finally:
@@ -431,7 +436,7 @@ def create_app(
                 authority, file.filename or "", file.content_type or "", content
             )
         except ImportRejected as error:
-            deny_request(request, error.code, 422, error.message)
+            deny_request(request, error.code, 429 if error.code == "daily_limit" else 422, error.message)
         except ImportPreviewUnavailable:
             deny_request(
                 request,
@@ -452,20 +457,7 @@ def create_app(
             deny_request(
                 request, "inventory_import_permission_denied", 403, "Permission denied."
             )
-        reporter = request.app.state.import_error_reporter
-        if reporter is None:
-            try:
-                configured = _configure_import_services(request.app)
-            except (RuntimeError, ValueError):
-                configured = False
-            if not configured:
-                deny_request(
-                    request,
-                    "inventory_import_configuration",
-                    503,
-                    "Import preview unavailable.",
-                )
-            reporter = request.app.state.import_error_reporter
+        reporter = _import_service(request, "import_error_reporter")
         try:
             body = reporter(authority, preview_id)
         except ImportRejected as error:
@@ -484,6 +476,29 @@ def create_app(
                 "Content-Disposition": 'attachment; filename="inventory-import-errors.csv"'
             },
         )
+
+    @app.post("/api/v1/inventory/imports/{preview_id}/propose-apply", response_model=Proposal)
+    def propose_inventory_import_apply(
+        request: Request,
+        preview_id: UUID,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> Proposal:
+        """Turn a ready preview into an approval card. Nothing changes until it is approved."""
+        try:
+            require_permission(authority, Permission.INVENTORY_IMPORT)
+        except AuthorizationDenied:
+            deny_request(request, "inventory_import_permission_denied", 403, "Permission denied.")
+        planner = _import_service(request, "import_apply_planner")
+        try:
+            payload = planner(authority, preview_id)
+            return _proposals(request).propose(authority, "inventory", "apply_inventory_import", payload,
+                                               required=Permission.INVENTORY_IMPORT)
+        except ImportRejected as error:
+            deny_request(request, error.code, 409, error.message)
+        except AuthorizationDenied:
+            deny_request(request, "inventory_import_permission_denied", 403, "Permission denied.")
+        except (ImportPreviewUnavailable, ActionUnavailable):
+            deny_request(request, "inventory_import_unavailable", 503, "Import preview unavailable.")
 
     @app.post("/api/v1/copilot/query", response_model=CopilotAnswer)
     def query_copilot(

@@ -26,6 +26,7 @@ from backend.app.authorization import (
 from backend.app.bookings import local_start, parse_time, within_hours
 from backend.app.business_date import BUSINESS_TIMEZONE
 from backend.app.database import tenant_transaction
+from backend.app.inventory_import import ImportApplyRejected, apply_import
 from backend.app.workflows import RULES as WORKFLOW_RULES
 from backend.app.workflows import WorkflowRuleInvalid, upsert_rule, validate_params
 
@@ -263,6 +264,18 @@ class RequestLeavePayload(BaseModel):
         return self
 
 
+class ApplyInventoryImportPayload(BaseModel):
+    """Apply one validated CSV preview, bound to the file's digest and counts."""
+
+    preview_id: UUID
+    filename: str = Field(min_length=1, max_length=200)
+    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    new_rows: int = Field(ge=0, le=10_000)
+    change_rows: int = Field(ge=0, le=10_000)
+    unchanged_rows: int = Field(ge=0, le=10_000)
+    price_differences: int = Field(ge=0, le=10_000)
+
+
 ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "create_task": TaskPayload,
     "save_draft": DraftPayload,
@@ -274,6 +287,7 @@ ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "change_appointment": ChangeAppointmentPayload,
     "record_payment": RecordPaymentPayload,
     "request_leave": RequestLeavePayload,
+    "apply_inventory_import": ApplyInventoryImportPayload,
 }
 
 ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
@@ -289,6 +303,8 @@ ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
     "record_payment": Permission.FINANCE_RECORD_PAYMENT,
     # Staff decisions: only owners and admins approve leave.
     "request_leave": Permission.PEOPLE_MANAGE,
+    # Bulk stock changes need the same permission as a single stock change.
+    "apply_inventory_import": Permission.INVENTORY_ADJUST,
 }
 
 
@@ -323,7 +339,7 @@ def validate_payload(action_type: str, payload: dict) -> dict:
 
 class ProposalStore(Protocol):
     def propose(self, authority: TenantAuthority, agent_id: str, action_type: str,
-                payload: dict) -> Proposal: ...
+                payload: dict, required: Permission = Permission.COPILOT_USE) -> Proposal: ...
 
     def list_pending(self, authority: TenantAuthority) -> list[Proposal]: ...
 
@@ -797,6 +813,15 @@ def _execute_request_leave(connection: Connection, authority: TenantAuthority,
     return result
 
 
+def _execute_apply_inventory_import(connection: Connection, authority: TenantAuthority,
+                                    proposal: Proposal) -> dict:
+    payload = ApplyInventoryImportPayload.model_validate(proposal.payload).model_dump(mode="json")
+    try:
+        return apply_import(connection, authority, proposal.id, payload)
+    except ImportApplyRejected as error:
+        raise ProposalRejected(str(error)) from error
+
+
 EXECUTORS: dict[str, Executor] = {
     "create_task": _execute_create_task,
     "save_draft": _execute_save_draft,
@@ -808,6 +833,7 @@ EXECUTORS: dict[str, Executor] = {
     "change_appointment": _execute_change_appointment,
     "record_payment": _execute_record_payment,
     "request_leave": _execute_request_leave,
+    "apply_inventory_import": _execute_apply_inventory_import,
 }
 
 
@@ -817,8 +843,9 @@ class DatabaseProposalStore:
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
 
     def propose(self, authority: TenantAuthority, agent_id: str, action_type: str,
-                payload: dict) -> Proposal:
-        require_permission(authority, Permission.COPILOT_USE)
+                payload: dict, required: Permission = Permission.COPILOT_USE) -> Proposal:
+        """Store a pending proposal. Agents need copilot use; a screen passes its own permission."""
+        require_permission(authority, required)
         clean = validate_payload(action_type, payload)
         digest = payload_hash(clean)
         key = hashlib.sha256(
@@ -850,7 +877,8 @@ class DatabaseProposalStore:
                         "hash": digest, "key": key, "expires_at": now + PROPOSAL_TTL,
                     },
                 ).mappings().one()
-                _audit(connection, authority, "action.proposed", row["id"], "pending", "agent")
+                _audit(connection, authority, "action.proposed", row["id"], "pending",
+                       "agent" if required == Permission.COPILOT_USE else "member")
                 return _row_to_proposal(row)
         except SQLAlchemyError as error:
             raise ActionUnavailable("Proposal store unavailable.") from error

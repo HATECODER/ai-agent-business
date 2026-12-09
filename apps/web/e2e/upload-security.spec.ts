@@ -25,7 +25,10 @@ test("CSV payload fails closed without executing or injecting uploaded text", as
     buffer: Buffer.from(payload, "utf8"),
   });
   await page.getByRole("button", { name: "Preview CSV" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Preview failed" })).toContainText("Import preview unavailable.");
+  // Markup in a cell is a row error; the file name and messages render as plain text.
+  await expect(page.locator(".preview-summary")).toContainText("Some rows have errors");
+  await expect(page.locator(".preview-summary")).toContainText("cannot contain < or >");
+  await expect(page.getByRole("button", { name: "Request apply" })).toHaveCount(0);
   expect(dialogOpened).toBe(false);
   expect(await page.evaluate(() => (globalThis as typeof globalThis & { __bizpilotXss?: number }).__bizpilotXss)).toBeUndefined();
   await expect(page.locator("script", { hasText: "__bizpilotXss" })).toHaveCount(0);

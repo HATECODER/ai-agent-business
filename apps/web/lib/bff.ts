@@ -494,3 +494,7 @@ export async function loadInvoicesWorkspace(orderKey?: string): Promise<Invoices
     return { state: "unavailable", workspaceName: config.workspaceName };
   }
 }
+
+export function forwardImportApplyProposal(previewId: string): Promise<Response> {
+  return forwardJson(`/api/v1/inventory/imports/${encodeURIComponent(previewId)}/propose-apply`, undefined, "Import unavailable.");
+}

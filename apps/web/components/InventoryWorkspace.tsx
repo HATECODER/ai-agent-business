@@ -12,7 +12,9 @@ import {
   type InventoryItem,
   type InventoryStatus,
 } from "@/lib/inventory";
+import type { AgentProposal } from "@/lib/agent-types";
 import { AppSidebar } from "./AppSidebar";
+import { ProposalCard } from "./ProposalCard";
 
 type ConnectionState = "configuration" | "signed_out" | "denied" | "unavailable" | "ready";
 
@@ -27,6 +29,7 @@ interface InventoryWorkspaceProps {
 
 interface PreviewResult {
   preview_id: string;
+  status: "ready" | "requires_review" | "needs_correction";
   filename: string;
   expires_at: string;
   counts: {
@@ -38,8 +41,16 @@ interface PreviewResult {
     conflicts: number;
     unchanged: number;
   };
-  apply_enabled: false;
+  errors: { row_number: number; message: string }[];
+  apply_enabled: boolean;
+  price_differences: number;
 }
+
+const PREVIEW_STATUS: Record<PreviewResult["status"], string> = {
+  ready: "Ready to apply",
+  requires_review: "Conflicts: stock changed since the file was made. Download a fresh copy and edit that.",
+  needs_correction: "Some rows have errors. Fix them and upload the file again.",
+};
 
 const statusLabel: Record<InventoryStatus, string> = {
   in_stock: "In stock",
@@ -62,17 +73,40 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [previewing, setPreviewing] = useState(false);
+  const [applyProposal, setApplyProposal] = useState<AgentProposal | null>(null);
+  const [requesting, setRequesting] = useState(false);
   const summary = useMemo(() => inventorySummary(items), [items]);
   const latestObservation = useMemo(() => latestInventoryObservation(items), [items]);
   const visibleItems = useMemo(() => filterInventory(items, query, lowStockOnly), [items, query, lowStockOnly]);
   const connectionReady = connectionState === "ready";
   const canImport = hasPermission(permissions, "inventory.import");
+  const canApprove = hasPermission(permissions, "inventory.adjust");
+
+  async function requestApply() {
+    if (!preview) return;
+    setRequesting(true);
+    setPreviewError("");
+    try {
+      const response = await fetch(`/api/bff/inventory/imports/${encodeURIComponent(preview.preview_id)}/propose-apply`, { method: "POST", credentials: "same-origin" });
+      const payload = (await response.json()) as AgentProposal | { detail?: string };
+      if (!response.ok || !("action_type" in payload)) {
+        setPreviewError("detail" in payload && payload.detail ? payload.detail : "Could not request apply.");
+        return;
+      }
+      setApplyProposal(payload);
+    } catch {
+      setPreviewError("Import service is unavailable. Try again later.");
+    } finally {
+      setRequesting(false);
+    }
+  }
 
   async function submitPreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedFile || !connectionReady || !canImport) return;
     setPreviewing(true);
     setPreview(null);
+    setApplyProposal(null);
     setPreviewError("");
     const body = new FormData();
     body.set("file", selectedFile, selectedFile.name);
@@ -143,23 +177,28 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
 
         <section className="import-panel">
           <div><span className="eyebrow">Bulk update</span><h2>Import inventory from CSV</h2><p>Download the template, add up to 10,000 rows, then preview every change and error.</p></div>
-          {!previewAvailable && <div className="notice info" role="status"><strong>Live CSV preview is not enabled</strong><span>This student-funded demo keeps uploads disabled until private malware scanning is available. Offline classification tests are ready for review.</span></div>}
+          {!previewAvailable && <div className="notice info" role="status"><strong>Live CSV preview is not enabled</strong><span>An administrator can switch on CSV import for this workspace (BIZPILOT_IMPORT_MODE).</span></div>}
           <ol className="steps" aria-label="CSV import steps">
             <li><span>1</span><strong>Prepare</strong><small>UTF-8 CSV · 5 MB maximum</small></li>
             <li><span>2</span><strong>Preview</strong><small>New, changed, conflict, and error rows</small></li>
-            <li><span>3</span><strong>Review</strong><small>No stock is changed in this phase</small></li>
+            <li><span>3</span><strong>Approve</strong><small>Stock changes only after an owner or manager approves</small></li>
           </ol>
           <form className="import-form" onSubmit={submitPreview}>
-            <label className="file-field"><span>CSV file</span><input type="file" name="file" accept=".csv,text/csv,application/csv" disabled={!previewAvailable || !canImport || !connectionReady || previewing} onChange={(event) => { setSelectedFile(event.target.files?.[0] ?? null); setPreview(null); setPreviewError(""); }} /></label>
+            <label className="file-field"><span>CSV file</span><input type="file" name="file" accept=".csv,text/csv,application/csv" disabled={!previewAvailable || !canImport || !connectionReady || previewing} onChange={(event) => { setSelectedFile(event.target.files?.[0] ?? null); setPreview(null); setApplyProposal(null); setPreviewError(""); }} /></label>
             <button className="primary-button" type="submit" disabled={!previewAvailable || !selectedFile || !canImport || !connectionReady || previewing}>{!previewAvailable ? "Preview unavailable" : !connectionReady ? "Sign in to preview" : !canImport ? "Preview not allowed for your role" : previewing ? "Checking CSV…" : "Preview CSV"}</button>
           </form>
           {previewError && <div className="notice error" role="alert"><strong>Preview failed</strong><span>{previewError}</span></div>}
           {preview && <section className="preview-summary" aria-live="polite">
-            <div><strong>Preview ready</strong><span>{preview.filename}</span></div>
+            <div><strong>{PREVIEW_STATUS[preview.status] ?? "Preview ready"}</strong><span>{preview.filename}</span></div>
             <dl><div><dt>Total</dt><dd>{preview.counts.total}</dd></div><div><dt>New</dt><dd>{preview.counts.new}</dd></div><div><dt>Changes</dt><dd>{preview.counts.changes}</dd></div><div><dt>Conflicts</dt><dd>{preview.counts.conflicts}</dd></div><div><dt>Errors</dt><dd>{preview.counts.errors}</dd></div></dl>
-            <p>No inventory was changed. Applying this preview is not available.</p>
+            {preview.errors.length > 0 && <ul className="preview-errors">{preview.errors.slice(0, 5).map(item => <li key={`${item.row_number}-${item.message}`}>Row {item.row_number}: {item.message}</li>)}</ul>}
+            {preview.counts.errors > 5 && <p>…and {preview.counts.errors - 5} more rows with errors.</p>}
+            {preview.price_differences > 0 && <p className="notice info">{preview.price_differences} row{preview.price_differences === 1 ? "" : "s"} show a different price. Import never changes prices; change them on the product instead.</p>}
+            <p>No inventory has changed yet.</p>
+            {preview.apply_enabled && !applyProposal && <button type="button" className="primary-button" disabled={requesting} onClick={requestApply}>{requesting ? "Requesting…" : "Request apply"}</button>}
           </section>}
-          <p className="helper-text">Preview only. Applying inventory changes is disabled and requires a later approval workflow.</p>
+          {applyProposal && <ProposalCard initial={applyProposal} canApprove={canApprove} />}
+          <p className="helper-text">Existing items get the file's quantity and low-stock threshold, and new SKUs are added. Names and prices of existing items are never changed by import.</p>
         </section>
       </main>
     </div>

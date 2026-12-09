@@ -833,7 +833,7 @@ def test_approved_stock_adjustment_updates_balance_and_appends_movement(migrated
         store.approve(authority_b(), forged.id, "corr-3")
 
     for statement in (
-        "UPDATE inventory_balances SET low_stock_threshold = 0",
+        "UPDATE product_variants SET base_price_minor = 0",
         "UPDATE inventory_movements SET quantity_delta = 1",
         "DELETE FROM inventory_movements",
         "DELETE FROM inventory_balances",
@@ -1324,3 +1324,125 @@ def test_task_history_reader_uses_shop_dates_owner_admin_and_isolation(migrated_
                              tenant_id=str(TENANT_A), role=MerchantRole.VIEWER, permission_version=1)
     with pytest.raises(Denied):
         read(viewer, date(2026, 10, 3), date(2026, 11, 1))
+
+
+IMPORT_HEADER = ("product_name,variant_name,sku,location_code,location_name,quantity,"
+                 "low_stock_threshold,variant_options,base_price_bdt,expected_record_version\n")
+
+
+def _import_preview(engine, rows: list[str], name: str = "stock.csv"):
+    from backend.app.import_policy import check_csv_content
+
+    return database_import_previewer(engine, check_csv_content)(
+        authority_a(), name, "text/csv", (IMPORT_HEADER + "".join(rows)).encode())
+
+
+def _balance(engine, sku: str):
+    with tenant_transaction(engine, authority_a()) as connection:
+        return dict(connection.execute(text("""
+            SELECT b.quantity, b.low_stock_threshold, b.record_version, v.base_price_minor
+            FROM inventory_balances b JOIN product_variants v ON v.id = b.variant_id
+            WHERE v.sku = :sku
+        """), {"sku": sku}).mappings().one())
+
+
+def test_csv_import_apply_is_approved_checked_once_and_isolated(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.authorization import Permission
+    from backend.app.inventory_import import database_import_apply_planner
+
+    engine, store = migrated_database, DatabaseProposalStore(migrated_database)
+    planner = database_import_apply_planner(engine)
+    shirt, large = _balance(engine, "A-SHIRT-M"), _balance(engine, "A-SHIRT-L")
+    new_quantity = shirt["quantity"] + 4
+    preview = _import_preview(engine, [
+        # Quantity and threshold change; the lower price is shown but never applied.
+        f"Tenant A Shirt,Medium,A-SHIRT-M,DHAKA-A,Tenant A Warehouse,{new_quantity},1,{{}},999.00,\n",
+        f"Tenant A Shirt,Large,A-SHIRT-L,DHAKA-A,Tenant A Warehouse,{large['quantity']},"
+        f"{large['low_stock_threshold']},{{}},,\n",
+        "Import Cap,Default,A-CAP-NEW,DHAKA-A,Tenant A Warehouse,5,1,{},450.00,\n",
+    ])
+    assert (preview.status, preview.apply_enabled, preview.price_differences) == ("ready", True, 1)
+    assert (preview.counts.new, preview.counts.changes, preview.counts.unchanged) == (1, 1, 1)
+    with pytest.raises(ImportRejected):
+        planner(authority_b(), preview.preview_id)
+    with tenant_transaction(engine, authority_b()) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM inventory_import_rows")).scalar_one() == 0
+
+    payload = planner(authority_a(), preview.preview_id)
+    assert payload["new_rows"] == 1 and payload["price_differences"] == 1
+    proposal = store.propose(authority_a(), "inventory", "apply_inventory_import", payload,
+                             required=Permission.INVENTORY_IMPORT)
+    with pytest.raises(ProposalRejected):
+        store.approve(authority_b(), proposal.id, "corr-b")
+    result = store.approve(authority_a(), proposal.id, "corr-import").result
+    assert {k: result[k] for k in ("products_created", "variants_created", "balances_created",
+                                   "balances_updated", "movements", "price_differences_ignored")} == {
+        "products_created": 1, "variants_created": 1, "balances_created": 1,
+        "balances_updated": 1, "movements": 2, "price_differences_ignored": 1}
+
+    after = _balance(engine, "A-SHIRT-M")
+    assert (after["quantity"], after["low_stock_threshold"]) == (new_quantity, 1)
+    assert after["base_price_minor"] == shirt["base_price_minor"]  # import never changes prices
+    assert after["record_version"] == shirt["record_version"] + 1
+    assert _balance(engine, "A-SHIRT-L") == large
+    cap = _balance(engine, "A-CAP-NEW")
+    assert (cap["quantity"], cap["base_price_minor"]) == (5, 45000)
+    reference = f"import:{preview.preview_id}"
+    with tenant_transaction(engine, authority_a()) as connection:
+        moves = connection.execute(text(
+            "SELECT quantity_delta, idempotency_key FROM inventory_movements "
+            "WHERE source_reference = :ref ORDER BY idempotency_key"), {"ref": reference}).all()
+    assert [m.quantity_delta for m in moves] == [4, 5]
+    with tenant_transaction(engine, authority_b()) as connection:
+        assert connection.execute(text(
+            "SELECT COUNT(*) FROM product_variants WHERE sku = 'A-CAP-NEW'")).scalar_one() == 0
+
+    # Approving again is a no-op; a preview is applied at most once.
+    assert store.approve(authority_a(), proposal.id, "corr-again").status == "succeeded"
+    with pytest.raises(ImportRejected, match="already applied"):
+        planner(authority_a(), preview.preview_id)
+    replay = store.propose(authority_a(), "inventory", "apply_inventory_import",
+                           {**payload, "unchanged_rows": payload["unchanged_rows"] + 1},
+                           required=Permission.INVENTORY_IMPORT)
+    with pytest.raises(ProposalRejected, match="already applied"):
+        store.approve(authority_a(), replay.id, "corr-replay")
+
+    # Stock that moved after the preview stops the whole apply.
+    current = _balance(engine, "A-SHIRT-L")
+    stale = _import_preview(engine, [
+        f"Tenant A Shirt,Large,A-SHIRT-L,DHAKA-A,Tenant A Warehouse,{current['quantity'] + 1},"
+        f"{current['low_stock_threshold']},{{}},,\n",
+        "Import Hat,Default,A-HAT-NEW,DHAKA-A,Tenant A Warehouse,2,1,{},,\n",
+    ])
+    stale_proposal = store.propose(authority_a(), "inventory", "apply_inventory_import",
+                                   planner(authority_a(), stale.preview_id),
+                                   required=Permission.INVENTORY_IMPORT)
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE inventory_balances SET record_version = record_version + 1 "
+                                "WHERE id = :id"), {"id": BALANCE_A_2})
+    with pytest.raises(ProposalRejected, match="changed since the preview"):
+        store.approve(authority_a(), stale_proposal.id, "corr-stale")
+    assert _balance(engine, "A-SHIRT-L")["quantity"] == current["quantity"]
+    with tenant_transaction(engine, authority_a()) as connection:
+        assert connection.execute(text(
+            "SELECT COUNT(*) FROM product_variants WHERE sku = 'A-HAT-NEW'")).scalar_one() == 0
+
+    # A location the shop does not have is refused; locations are never created by import.
+    nowhere = _import_preview(engine, ["Import Bag,Default,A-BAG-NEW,NOWHERE,Somewhere,3,1,{},,\n"])
+    bad = store.propose(authority_a(), "inventory", "apply_inventory_import",
+                        planner(authority_a(), nowhere.preview_id), required=Permission.INVENTORY_IMPORT)
+    with pytest.raises(ProposalRejected, match="location code does not exist"):
+        store.approve(authority_a(), bad.id, "corr-location")
+
+    # The app can still never create catalogue rows outside an import or change prices.
+    for statement in (
+        "INSERT INTO products (id, tenant_id, name, source_kind, observed_at) VALUES "
+        "(gen_random_uuid(), '10000000-0000-0000-0000-000000000001', 'Manual', 'manual', CURRENT_TIMESTAMP)",
+        "UPDATE product_variants SET base_price_minor = 1",
+        "UPDATE inventory_import_rows SET quantity = 0",
+        "DELETE FROM inventory_import_applications",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(engine, authority_a()) as connection:
+                connection.execute(text(statement))

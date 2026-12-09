@@ -28,8 +28,8 @@ services:
         value: "3600"
       - key: BIZPILOT_OIDC_CLOCK_SKEW_SECONDS
         value: "30"
-      - key: BIZPILOT_IMPORT_PREVIEW_ENABLED
-        value: "false"
+      - key: BIZPILOT_IMPORT_MODE
+        value: "validated"
       # AI agents (backend/app/ai). Set BIZPILOT_AI_MODE=offline to keep only the
       # deterministic November copilot answers.
       - key: BIZPILOT_AI_MODE
@@ -80,5 +80,5 @@ services:
         sync: false
       - key: BIZPILOT_SESSION_ENCRYPTION_KEY
         sync: false
-      - key: BIZPILOT_IMPORT_PREVIEW_ENABLED
-        value: "false"
+      - key: BIZPILOT_IMPORT_MODE
+        value: "validated"
