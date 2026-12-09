@@ -11,7 +11,7 @@ const LINKS: { id: Section; href: string; icon: string; label: string }[] = [
   { id: "appointments", href: "/appointments", icon: "T", label: "Appointments" },
   { id: "profile", href: "/profile", icon: "P", label: "Business profile" },
   { id: "inventory", href: "/inventory", icon: "I", label: "Inventory" },
-  { id: "copilot", href: "/copilot", icon: "C", label: "Copilot" },
+  { id: "copilot", href: "/copilot", icon: "C", label: "Assistant" },
 ];
 
 export function AppSidebar({ active, workspaceName, roleLabel }: Props) {

@@ -22,6 +22,7 @@ from backend.app.agents.registry import (
     visible_agents,
 )
 from backend.app.agents.tools import AgentServices
+from backend.app.ai.assistant import ASSISTANT_ID, routable_agents, run_assistant
 from backend.app.ai.model import ChatModel, model_from_environment
 from backend.app.ai.policy import DailyRunCounter, RunLimitError, RunLimits
 from backend.app.ai.runtime import (
@@ -579,26 +580,12 @@ def create_app(
         if not can_open(authority, spec):
             deny_request(request, "agent_permission_denied", 403, "Permission denied.")
         conversations = _conversations(request)
-        history = [turn.model_dump() for turn in payload.history]
-        conversation_id = payload.conversation_id
-        if conversations is not None and conversation_id is not None:
-            try:
-                history = conversations.history(authority, conversation_id, spec.id)
-            except ConversationNotFound:
-                deny_request(request, "conversation_not_found", 404, "Conversation not found.")
-            except ConversationUnavailable:
-                conversation_id = None
+        history, conversation_id = _chat_history(request, conversations, authority, payload, spec.id)
         model = _model(request)
         if model is None:
             reply = _deterministic_fallback(request, spec.id, authority, payload.message)
         else:
-            limits: RunLimits = request.app.state.run_limits
-            try:
-                request.app.state.run_counter.reserve(
-                    authority.tenant_id, datetime.now(BUSINESS_TIMEZONE).date(), limits.daily_runs_per_tenant
-                )
-            except RunLimitError as error:
-                deny_request(request, "agent_daily_limit", 429, str(error))
+            limits = _reserve_run(request, authority)
             context = build_context(authority, spec.id, business_date(), _services(request))
             try:
                 reply = run_agent(
@@ -609,6 +596,61 @@ def create_app(
                 deny_request(request, "agent_run_failed", 502, str(error))
         return _remember(request, conversations, authority, spec.id, conversation_id,
                          payload.message, reply)
+
+    @app.post("/api/v1/assistant/chat", response_model=AgentReply)
+    def chat_with_assistant(
+        payload: AgentChatRequest,
+        request: Request,
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> AgentReply:
+        """One chat box for everything: route to the right agent, then let it answer."""
+        if not routable_agents(authority):
+            deny_request(request, "assistant_permission_denied", 403, "Permission denied.")
+        conversations = _conversations(request)
+        history, conversation_id = _chat_history(request, conversations, authority, payload, ASSISTANT_ID)
+        model = _model(request)
+        if model is None:
+            reply = _deterministic_fallback(request, ASSISTANT_ID, authority, payload.message,
+                                            mode="offline")
+        else:
+            limits = _reserve_run(request, authority)
+            try:
+                reply = run_assistant(
+                    message=payload.message, history=history, authority=authority,
+                    reference_date=business_date(), services=_services(request),
+                    model=model, limits=limits,
+                )
+            except AgentRunFailed as error:
+                # The AI failed: answer offline when the question allows, else report it.
+                reply = _deterministic_fallback(request, ASSISTANT_ID, authority, payload.message,
+                                                mode="offline", required=False)
+                if reply is None:
+                    deny_request(request, "agent_run_failed", 502, str(error))
+        return _remember(request, conversations, authority, ASSISTANT_ID, conversation_id,
+                         payload.message, reply)
+
+    def _chat_history(request, conversations, authority, payload: AgentChatRequest, key: str):
+        """Server-side history for a saved conversation, else the turns the client sent."""
+        history = [turn.model_dump() for turn in payload.history]
+        conversation_id = payload.conversation_id
+        if conversations is not None and conversation_id is not None:
+            try:
+                history = conversations.history(authority, conversation_id, key)
+            except ConversationNotFound:
+                deny_request(request, "conversation_not_found", 404, "Conversation not found.")
+            except ConversationUnavailable:
+                conversation_id = None
+        return history, conversation_id
+
+    def _reserve_run(request: Request, authority: TenantAuthority) -> RunLimits:
+        limits: RunLimits = request.app.state.run_limits
+        try:
+            request.app.state.run_counter.reserve(
+                authority.tenant_id, datetime.now(BUSINESS_TIMEZONE).date(), limits.daily_runs_per_tenant
+            )
+        except RunLimitError as error:
+            deny_request(request, "agent_daily_limit", 429, str(error))
+        return limits
 
     def _conversations(request: Request) -> ConversationStore | None:
         store = request.app.state.conversation_store
@@ -629,7 +671,7 @@ def create_app(
             if conversation_id is None:
                 conversation_id = conversations.start(authority, agent_id, message)
             conversations.append(authority, conversation_id, message, reply.answer, {
-                "language": reply.language, "mode": reply.mode,
+                "agent_id": reply.agent_id, "language": reply.language, "mode": reply.mode,
                 "reference_date": reply.reference_date.isoformat(),
                 "sources": [source.model_dump() for source in reply.sources],
                 "proposals": [proposal.model_dump(mode="json") for proposal in reply.proposals],
@@ -638,18 +680,24 @@ def create_app(
             return reply
         return reply.model_copy(update={"conversation_id": conversation_id})
 
-    def _deterministic_fallback(request, agent_id, authority, message) -> AgentReply:
-        """AI off: answer the November demo question families without a model."""
+    def _deterministic_fallback(request, agent_id, authority, message, *, mode: str = "deterministic",
+                                required: bool = True) -> AgentReply | None:
+        """No usable model: answer the November demo question families without one.
+
+        With ``required=False`` a question the fallback cannot answer returns None.
+        """
         try:
             answer = query_copilot(CopilotRequest(message=message[:500]), request, authority)
         except Exception:  # noqa: BLE001 - any fallback failure means AI is required
+            if not required:
+                return None
             deny_request(
                 request, "agent_ai_not_configured", 503,
                 "AI is not configured. Set BIZPILOT_AI_MODE=gemini and GEMINI_API_KEY.",
             )
         return AgentReply(
             agent_id=agent_id, answer=answer.answer, language=answer.language,
-            mode="deterministic", reference_date=answer.reference_date,
+            mode=mode, reference_date=answer.reference_date,
             sources=[AgentSource(label=s.label, value=s.value) for s in answer.sources],
             limitations=answer.limitations,
         )
@@ -692,7 +740,7 @@ def create_app(
         request: Request,
         authority: TenantAuthority = Depends(require_tenant_authority),
     ) -> ConversationList:
-        if agent_id not in AGENTS_BY_ID:
+        if agent_id not in AGENTS_BY_ID and agent_id != ASSISTANT_ID:
             deny_request(request, "agent_not_found", 404, "Agent not found.")
         store = _conversations(request)
         if store is None:

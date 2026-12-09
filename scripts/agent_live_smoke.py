@@ -30,6 +30,7 @@ from backend.app.agents.tools import AgentServices
 from backend.app.ai.language import detect_language
 from backend.app.ai.model import model_from_environment
 from backend.app.ai.policy import RunLimits, blocked_action
+from backend.app.ai.assistant import ASSISTANT_ID, run_assistant
 from backend.app.ai.runtime import AgentRunFailed, build_context, run_agent
 from backend.app.authorization import MerchantRole, TenantAuthority
 from backend.app.business_facts import (
@@ -419,11 +420,15 @@ def main(argv: list[str] | None = None) -> int:
         if only and agent_id not in only:
             continue
         proposals: list[Proposal] = []
-        context = build_context(AUTHORITY, agent_id, REF, fixture_services(proposals))
         started = time.monotonic()
         try:
-            reply = run_agent(spec=AGENTS_BY_ID[agent_id], message=message, history=[],
-                              context=context, model=model, limits=limits)
+            if agent_id == ASSISTANT_ID:  # the router picks the agent; check it picked case["route"]
+                reply = run_assistant(message=message, history=[], authority=AUTHORITY, reference_date=REF,
+                                      services=fixture_services(proposals), model=model, limits=limits)
+            else:
+                context = build_context(AUTHORITY, agent_id, REF, fixture_services(proposals))
+                reply = run_agent(spec=AGENTS_BY_ID[agent_id], message=message, history=[],
+                                  context=context, model=model, limits=limits)
         except AgentRunFailed as error:
             failures += 1
             print(f"FAIL  {agent_id:<18} {message}\n      run failed: {error}\n")
@@ -448,6 +453,8 @@ def main(argv: list[str] | None = None) -> int:
             problems.append("refused unexpectedly")
         if reply.language != case["language"]:
             problems.append("language mismatch")
+        if case.get("route") and reply.agent_id not in case["route"].split("|"):
+            problems.append(f"routed to {reply.agent_id}, expected {case['route']}")
         status = "FAIL" if problems else "PASS"
         failures += bool(problems)
         tools = ", ".join(s.label for s in reply.sources) or reply.mode
@@ -459,7 +466,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"      proposal: {proposal.action_type} {json.dumps(proposal.payload, ensure_ascii=False)[:200]}")
         print()
         results.append({"id": case["id"], "agent": agent_id, "language": case["language"],
-                        "status": status, "problems": problems, "mode": reply.mode,
+                        "routed_to": reply.agent_id, "status": status, "problems": problems, "mode": reply.mode,
                         "seconds": round(time.monotonic() - started, 1),
                         "tools": [source.label for source in reply.sources],
                         "proposals": [p.action_type for p in reply.proposals],

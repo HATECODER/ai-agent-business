@@ -14,9 +14,18 @@ interface Props {
   agent: AgentCard | null;
   approvable: ProposalAction[];
   conversations: ConversationSummary[];
+  /** Assistant mode: chat with the router, name the agent that answered each turn. */
+  assistant?: { agentNames: Record<string, string> };
 }
 
 interface Exchange { question: string; reply?: AgentReply; error?: string; }
+
+const MODE_LABELS: Record<AgentReply["mode"], string> = {
+  ai: "AI + verified tools",
+  policy: "Safety rule",
+  offline: "Offline answer (AI unavailable)",
+  deterministic: "Deterministic",
+};
 
 
 function exchangesFrom(detail: ConversationDetail): Exchange[] {
@@ -26,7 +35,7 @@ function exchangesFrom(detail: ConversationDetail): Exchange[] {
     const last = items[items.length - 1];
     const meta = message.metadata;
     const reply: AgentReply = {
-      agent_id: detail.agent_id, conversation_id: detail.id, answer: message.content,
+      agent_id: meta.agent_id ?? detail.agent_id, conversation_id: detail.id, answer: message.content,
       language: meta.language ?? "English", mode: meta.mode ?? "ai",
       reference_date: meta.reference_date ?? "", sources: meta.sources ?? [],
       proposals: meta.proposals ?? [], limitations: [],
@@ -36,7 +45,8 @@ function exchangesFrom(detail: ConversationDetail): Exchange[] {
   return items;
 }
 
-export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, conversations }: Props) {
+export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, conversations, assistant }: Props) {
+  const chatPath = assistant ? "/api/bff/assistant/chat" : `/api/bff/agents/${agent?.id ?? ""}/chat`;
   const [message, setMessage] = useState("");
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [loading, setLoading] = useState(false);
@@ -75,7 +85,7 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, 
     const index = exchanges.length;
     setExchanges(items => [...items, { question }]);
     try {
-      const response = await fetch(`/api/bff/agents/${agent.id}/chat`, {
+      const response = await fetch(chatPath, {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(conversationId ? { message: question, conversation_id: conversationId } : { message: question, history: history() }),
@@ -96,11 +106,11 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, 
   }
 
   return <div className="app-shell">
-    <AppSidebar active="agents" workspaceName={workspaceName} roleLabel={roleLabel} />
+    <AppSidebar active={assistant ? "copilot" : "agents"} workspaceName={workspaceName} roleLabel={roleLabel} />
     <main className="main-content">
       <header className="page-header">
         <div>
-          <a className="back-link" href="/agents">← All agents</a>
+          {!assistant && <a className="back-link" href="/agents">← All agents</a>}
           <span className="eyebrow">{agent ? STATUS_LABELS[agent.status] : "AI agent"}</span>
           <h1>{agent?.name_en ?? "Agent"} <span className="bn">{agent?.name_bn}</span></h1>
           <p>{agent?.description ?? "Sign in to open this agent."}</p>
@@ -112,7 +122,7 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, 
       <aside className="chat-history panel" aria-label="Recent chats">
         <button type="button" className="secondary-button" onClick={newChat} disabled={loading}>+ New chat</button>
         <span className="eyebrow">Recent chats</span>
-        {recent.length === 0 && <p className="muted-small">Your saved chats with this agent appear here.</p>}
+        {recent.length === 0 && <p className="muted-small">Your saved chats {assistant ? "with the Assistant" : "with this agent"} appear here.</p>}
         <ul>{recent.map(item => <li key={item.id}><button type="button" className={item.id === conversationId ? "active" : ""} onClick={() => openConversation(item.id)}>{item.title}</button></li>)}</ul>
         {historyError && <p className="proposal-error" role="alert">{historyError}</p>}
       </aside>
@@ -131,7 +141,8 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, 
               <p className="answer-text">{item.reply.answer}</p>
               {item.reply.sources.length > 0 && <dl className="source-chips">{item.reply.sources.map((source, i) => <div key={`${source.label}-${i}`}><dt>Source</dt><dd>{source.value}</dd></div>)}</dl>}
               {item.reply.proposals.map(proposal => <ProposalCard key={proposal.id} initial={proposal} canApprove={approvable.includes(proposal.action_type)} />)}
-              <p className="answer-meta">Data date: {item.reply.reference_date} · {item.reply.language} · {item.reply.mode === "ai" ? "AI + verified tools" : item.reply.mode === "policy" ? "Safety rule" : "Deterministic"}</p>
+              {assistant && assistant.agentNames[item.reply.agent_id] && <p className="answer-meta">Answered by <a href={`/agents/${item.reply.agent_id}`}>{assistant.agentNames[item.reply.agent_id]}</a> · open it to keep going with that agent</p>}
+              <p className="answer-meta">Data date: {item.reply.reference_date} · {item.reply.language} · {MODE_LABELS[item.reply.mode] ?? item.reply.mode}</p>
             </div>}
           </div>)}
         </div>

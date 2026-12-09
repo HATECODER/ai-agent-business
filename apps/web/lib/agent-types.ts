@@ -49,7 +49,7 @@ export interface AgentReply {
   conversation_id: string | null;
   answer: string;
   language: "English" | "Bangla" | "Banglish";
-  mode: "ai" | "deterministic" | "policy";
+  mode: "ai" | "deterministic" | "offline" | "policy";
   reference_date: string;
   sources: { label: string; value: string }[];
   proposals: AgentProposal[];
@@ -67,6 +67,7 @@ export interface StoredMessage {
   role: "user" | "assistant";
   content: string;
   metadata: {
+    agent_id?: string;
     language?: AgentReply["language"];
     mode?: AgentReply["mode"];
     reference_date?: string;
@@ -120,6 +121,9 @@ export const STATUS_LABELS: Record<AgentStatus, string> = {
   drafting: "Drafts only",
   planned: "Coming soon",
 };
+
+/** The BizPilot Assistant: routes each question to one of the agents above. */
+export const ASSISTANT_ID = "assistant";
 
 export const AGENT_ID_PATTERN = /^[a-z_]{2,40}$/;
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

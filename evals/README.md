@@ -8,6 +8,8 @@
 .\.venv\Scripts\python.exe -m scripts.agent_live_smoke --cases evals/agent_final_cases.json --output docs/releases/agent-final-eval.json
 ```
 
+`assistant_cases.json` (contract `assistant-v1`) tests the BizPilot Assistant: 9 routed cases (one per language for each agent group) and 2 refusals. `route` lists the agents the router may pick (`a|b`), and the answer must contain values the routed agent's own tool returns. `backend/tests/test_assistant_evals.py` checks it offline; run it live with `--cases evals/assistant_cases.json`.
+
 The report holds results and answers on synthetic data only. Do not edit cases after looking at a live failure without starting a new contract version.
 
 ## Legacy prototype cases

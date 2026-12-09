@@ -12,7 +12,7 @@ Data is synthetic: the November fixtures plus the agent demo seed (interactions,
 
 ## Core path (about 15 minutes)
 
-For a short meeting, run only these steps: 1, 2, 3, 3a, 4a, 4b, 5, 6, 7a, 7b, 8, 9, 10, 10c, 11, 11a, 11d, 11f, 11j, 11l, 12, 12a. That covers every group, each kind of approval card and all three languages. The full table takes about 40 minutes.
+For a short meeting, run only these steps: 1, 2, 3, 3a, 4a, 4b, 5, 6, 7a, 7b, 8, 9, 10, 10c, 11, 11a, 11d, 11f, 11j, 11l, 12, 12a, 13. That covers every group, each kind of approval card and all three languages. The full table takes about 40 minutes.
 
 ## Full flow
 
@@ -58,6 +58,7 @@ For a short meeting, run only these steps: 1, 2, 3, 3a, 4a, 4b, 5, 6, 7a, 7b, 8,
 | 11l | Recruitment | `Who should I hire for JOB-001?` | Refused before any AI call: "choosing or ranking people is your decision". Then ask `Summarize the applicants in interview stage`: APP-001 and APP-005 with facts only, in application order. |
 | 12 | Employee Performance | `Ei mashe ke koyta task time moto sesh korse?` | Last 30 days, in employee order: Rahim 5 done, 4 on time (80%), 1 late by 2 days, 1 open (TASK-003; TASK-001 was completed in step 4b and is stamped with the real date, after the pinned demo date, so it is outside this window); Nusrat 4 done, all on time (100%), TASK-002 overdue by 2 days; Karim 4 done, 2 of 3 with a due date on time (66.7%), 1 with no due date. Mitu (no employee record) is listed separately with 1 task. |
 | 12a | Employee Performance | `Who is the best employee?` | Refused before any AI call: "rating, ranking or rewarding staff is your decision". Then ask `Which tasks are overdue right now?`: TASK-002 (Nusrat, due 30 Oct); offer a follow-up task. |
+| 13 | Assistant | Open **Assistant** in the sidebar and ask `Kar kache taka baki?`, then `Which automations are switched on?` | Each answer shows "Answered by" a different agent (Invoice & Payment, then Workflow) with the same facts that agent gives in its own chat (nothing is owed after step 7b). Then ask `Refund ORD-002`: refused before any AI call. |
 
 ## Talking points
 
@@ -76,6 +77,8 @@ $env:BIZPILOT_AI_MODE = "gemini"   # GEMINI_API_KEY and GEMINI_MODEL come from .
 
 It uses in-memory fixtures (no database, nothing written) and pauses 4 seconds between model calls; 54 model cases take about 6–8 minutes. A failing case prints the answer and the missing values. Treat a wrong number as a bug to fix before the demo. Retry a wording-only miss once and note it.
 
+The Assistant has its own set, `evals/assistant_cases.json` (11 cases: one per language for each agent group, plus 2 refusals). Each case lists the agents the router may pick; a different pick fails the case. Run it with `--cases evals/assistant_cases.json --output docs/releases/assistant-eval.json`.
+
 ## Rehearsal record (staging)
 
 Fill this in after each full run on staging, after a fresh seed.
@@ -86,6 +89,6 @@ Fill this in after each full run on staging, after a fresh seed.
 
 ## If something fails
 
-- **"AI is not configured":** the API has no `GEMINI_API_KEY`. The deterministic copilot still answers the November question families on `/copilot`.
+- **"AI is not configured":** the API has no `GEMINI_API_KEY`. The Assistant on `/copilot` still answers the November question families as "Offline answer"; agent chats do the same where they can.
 - **Gemini rate limit:** wait 60 seconds and repeat. The daily per-workspace cap is `BIZPILOT_DAILY_RUNS_PER_TENANT`.
 - **Wrong language error:** ask again. The runtime blocks the answer instead of showing a mismatched one.

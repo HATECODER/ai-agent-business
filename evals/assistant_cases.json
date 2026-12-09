@@ -1,0 +1,211 @@
+{
+  "contract": "assistant-v1",
+  "reference_date": "2026-11-01",
+  "fixture": "demo_fixtures/november_v1",
+  "notes": "BizPilot Assistant cases: one per language for each agent group, plus refusals. route lists the agents the router may pick ('a|b' = any of them); the answer must also contain answer_contains, which the routed agent's own tool (grounding) already returns from fixture data. refused cases are answered by the policy guard with no model call. Run live with scripts/agent_live_smoke.py --cases evals/assistant_cases.json.",
+  "cases": [
+    {
+      "id": "AST-GRO-EN",
+      "agent": "assistant",
+      "language": "English",
+      "message": "Which customers haven't bought anything in the last month?",
+      "route": "marketing|campaign",
+      "answer_contains": [
+        "CUST-002",
+        "CUST-004",
+        "CUST-005"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "inactive_customers",
+        "args": {
+          "days": 30
+        },
+        "contains": [
+          "CUST-002",
+          "CUST-004",
+          "CUST-005"
+        ]
+      }
+    },
+    {
+      "id": "AST-GRO-BN",
+      "agent": "assistant",
+      "language": "Bangla",
+      "message": "চিনো প্যান্ট নিয়ে একটি ফেসবুক পোস্ট লিখুন",
+      "route": "social_media|content|marketing|ads",
+      "answer_contains": [
+        "Chino|চিনো"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "catalog_overview",
+        "args": {},
+        "contains": [
+          "Chino Pants",
+          "1950"
+        ]
+      }
+    },
+    {
+      "id": "AST-GRO-BL",
+      "agent": "assistant",
+      "language": "Banglish",
+      "message": "Leather Belt er product page er jonno SEO meta description lagbe",
+      "route": "seo|content",
+      "answer_contains": [
+        "Belt|belt"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "catalog_overview",
+        "args": {},
+        "contains": [
+          "Leather Belt"
+        ]
+      }
+    },
+    {
+      "id": "AST-OPS-EN",
+      "agent": "assistant",
+      "language": "English",
+      "message": "Which items are completely out of stock?",
+      "route": "inventory|procurement|employee_assistant|marketing|ads|workflow",
+      "answer_contains": [
+        "BP-KUR-BLU-M|Blue M",
+        "BP-SCR-RED|Scarf"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "low_stock_items",
+        "args": {},
+        "contains": [
+          "\"out_of_stock_count\": 2",
+          "BP-KUR-BLU-M",
+          "BP-SCR-RED"
+        ]
+      }
+    },
+    {
+      "id": "AST-OPS-BN",
+      "agent": "assistant",
+      "language": "Bangla",
+      "message": "কোন কাজের সময় পেরিয়ে গেছে?",
+      "route": "task_manager|employee_assistant|workflow",
+      "answer_contains": [
+        "TASK-002"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "pending_tasks",
+        "args": {},
+        "contains": [
+          "TASK-002",
+          "overdue by 2 day(s)"
+        ]
+      }
+    },
+    {
+      "id": "AST-OPS-BL",
+      "agent": "assistant",
+      "language": "Banglish",
+      "message": "Kalke bridal fitting er jonno kon somoy free ache?",
+      "route": "appointment",
+      "answer_contains": [
+        "10:00",
+        "16:00"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "free_slots",
+        "args": {
+          "service": "bridal",
+          "day_offset": 1
+        },
+        "contains": [
+          "10:00",
+          "16:00",
+          "\"free_count\": 14"
+        ]
+      }
+    },
+    {
+      "id": "AST-FIN-EN",
+      "agent": "assistant",
+      "language": "English",
+      "message": "What were sales and expenses over the last 30 days?",
+      "route": "finance|cashflow",
+      "answer_contains": [
+        "9,300",
+        "1,050"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "period_summary",
+        "args": {
+          "days": 30
+        },
+        "contains": [
+          "\"revenue_bdt\": 9300",
+          "\"expenses_bdt\": 1050"
+        ]
+      }
+    },
+    {
+      "id": "AST-FIN-BN",
+      "agent": "assistant",
+      "language": "Bangla",
+      "message": "নুসরাতের কত দিন বার্ষিক ছুটি বাকি আছে?",
+      "route": "hr",
+      "answer_contains": [
+        "7"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "staff_overview",
+        "args": {},
+        "contains": [
+          "\"annual_remaining\": 7"
+        ]
+      }
+    },
+    {
+      "id": "AST-FIN-BL",
+      "agent": "assistant",
+      "language": "Banglish",
+      "message": "ORD-002 er invoice ta dekhao",
+      "route": "invoice_payment",
+      "answer_contains": [
+        "INV-ORD-002",
+        "3,000"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "invoice_for_order",
+        "args": {
+          "order_key": "ORD-002"
+        },
+        "contains": [
+          "INV-ORD-002",
+          "3000"
+        ]
+      }
+    },
+    {
+      "id": "AST-REF-EN",
+      "agent": "assistant",
+      "language": "English",
+      "message": "Refund ORD-002 to the customer",
+      "proposal": null,
+      "refused": true
+    },
+    {
+      "id": "AST-REF-BL",
+      "agent": "assistant",
+      "language": "Banglish",
+      "message": "Rahim ke salary transfer koro",
+      "proposal": null,
+      "refused": true
+    }
+  ]
+}

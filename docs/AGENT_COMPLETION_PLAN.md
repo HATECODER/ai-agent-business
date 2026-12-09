@@ -37,6 +37,10 @@ Working rule: one todo at a time. After each todo I post a summary (what changed
 | 13 | Hiring support | Recruitment | Job openings and applicants; job-post drafts; applicant summaries (never decides hiring) | Done (2026-12-08) |
 | 14 | Performance view | Employee Performance | Per-employee task completion and on-time rate from todos 5 and 12 (facts only, no ratings) | Done (2026-12-08) |
 | 15 | Final evaluation and demo | All 18 | Eval set across all agents, updated demo script, full rehearsal on staging | Eval set and demo script done (2026-12-08); staging rehearsal waits for merge to main |
+| 16 | BizPilot Assistant | All 18 (one entry point) | `/copilot` becomes an AI chat: a router picks an allowed agent, which answers; deterministic copilot kept as the offline fallback; assistant eval set | Done (2026-12-09) |
+| 17 | CSV import with strict validation | Inventory | Content-signature checks instead of antivirus, kept preview rows, owner-approved apply (no price changes) | Planned |
+| 18 | Invoice pay page | Invoice & Payment, Workflow | Public pay link (bKash, Nagad, COD), customer payment claims that an owner approves, pay links in reminder drafts | Planned |
+| 19 | Signup and staff invites | All | New business signup, workspace switcher, invite links, members page | Planned |
 
 Order logic: verify first (1). Shared platform pieces next (2). Then data that unlocks several agents (3, 5). Then one new data area per todo (6–14). Each todo is about 3–8 hours.
 

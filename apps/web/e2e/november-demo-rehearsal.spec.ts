@@ -8,13 +8,14 @@ test.skip(!existsSync(authState), "Capture a staging merchant session first with
 test.use({ storageState: authState, video: "on" });
 test.setTimeout(120_000);
 
-async function ask(page: Page, prompt: string, expectedText: RegExp) {
-  await page.getByRole("button", { name: prompt, exact: true }).click();
-  await page.getByRole("button", { name: "Ask Copilot", exact: true }).click();
-  const answer = page.locator(".copilot-answer");
-  await expect(answer).toContainText(expectedText, { timeout: 15_000 });
-  await expect(answer).toContainText("Source date: 2026-11-01");
-  await expect(answer).toContainText("Mode: deterministic");
+// The Assistant answers with AI, so wording varies: check the record IDs that come from SQL.
+async function ask(page: Page, question: string, expectedText: RegExp) {
+  const before = await page.locator(".answer-text").count();
+  await page.getByLabel("Message").fill(question);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const answer = page.locator(".answer-text").nth(before);
+  await expect(answer).toContainText(expectedText, { timeout: 45_000 });
+  return answer;
 }
 
 async function runWalkthrough(page: Page) {
@@ -43,25 +44,14 @@ async function runWalkthrough(page: Page) {
   await expect(page.getByRole("button", { name: "Preview unavailable" })).toBeDisabled();
   await expect(page.getByText("No stock is changed in this phase")).toBeVisible();
 
-  await page.getByRole("link", { name: "Copilot", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "BizPilot Copilot" })).toBeVisible();
-  await expect(page.getByText("Deterministic demo mode")).toBeVisible();
+  await page.getByRole("link", { name: "Assistant", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /BizPilot Assistant/u })).toBeVisible();
+  await expect(page.getByText("Deterministic demo mode")).toHaveCount(0);
 
-  await ask(page, "Which products need restocking?", /7 product variants need attention/iu);
-  await ask(page, "Show today's financial summary.", /BDT 5,000 revenue/iu);
-  await expect(page.locator(".copilot-answer")).toContainText(/BDT 3,500/iu);
-  await expect(page.locator(".copilot-answer")).toContainText(/BDT 1,500/iu);
-  await expect(page.locator(".copilot-answer")).toContainText(/BDT 800/iu);
-  await ask(page, "Which customers have been inactive?", /CUST-002/iu);
-  await expect(page.locator(".copilot-answer")).toContainText(/CUST-004/iu);
-  await expect(page.locator(".copilot-answer")).toContainText(/CUST-005/iu);
-  await ask(page, "What tasks need attention?", /4 tasks need attention/iu);
-  await expect(page.locator(".copilot-answer")).toContainText(/TASK-001/iu);
-  await expect(page.locator(".copilot-answer")).toContainText(/TASK-004/iu);
-  await ask(page, "Prepare a restock review proposal.", /39 units/iu);
-  await expect(page.locator(".proposal-state strong")).toHaveText("Review only");
-  await expect(page.getByText("No external action has been taken.")).toBeVisible();
-  await expect(page.getByRole("button", { name: /approve|execute|order|purchase/iu })).toHaveCount(0);
+  await ask(page, "What tasks need attention?", /TASK-00[1-4]/iu);
+  await expect(page.getByText(/Answered by/u).last()).toBeVisible();
+  await ask(page, "Which products need restocking?", /BP-[A-Z]{3}-/u);
+  await expect(page.getByRole("button", { name: /execute|purchase/iu })).toHaveCount(0);
 }
 
 test("clean-browser walkthrough 1", async ({ page }) => {
@@ -86,7 +76,7 @@ for (const device of [
       viewport: document.documentElement.clientWidth,
     }));
     expect(sizing.body).toBeLessThanOrEqual(sizing.viewport);
-    await expect(page.getByRole("navigation").getByRole("link", { name: "Copilot", exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation").getByRole("link", { name: "Assistant", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Preview unavailable" })).toBeVisible();
   });
 }

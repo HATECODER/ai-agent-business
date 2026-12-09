@@ -235,6 +235,10 @@ async function forwardJson(path: string, body: unknown, unavailable: string, met
   }
 }
 
+export function forwardAssistantChat(body: ChatBody): Promise<Response> {
+  return forwardJson("/api/v1/assistant/chat", body, "Assistant unavailable.");
+}
+
 export function forwardAgentChat(agentId: string, body: ChatBody): Promise<Response> {
   return forwardJson(`/api/v1/agents/${encodeURIComponent(agentId)}/chat`, body, "Agent unavailable.");
 }
