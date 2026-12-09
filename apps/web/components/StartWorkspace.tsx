@@ -1,0 +1,67 @@
+"use client";
+
+import { FormEvent, useState } from "react";
+
+import { ROLE_LABELS, type WorkspaceChoice } from "@/lib/workspaces";
+
+interface Props {
+  workspaces: WorkspaceChoice[];
+  activeId: string;
+  chosen: boolean;
+  email: string;
+}
+
+async function postJson(path: string, body: unknown): Promise<{ ok: boolean; detail: string }> {
+  try {
+    const response = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const payload = (await response.json()) as { detail?: unknown };
+    return { ok: response.ok, detail: typeof payload.detail === "string" ? payload.detail : "Something went wrong. Try again." };
+  } catch {
+    return { ok: false, detail: "Could not reach BizPilot. Try again." };
+  }
+}
+
+/** After sign-in: open one of your workspaces, or create your own business. */
+export function StartWorkspace({ workspaces, activeId, chosen, email }: Props) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function open(workspaceId: string) {
+    setBusy(true); setError("");
+    const result = await postJson("/api/bff/workspaces/select", { workspace_id: workspaceId });
+    if (result.ok) { window.location.assign("/agents"); return; }
+    setError(result.detail); setBusy(false);
+  }
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError("");
+    const result = await postJson("/api/bff/workspaces", { name });
+    if (result.ok) { window.location.assign("/profile"); return; }
+    setError(result.detail); setBusy(false);
+  }
+
+  return <main className="pay-page start-page">
+    <section className="panel pay-card">
+      <span className="eyebrow">BizPilot</span>
+      <h1>{workspaces.length ? "Choose a workspace" : "Welcome to BizPilot"}</h1>
+      {email && <p className="answer-meta">Signed in as {email}. <a href="/auth/logout">Sign out</a></p>}
+      {workspaces.length > 0 && <ul className="claim-list" aria-label="Your workspaces">
+        {workspaces.map(workspace => <li key={workspace.workspace_id} className="claim-row">
+          <strong>{workspace.workspace_name}</strong>
+          <span>{ROLE_LABELS[workspace.role] ?? workspace.role}{chosen && workspace.workspace_id === activeId ? " · open now" : ""}</span>
+          <button type="button" className="primary-button" disabled={busy} onClick={() => open(workspace.workspace_id)}>Open</button>
+        </li>)}
+      </ul>}
+      {workspaces.length === 0 && <p>You are not part of a workspace yet. Create your business below, or open the invitation link your shop owner sent you.</p>}
+    </section>
+    <form className="panel pay-card" onSubmit={create} aria-label="Create your business">
+      <h2>Create your business</h2>
+      <p className="answer-meta">You become its owner. It starts empty, in Bangladesh time (Asia/Dhaka) and taka. Each login can create one business.</p>
+      <label>Business name<input value={name} minLength={2} maxLength={80} required onChange={event => setName(event.target.value)} placeholder="e.g. Nupur Fashion House" /></label>
+      <button type="submit" className="primary-button" disabled={busy || name.trim().length < 2}>{busy ? "Working…" : "Create business"}</button>
+    </form>
+    {error && <p className="notice error" role="alert">{error}</p>}
+  </main>;
+}

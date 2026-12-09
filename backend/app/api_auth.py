@@ -13,6 +13,7 @@ from backend.app.identity import (
     IdentityProviderUnavailable,
     OIDCSettings,
     OIDCVerifier,
+    VerifiedIdentity,
 )
 from backend.app.memberships import (
     AuthorityResolver,
@@ -59,6 +60,30 @@ def _services(request: Request) -> AuthServices:
         deny_request(request, "auth_configuration", 503, "Authentication service unavailable.")
     request.app.state.auth_services = services
     return services
+
+
+@dataclass(frozen=True)
+class SignedIn:
+    """A verified login without a workspace: for listing, creating and joining workspaces."""
+
+    identity: VerifiedIdentity
+    access_token: str
+
+
+def require_identity(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Security(BEARER),
+) -> SignedIn:
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        deny_request(request, "missing_bearer", 401, "Authentication required.")
+    services = _services(request)
+    try:
+        identity = services.verifier.verify(credentials.credentials)
+    except AuthenticationDenied:
+        deny_request(request, "invalid_token", 401, "Invalid authentication token.")
+    except IdentityProviderUnavailable:
+        deny_request(request, "identity_provider_unavailable", 503, "Authentication service unavailable.")
+    return SignedIn(identity, credentials.credentials)
 
 
 def require_tenant_authority(

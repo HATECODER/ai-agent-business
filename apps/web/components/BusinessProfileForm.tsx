@@ -88,7 +88,7 @@ export function BusinessProfileForm({ workspaceName, roleLabel, state, profile, 
         </div>
       </header>
       {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see your profile.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your role cannot view the business profile.</span></section>}
+      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your role cannot view the business profile. <a href="/start">Choose another workspace</a></span></section>}
       {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Profile unavailable</strong><span>Try again in a minute.</span></section>}
       {state === "ready" && <form className="panel profile-form" onSubmit={save}>
         {!canEdit && <p className="notice info">Only the owner or an admin can change the profile. You can view it.</p>}

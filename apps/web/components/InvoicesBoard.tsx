@@ -29,7 +29,7 @@ export function InvoicesBoard({ workspaceName, roleLabel, state, list, claims, c
         <a className="secondary-button" href="/agents/invoice_payment">Ask Invoice &amp; Payment agent</a>
       </header>
       {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see invoices.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Invoices are visible to owners, admins and finance viewers.</span></section>}
+      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Invoices are visible to owners, admins and finance viewers. <a href="/start">Choose another workspace</a></span></section>}
       {(state === "unavailable" || state === "configuration" || state === "not_found") && <section className="notice error"><strong>Invoices unavailable</strong><span>Try again in a minute.</span></section>}
       {state === "ready" && <PaymentClaims claims={claims} canRecord={canRecord} />}
       {state === "ready" && <section className="panel purchase-section">

@@ -2,8 +2,10 @@ import "server-only";
 
 import { merchantInventoryItem, type InventoryItem } from "./inventory";
 import { getAuth0Client } from "./auth0";
-import { hasCompleteBffConfiguration, readBffConfig } from "./bff-config";
+import { hasCompleteBffConfiguration, readBffConfig, type BffConfig } from "./bff-config";
+import type { SessionData } from "@auth0/nextjs-auth0/types";
 import type { ClaimBody, PaymentClaim, PaymentSettings, PublicInvoice } from "./pay";
+import type { MembersView, Role, WorkspaceChoice } from "./workspaces";
 import type { AgentCard, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, InvoiceList, InvoiceView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
 
 export interface WorkspaceSession {
@@ -97,6 +99,22 @@ async function apiFetch(path: string, token: string, workspaceId: string, init?:
   });
 }
 
+export interface ActiveWorkspace {
+  id: string;
+  name: string;
+}
+
+const WORKSPACE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** The workspace chosen in this session (stored server-side), else the configured default. */
+export function activeWorkspace(session: SessionData | null | undefined, config: BffConfig): ActiveWorkspace {
+  const chosen = session?.bizpilotWorkspace as Partial<ActiveWorkspace> | undefined;
+  if (chosen && typeof chosen.id === "string" && WORKSPACE_ID.test(chosen.id) && typeof chosen.name === "string" && chosen.name.length <= 80) {
+    return { id: chosen.id, name: chosen.name };
+  }
+  return { id: config.workspaceId, name: config.workspaceName };
+}
+
 export async function loadInventoryWorkspace(): Promise<WorkspaceLoad> {
   if (!hasCompleteBffConfiguration()) {
     return { state: "configuration", workspaceName: "Merchant workspace" };
@@ -108,16 +126,17 @@ export async function loadInventoryWorkspace(): Promise<WorkspaceLoad> {
   try {
     const session = await auth0.getSession();
     if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
     const { token } = await auth0.getAccessToken();
     const [workspaceResponse, inventoryResponse] = await Promise.all([
-      apiFetch("/api/v1/workspace", token, config.workspaceId),
-      apiFetch("/api/v1/inventory?limit=100", token, config.workspaceId),
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch("/api/v1/inventory?limit=100", token, ws.id),
     ]);
     if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(inventoryResponse.status)) {
-      return { state: "denied", workspaceName: config.workspaceName };
+      return { state: "denied", workspaceName: ws.name };
     }
     if (!workspaceResponse.ok || !inventoryResponse.ok) {
-      return { state: "unavailable", workspaceName: config.workspaceName };
+      return { state: "unavailable", workspaceName: ws.name };
     }
     const workspace = (await workspaceResponse.json()) as WorkspaceSession;
     const apiInventory = (await inventoryResponse.json()) as ApiInventoryPage;
@@ -126,7 +145,7 @@ export async function loadInventoryWorkspace(): Promise<WorkspaceLoad> {
       next_cursor: apiInventory.next_cursor,
       items: apiInventory.items.map(merchantInventoryItem),
     };
-    return { state: "ready", workspaceName: config.workspaceName, workspace, inventory };
+    return { state: "ready", workspaceName: ws.name, workspace, inventory };
   } catch {
     return { state: "unavailable", workspaceName: config.workspaceName };
   }
@@ -135,7 +154,8 @@ export async function loadInventoryWorkspace(): Promise<WorkspaceLoad> {
 export async function forwardInventoryPreview(file: File): Promise<Response> {
   const config = readBffConfig();
   const auth0 = getAuth0Client();
-  if (!auth0 || !(await auth0.getSession())) {
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) {
     return Response.json({ detail: "Authentication required." }, { status: 401 });
   }
   try {
@@ -145,7 +165,7 @@ export async function forwardInventoryPreview(file: File): Promise<Response> {
     const upstream = await apiFetch(
       "/api/v1/inventory/imports/preview",
       token,
-      config.workspaceId,
+      activeWorkspace(session, config).id,
       { method: "POST", body },
     );
     const contentType = upstream.headers.get("content-type") ?? "application/json";
@@ -162,10 +182,11 @@ export async function forwardInventoryPreview(file: File): Promise<Response> {
 export async function forwardCopilotQuery(message: string): Promise<Response> {
   const config = readBffConfig();
   const auth0 = getAuth0Client();
-  if (!auth0 || !(await auth0.getSession())) return Response.json({ detail: "Authentication required." }, { status: 401 });
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) return Response.json({ detail: "Authentication required." }, { status: 401 });
   try {
     const { token } = await auth0.getAccessToken();
-    const upstream = await apiFetch("/api/v1/copilot/query", token, config.workspaceId, {
+    const upstream = await apiFetch("/api/v1/copilot/query", token, activeWorkspace(session, config).id, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message }),
@@ -191,20 +212,21 @@ export async function loadAgentsWorkspace(): Promise<AgentsLoad> {
   try {
     const session = await auth0.getSession();
     if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
     const { token } = await auth0.getAccessToken();
     const [workspaceResponse, agentsResponse] = await Promise.all([
-      apiFetch("/api/v1/workspace", token, config.workspaceId),
-      apiFetch("/api/v1/agents", token, config.workspaceId),
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch("/api/v1/agents", token, ws.id),
     ]);
     if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(agentsResponse.status)) {
-      return { state: "denied", workspaceName: config.workspaceName };
+      return { state: "denied", workspaceName: ws.name };
     }
     if (!workspaceResponse.ok || !agentsResponse.ok) {
-      return { state: "unavailable", workspaceName: config.workspaceName };
+      return { state: "unavailable", workspaceName: ws.name };
     }
     return {
       state: "ready",
-      workspaceName: config.workspaceName,
+      workspaceName: ws.name,
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
       agents: (await agentsResponse.json()) as AgentCard[],
     };
@@ -216,12 +238,13 @@ export async function loadAgentsWorkspace(): Promise<AgentsLoad> {
 async function forwardJson(path: string, body: unknown, unavailable: string, method: "POST" | "PUT" = "POST"): Promise<Response> {
   const config = readBffConfig();
   const auth0 = getAuth0Client();
-  if (!auth0 || !(await auth0.getSession())) {
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) {
     return Response.json({ detail: "Authentication required." }, { status: 401 });
   }
   try {
     const { token } = await auth0.getAccessToken();
-    const upstream = await apiFetch(path, token, config.workspaceId, {
+    const upstream = await apiFetch(path, token, activeWorkspace(session, config).id, {
       method,
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -247,10 +270,11 @@ export function forwardAgentChat(agentId: string, body: ChatBody): Promise<Respo
 async function getJson<T>(path: string): Promise<T | null> {
   const config = readBffConfig();
   const auth0 = getAuth0Client();
-  if (!auth0 || !(await auth0.getSession())) return null;
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) return null;
   try {
     const { token } = await auth0.getAccessToken();
-    const response = await apiFetch(path, token, config.workspaceId);
+    const response = await apiFetch(path, token, activeWorkspace(session, config).id);
     return response.ok ? ((await response.json()) as T) : null;
   } catch {
     return null;
@@ -269,10 +293,11 @@ export async function loadConversations(agentId: string): Promise<ConversationSu
 export async function forwardConversation(conversationId: string): Promise<Response> {
   const config = readBffConfig();
   const auth0 = getAuth0Client();
-  if (!auth0 || !(await auth0.getSession())) return Response.json({ detail: "Authentication required." }, { status: 401 });
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) return Response.json({ detail: "Authentication required." }, { status: 401 });
   try {
     const { token } = await auth0.getAccessToken();
-    const upstream = await apiFetch(`/api/v1/conversations/${encodeURIComponent(conversationId)}`, token, config.workspaceId);
+    const upstream = await apiFetch(`/api/v1/conversations/${encodeURIComponent(conversationId)}`, token, activeWorkspace(session, config).id);
     return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
   } catch {
     return Response.json({ detail: "Conversation unavailable." }, { status: 503 });
@@ -291,18 +316,19 @@ export async function loadDraftsWorkspace(): Promise<DraftsLoad> {
   try {
     const session = await auth0.getSession();
     if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
     const { token } = await auth0.getAccessToken();
     const [workspaceResponse, draftsResponse] = await Promise.all([
-      apiFetch("/api/v1/workspace", token, config.workspaceId),
-      apiFetch("/api/v1/drafts?include_archived=true", token, config.workspaceId),
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch("/api/v1/drafts?include_archived=true", token, ws.id),
     ]);
     if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(draftsResponse.status)) {
-      return { state: "denied", workspaceName: config.workspaceName };
+      return { state: "denied", workspaceName: ws.name };
     }
-    if (!workspaceResponse.ok || !draftsResponse.ok) return { state: "unavailable", workspaceName: config.workspaceName };
+    if (!workspaceResponse.ok || !draftsResponse.ok) return { state: "unavailable", workspaceName: ws.name };
     return {
       state: "ready",
-      workspaceName: config.workspaceName,
+      workspaceName: ws.name,
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
       drafts: ((await draftsResponse.json()) as { drafts: Draft[] }).drafts,
     };
@@ -331,19 +357,20 @@ export async function loadProfileWorkspace(): Promise<ProfileLoad> {
   try {
     const session = await auth0.getSession();
     if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
     const { token } = await auth0.getAccessToken();
     const [workspaceResponse, profileResponse, paymentResponse] = await Promise.all([
-      apiFetch("/api/v1/workspace", token, config.workspaceId),
-      apiFetch("/api/v1/business-profile", token, config.workspaceId),
-      apiFetch("/api/v1/payment-settings", token, config.workspaceId),
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch("/api/v1/business-profile", token, ws.id),
+      apiFetch("/api/v1/payment-settings", token, ws.id),
     ]);
     if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(profileResponse.status)) {
-      return { state: "denied", workspaceName: config.workspaceName };
+      return { state: "denied", workspaceName: ws.name };
     }
-    if (!workspaceResponse.ok || !profileResponse.ok) return { state: "unavailable", workspaceName: config.workspaceName };
+    if (!workspaceResponse.ok || !profileResponse.ok) return { state: "unavailable", workspaceName: ws.name };
     return {
       state: "ready",
-      workspaceName: config.workspaceName,
+      workspaceName: ws.name,
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
       view: (await profileResponse.json()) as ProfileView,
       payment: paymentResponse.ok ? (await paymentResponse.json()) as PaymentSettings : null,
@@ -369,18 +396,19 @@ export async function loadWorkflowsWorkspace(): Promise<WorkflowsLoad> {
   try {
     const session = await auth0.getSession();
     if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
     const { token } = await auth0.getAccessToken();
     const [workspaceResponse, listResponse] = await Promise.all([
-      apiFetch("/api/v1/workspace", token, config.workspaceId),
-      apiFetch("/api/v1/workflows", token, config.workspaceId),
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch("/api/v1/workflows", token, ws.id),
     ]);
     if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(listResponse.status)) {
-      return { state: "denied", workspaceName: config.workspaceName };
+      return { state: "denied", workspaceName: ws.name };
     }
-    if (!workspaceResponse.ok || !listResponse.ok) return { state: "unavailable", workspaceName: config.workspaceName };
+    if (!workspaceResponse.ok || !listResponse.ok) return { state: "unavailable", workspaceName: ws.name };
     return {
       state: "ready",
-      workspaceName: config.workspaceName,
+      workspaceName: ws.name,
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
       list: (await listResponse.json()) as WorkflowList,
     };
@@ -409,18 +437,19 @@ export async function loadPurchasesWorkspace(): Promise<PurchasesLoad> {
   try {
     const session = await auth0.getSession();
     if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
     const { token } = await auth0.getAccessToken();
     const [workspaceResponse, viewResponse] = await Promise.all([
-      apiFetch("/api/v1/workspace", token, config.workspaceId),
-      apiFetch("/api/v1/purchases?include_archived=true", token, config.workspaceId),
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch("/api/v1/purchases?include_archived=true", token, ws.id),
     ]);
     if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(viewResponse.status)) {
-      return { state: "denied", workspaceName: config.workspaceName };
+      return { state: "denied", workspaceName: ws.name };
     }
-    if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: config.workspaceName };
+    if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: ws.name };
     return {
       state: "ready",
-      workspaceName: config.workspaceName,
+      workspaceName: ws.name,
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
       view: (await viewResponse.json()) as PurchasesView,
     };
@@ -445,18 +474,19 @@ export async function loadAppointmentsWorkspace(): Promise<AppointmentsLoad> {
   try {
     const session = await auth0.getSession();
     if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
     const { token } = await auth0.getAccessToken();
     const [workspaceResponse, viewResponse] = await Promise.all([
-      apiFetch("/api/v1/workspace", token, config.workspaceId),
-      apiFetch("/api/v1/appointments?days=14", token, config.workspaceId),
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch("/api/v1/appointments?days=14", token, ws.id),
     ]);
     if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(viewResponse.status)) {
-      return { state: "denied", workspaceName: config.workspaceName };
+      return { state: "denied", workspaceName: ws.name };
     }
-    if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: config.workspaceName };
+    if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: ws.name };
     return {
       state: "ready",
-      workspaceName: config.workspaceName,
+      workspaceName: ws.name,
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
       view: (await viewResponse.json()) as AppointmentsView,
     };
@@ -478,22 +508,23 @@ export async function loadInvoicesWorkspace(orderKey?: string): Promise<Invoices
   try {
     const session = await auth0.getSession();
     if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
     const { token } = await auth0.getAccessToken();
     const path = orderKey ? `/api/v1/invoices/${encodeURIComponent(orderKey)}` : "/api/v1/invoices";
     const [workspaceResponse, viewResponse] = await Promise.all([
-      apiFetch("/api/v1/workspace", token, config.workspaceId),
-      apiFetch(path, token, config.workspaceId),
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch(path, token, ws.id),
     ]);
     if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(viewResponse.status)) {
-      return { state: "denied", workspaceName: config.workspaceName };
+      return { state: "denied", workspaceName: ws.name };
     }
-    if (viewResponse.status === 404) return { state: "not_found", workspaceName: config.workspaceName };
-    if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: config.workspaceName };
+    if (viewResponse.status === 404) return { state: "not_found", workspaceName: ws.name };
+    if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: ws.name };
     const workspace = (await workspaceResponse.json()) as WorkspaceSession;
-    if (orderKey) return { state: "ready", workspaceName: config.workspaceName, workspace, list: null, invoice: (await viewResponse.json()) as InvoiceView, claims: [] };
-    const claimsResponse = await apiFetch("/api/v1/payment-claims", token, config.workspaceId);
+    if (orderKey) return { state: "ready", workspaceName: ws.name, workspace, list: null, invoice: (await viewResponse.json()) as InvoiceView, claims: [] };
+    const claimsResponse = await apiFetch("/api/v1/payment-claims", token, ws.id);
     const claims = claimsResponse.ok ? ((await claimsResponse.json()) as { claims: PaymentClaim[] }).claims : [];
-    return { state: "ready", workspaceName: config.workspaceName, workspace, list: (await viewResponse.json()) as InvoiceList, invoice: null, claims };
+    return { state: "ready", workspaceName: ws.name, workspace, list: (await viewResponse.json()) as InvoiceList, invoice: null, claims };
   } catch {
     return { state: "unavailable", workspaceName: config.workspaceName };
   }
@@ -552,4 +583,149 @@ export async function forwardPublicClaim(token: string, body: ClaimBody): Promis
   } catch {
     return Response.json({ detail: "This page is unavailable right now." }, { status: 503 });
   }
+}
+
+// --- Workspaces: choose, create, join, and manage members ---------------------------
+
+/** Calls that need a login but no workspace (listing, creating and joining workspaces). */
+async function identityFetch(path: string, token: string, init?: RequestInit): Promise<Response> {
+  const config = readBffConfig();
+  return fetch(new URL(path, config.apiBaseUrl), {
+    ...init,
+    cache: "no-store",
+    headers: { Accept: "application/json", Authorization: `Bearer ${token}`, ...init?.headers },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+}
+
+export type StartLoad =
+  | { state: "configuration" | "signed_out" | "unavailable" }
+  | { state: "ready"; workspaces: WorkspaceChoice[]; active: ActiveWorkspace; chosen: boolean; email: string };
+
+export async function loadStart(): Promise<StartLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration" };
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration" };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out" };
+    const { token } = await auth0.getAccessToken();
+    const response = await identityFetch("/api/v1/me/workspaces", token);
+    if (!response.ok) return { state: "unavailable" };
+    const { workspaces } = (await response.json()) as { workspaces: WorkspaceChoice[] };
+    return {
+      state: "ready",
+      workspaces,
+      active: activeWorkspace(session, config),
+      chosen: Boolean(session.bizpilotWorkspace),
+      email: typeof session.user.email === "string" ? session.user.email : "",
+    };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+/** Remember the workspace in the server-side session. The API still checks membership on every call. */
+async function rememberWorkspace(workspaceId: string, token: string): Promise<Response> {
+  const auth0 = getAuth0Client();
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) return Response.json({ detail: "Authentication required." }, { status: 401 });
+  const response = await identityFetch("/api/v1/me/workspaces", token);
+  if (!response.ok) return Response.json({ detail: "Workspaces unavailable." }, { status: 503 });
+  const { workspaces } = (await response.json()) as { workspaces: WorkspaceChoice[] };
+  const match = workspaces.find(workspace => workspace.workspace_id === workspaceId);
+  if (!match) return Response.json({ detail: "You are not a member of that workspace." }, { status: 403 });
+  await auth0.updateSession({ ...session, bizpilotWorkspace: { id: match.workspace_id, name: match.workspace_name } });
+  return Response.json({ workspace_id: match.workspace_id, workspace_name: match.workspace_name }, { headers: { "Cache-Control": "no-store" } });
+}
+
+async function withToken(work: (token: string) => Promise<Response>, unavailable: string): Promise<Response> {
+  const auth0 = getAuth0Client();
+  if (!auth0 || !(await auth0.getSession())) return Response.json({ detail: "Authentication required." }, { status: 401 });
+  try {
+    const { token } = await auth0.getAccessToken();
+    return await work(token);
+  } catch {
+    return Response.json({ detail: unavailable }, { status: 503 });
+  }
+}
+
+export function selectWorkspace(workspaceId: string): Promise<Response> {
+  return withToken(token => rememberWorkspace(workspaceId, token), "Workspaces unavailable.");
+}
+
+/** Create or join, then switch to the resulting workspace. Errors pass through. */
+async function joinThen(path: string, body: unknown, token: string): Promise<Response> {
+  const upstream = await identityFetch(path, token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!upstream.ok) {
+    return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+  }
+  const { workspace_id: workspaceId } = (await upstream.json()) as { workspace_id: string };
+  return rememberWorkspace(workspaceId, token);
+}
+
+export function createWorkspace(name: string): Promise<Response> {
+  return withToken(token => joinThen("/api/v1/workspaces", { name }, token), "Workspaces unavailable.");
+}
+
+export function acceptInvitation(inviteToken: string): Promise<Response> {
+  return withToken(token => joinThen("/api/v1/invitations/accept", { token: inviteToken }, token), "Invitations unavailable.");
+}
+
+export type MembersLoad =
+  | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; view: MembersView };
+
+export async function loadMembersWorkspace(): Promise<MembersLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration", workspaceName: "Merchant workspace" };
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration", workspaceName: config.workspaceName };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
+    const { token } = await auth0.getAccessToken();
+    const [workspaceResponse, viewResponse] = await Promise.all([
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch("/api/v1/members", token, ws.id),
+    ]);
+    if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(viewResponse.status)) {
+      return { state: "denied", workspaceName: ws.name };
+    }
+    if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: ws.name };
+    return {
+      state: "ready",
+      workspaceName: ws.name,
+      workspace: (await workspaceResponse.json()) as WorkspaceSession,
+      view: (await viewResponse.json()) as MembersView,
+    };
+  } catch {
+    return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}
+
+export function forwardInvite(body: { email: string; role: Role }): Promise<Response> {
+  return forwardJson("/api/v1/invitations", body, "Invitations unavailable.");
+}
+
+export function forwardInviteRevoke(invitationId: string): Promise<Response> {
+  return forwardJson(`/api/v1/invitations/${encodeURIComponent(invitationId)}/revoke`, undefined, "Invitations unavailable.");
+}
+
+export function forwardMemberRole(membershipId: string, role: Role): Promise<Response> {
+  return forwardJson(`/api/v1/members/${encodeURIComponent(membershipId)}/role`, { role }, "Members unavailable.", "PUT");
+}
+
+export function forwardMemberRevoke(membershipId: string): Promise<Response> {
+  return forwardJson(`/api/v1/members/${encodeURIComponent(membershipId)}/revoke`, undefined, "Members unavailable.");
+}
+
+export function forwardEmployeeLogin(employeeKey: string, membershipId: string | null): Promise<Response> {
+  return forwardJson(`/api/v1/employees/${encodeURIComponent(employeeKey)}/login`, { membership_id: membershipId }, "Members unavailable.", "PUT");
 }

@@ -50,7 +50,7 @@ export function DraftsLibrary({ workspaceName, roleLabel, state, drafts, canArch
         </div>
       </header>
       {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see your drafts.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your role cannot view drafts.</span></section>}
+      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your role cannot view drafts. <a href="/start">Choose another workspace</a></span></section>}
       {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Drafts unavailable</strong><span>Try again in a minute.</span></section>}
       {state === "ready" && <>
         <div className="draft-filters">

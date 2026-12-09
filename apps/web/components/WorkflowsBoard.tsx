@@ -91,7 +91,7 @@ export function WorkflowsBoard({ workspaceName, roleLabel, state, rules: initial
         </button>}
       </header>
       {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see workflows.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your role cannot view workflows.</span></section>}
+      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your role cannot view workflows. <a href="/start">Choose another workspace</a></span></section>}
       {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Workflows unavailable</strong><span>Try again in a minute.</span></section>}
       {state === "ready" && <>
         {!canManage && <p className="notice info">Only an owner, admin or operations manager can change or run workflows.</p>}

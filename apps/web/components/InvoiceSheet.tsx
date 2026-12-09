@@ -49,7 +49,7 @@ export function InvoiceSheet({ workspaceName, roleLabel, state, invoice, permiss
     <AppSidebar active="invoices" workspaceName={workspaceName} roleLabel={roleLabel} />
     <main className="main-content">
       {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see this invoice.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Invoices are visible to owners, admins and finance viewers.</span></section>}
+      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Invoices are visible to owners, admins and finance viewers. <a href="/start">Choose another workspace</a></span></section>}
       {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Invoice unavailable</strong><span>Try again in a minute.</span></section>}
       {state === "ready" && invoice && <>
         <div className="proposal-actions no-print">

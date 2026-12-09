@@ -40,7 +40,7 @@ Working rule: one todo at a time. After each todo I post a summary (what changed
 | 16 | BizPilot Assistant | All 18 (one entry point) | `/copilot` becomes an AI chat: a router picks an allowed agent, which answers; deterministic copilot kept as the offline fallback; assistant eval set | Done (2026-12-09) |
 | 17 | CSV import with strict validation | Inventory | Content-signature checks instead of antivirus, kept preview rows, owner-approved apply (no price changes) | Done (2026-12-09) |
 | 18 | Invoice pay page | Invoice & Payment, Workflow | Public pay link (bKash, Nagad, COD), customer payment claims that an owner approves, pay links in reminder drafts | Done (2026-12-09) |
-| 19 | Signup and staff invites | All | New business signup, workspace switcher, invite links, members page | Planned |
+| 19 | Signup and staff invites | All | New business signup, workspace switcher, invite links, members page | Done (2026-12-09) |
 
 Order logic: verify first (1). Shared platform pieces next (2). Then data that unlocks several agents (3, 5). Then one new data area per todo (6–14). Each todo is about 3–8 hours.
 

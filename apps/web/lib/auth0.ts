@@ -22,11 +22,11 @@ export function getAuth0Client(): Auth0Client | null {
     secret: auth.secret,
     authorizationParameters: {
       audience: auth.audience,
-      scope: "openid profile offline_access",
+      scope: "openid profile email offline_access",
     },
     enableAccessTokenEndpoint: false,
     enableTelemetry: false,
-    signInReturnToPath: "/inventory",
+    signInReturnToPath: "/start",
     sessionStore: createRedisSessionStore(auth.sessionRedisUrl, auth.sessionEncryptionKey, issuer),
     session: {
       rolling: false,

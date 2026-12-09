@@ -64,3 +64,20 @@ test("cross-origin preview mutation is never accepted", async ({ request }) => {
       : { detail: "Merchant session is not configured." },
   );
 });
+
+test("cross-origin workspace and member mutations are never accepted", async ({ request }) => {
+  for (const path of ["/api/bff/workspaces", "/api/bff/workspaces/select", "/api/bff/invitations", "/api/bff/invitations/accept"]) {
+    const response = await request.post(path, {
+      headers: { Origin: "https://attacker.invalid", "Content-Type": "application/json" },
+      data: { name: "Forged Shop", workspace_id: "00000000-0000-4000-8000-000000000000", email: "a@b.example", role: "owner", token: "A".repeat(22) },
+    });
+    expect([403, 503]).toContain(response.status());
+  }
+});
+
+test("invitation pages are not indexed and leak no referrer", async ({ page }) => {
+  const response = await page.goto("/join/abcDEF123_-abcDEF123_-");
+  expect(response?.status()).toBeLessThan(500);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/u);
+  await expect(page.locator('meta[name="referrer"]')).toHaveAttribute("content", "no-referrer");
+});

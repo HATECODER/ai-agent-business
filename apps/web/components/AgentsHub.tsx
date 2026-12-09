@@ -25,7 +25,7 @@ export function AgentsHub({ workspaceName, roleLabel, state, agents }: Props) {
         {state === "ready" && <a className="secondary-button" href="/auth/logout">Sign out</a>}
       </header>
       {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span>Sign in to open your agents. <a href="/auth/login">Sign in</a></span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your account does not have access to this workspace.</span></section>}
+      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your account does not have access to this workspace. <a href="/start">Choose another workspace</a></span></section>}
       {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Agents unavailable</strong><span>The BizPilot service could not be reached. Try again in a minute.</span></section>}
       {state === "ready" && <section className="metric-grid">
         <div className="metric-card"><span>Agents ready</span><strong>{live}</strong></div>

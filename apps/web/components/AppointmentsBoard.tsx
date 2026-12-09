@@ -37,7 +37,7 @@ export function AppointmentsBoard({ workspaceName, roleLabel, state, view }: Pro
         <a className="secondary-button" href="/agents/appointment">Ask Appointment agent</a>
       </header>
       {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see appointments.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your role cannot see the booking calendar.</span></section>}
+      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your role cannot see the booking calendar. <a href="/start">Choose another workspace</a></span></section>}
       {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Appointments unavailable</strong><span>Try again in a minute.</span></section>}
       {state === "ready" && view && <>
         <p className="answer-meta">From {view.reference_date} · {booked} booked · Shop hours {view.shop_hours}</p>

@@ -1236,7 +1236,7 @@ def test_people_data_is_owner_admin_only_self_service_scoped_and_leave_checked(m
 
     for statement in (
         "UPDATE employees SET annual_leave_days = 60",
-        "UPDATE employees SET membership_id = NULL",
+        "UPDATE employees SET name = 'Forged Name'",  # only membership_id is writable (0021)
         "INSERT INTO attendance (tenant_id, employee_id, work_date, status) SELECT tenant_id, id, "
         "DATE '2026-11-02', 'present' FROM employees LIMIT 1",
         "UPDATE leave_requests SET status = 'cancelled'",
@@ -1589,4 +1589,113 @@ def test_pay_page_links_claims_and_recording_are_safe_and_isolated(migrated_data
     ):
         with pytest.raises(DBAPIError):
             with tenant_transaction(engine, authority_a()) as connection:
+                connection.execute(text(statement))
+
+
+def test_signup_invites_and_member_changes_are_safe_and_isolated(migrated_database, monkeypatch):
+    from backend.app.authorization import AuthorizationDenied as Denied
+    from backend.app.inventory import database_inventory_reader as inventory_reader
+    from backend.app.workspaces import (
+        DatabaseMemberStore,
+        InviteInput,
+        WorkspaceDirectory,
+        WorkspaceName,
+        WorkspaceRejected,
+    )
+
+    monkeypatch.setenv("BIZPILOT_PUBLIC_APP_URL", "https://app.example")
+    engine = migrated_database
+    now = datetime.now(timezone.utc)
+    founder = VerifiedIdentity("https://identity.example", "signup-founder", now, now)
+    staff = VerifiedIdentity("https://identity.example", "signup-staff", now, now)
+    directory = WorkspaceDirectory(engine)
+    resolve = persistent_authority_resolver(engine)
+
+    # Signup: one workspace per login, replay-safe, starts empty with one location.
+    assert directory.list(founder) == []
+    assert directory.create(founder, "founder@shop.example", WorkspaceName(name="Shop"))[0] == "created"
+    outcome, tenant = directory.create(founder, "founder@shop.example", WorkspaceName(name="Second"))
+    assert outcome == "exists"
+    assert [(w.workspace_id, w.workspace_name, w.role.value) for w in directory.list(founder)] == [
+        (tenant, "Shop", "owner")]
+    assert directory.create(founder, "not an email", WorkspaceName(name="Shop"))[0] == "invalid"
+    owner = resolve(founder, str(tenant))
+    assert owner.role is MerchantRole.OWNER
+    with pytest.raises(Denied):
+        resolve(founder, str(TENANT_A))
+    assert inventory_reader(engine)(owner, limit=10, after=None, low_stock_only=False).items == []
+    with tenant_transaction(engine, owner) as connection:
+        assert connection.execute(text("SELECT code FROM locations")).scalars().all() == ["MAIN"]
+
+    # Invites: an owner invites, the invited email accepts once; other emails cannot.
+    members = DatabaseMemberStore(engine)
+    created = members.invite(owner, InviteInput(email="Staff@Shop.Example", role="viewer"), "corr")
+    token = created.invite_url.rsplit("/", 1)[1]
+    assert created.invite_url.startswith("https://app.example/join/")
+    with tenant_transaction(engine, owner) as connection:
+        stored = connection.execute(text("SELECT token_hash FROM workspace_invitations")).scalar_one()
+    assert token not in stored
+    with pytest.raises(WorkspaceRejected):
+        members.invite(owner, InviteInput(email="founder@shop.example", role="admin"), "corr")
+    assert directory.accept(staff, "someone@else.example", token).outcome == "wrong_email"
+    joined = directory.accept(staff, "staff@shop.example", token)
+    assert (joined.outcome, joined.workspace_id, joined.workspace_name) == ("accepted", tenant, "Shop")
+    assert directory.accept(staff, "staff@shop.example", token).outcome == "used"
+    assert directory.accept(staff, "staff@shop.example", "B" * 22).outcome == "not_found"
+    viewer = resolve(staff, str(tenant))
+    assert viewer.role is MerchantRole.VIEWER
+    with pytest.raises(Denied):
+        resolve(staff, str(TENANT_A))
+    with pytest.raises(Denied):
+        members.view(viewer)  # viewers cannot list members
+    view = members.view(owner)
+    assert [(m.email, m.role.value, m.is_you) for m in view.members] == [
+        ("founder@shop.example", "owner", True), ("staff@shop.example", "viewer", False)]
+    assert members.view(authority_a()).members[0].email is None  # tenant A sees only its own
+
+    # Expired invitations stop working.
+    late = members.invite(owner, InviteInput(email="late@shop.example", role="viewer"), "corr")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE workspace_invitations SET created_at = CURRENT_TIMESTAMP - INTERVAL '8 days', "
+                                "expires_at = CURRENT_TIMESTAMP - INTERVAL '1 day' WHERE email = 'late@shop.example'"))
+    late_staff = VerifiedIdentity("https://identity.example", "signup-late", now, now)
+    assert directory.accept(late_staff, "late@shop.example", late.invite_url.rsplit("/", 1)[1]).outcome == "expired"
+
+    # Role changes take effect on the next request; old authority stops working at once.
+    staff_id = next(m.membership_id for m in view.members if not m.is_you)
+    with pytest.raises(WorkspaceRejected, match="your own"):
+        members.change_role(owner, UUID(owner.membership_id), MerchantRole.VIEWER, "corr")
+    members.change_role(owner, staff_id, MerchantRole.OPERATIONS, "corr")
+    with tenant_transaction(engine, viewer) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM locations")).scalar_one() == 0
+    operations = resolve(staff, str(tenant))
+    assert (operations.role, operations.permission_version) == (MerchantRole.OPERATIONS, 2)
+
+    # Linking an employee record to a login, then revoking the member.
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO employees (id, tenant_id, employee_key, name, role_title, joined_on)
+            VALUES (gen_random_uuid(), :t, 'EMP-901', 'Signup Staff', 'Sales', DATE '2026-01-01')
+        """), {"t": tenant})
+    members.link_employee(owner, "EMP-901", staff_id, "corr")
+    assert next(m for m in members.view(owner).members if m.membership_id == staff_id).employee_key == "EMP-901"
+    with pytest.raises(WorkspaceRejected):
+        members.link_employee(owner, "EMP-901", MEMBERSHIP_A, "corr")  # not a member here
+    members.revoke_member(owner, staff_id, "corr")
+    with pytest.raises(Denied):
+        resolve(staff, str(tenant))
+    assert directory.list(staff) == []
+
+    # The runtime role cannot forge memberships, move them, or read signups.
+    for statement in (
+        "INSERT INTO memberships (id, tenant_id, identity_id, role) "
+        "SELECT gen_random_uuid(), tenant_id, identity_id, 'owner' FROM memberships LIMIT 1",
+        "UPDATE memberships SET identity_id = identity_id",
+        "UPDATE memberships SET tenant_id = tenant_id",
+        "UPDATE workspace_invitations SET role = 'owner'",
+        "SELECT * FROM workspace_signups",
+        "DELETE FROM memberships",
+    ):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(engine, owner) as connection:
                 connection.execute(text(statement))

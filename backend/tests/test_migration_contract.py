@@ -190,6 +190,20 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     public_invoice = pay.split("_PUBLIC_INVOICE = ", 1)[1].split("_SUBMIT_CLAIM = ", 1)[0]
     for private in ("customer", "phone", "display_name AS"):
         assert private not in public_invoice  # the public view never touches customer data
+    # Workspaces and invites: signups and joins only through definer functions; member
+    # changes limited to role/status/version columns; no runtime INSERT on memberships.
+    for table in ("workspace_signups", "workspace_invitations"):
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+    assert "ON workspace_signups TO bizpilot_runtime" not in sql
+    assert "GRANT UPDATE (status) ON workspace_invitations TO bizpilot_runtime" in sql
+    assert "GRANT UPDATE (role, status, permission_version, updated_at) ON memberships TO bizpilot_runtime" in sql
+    assert "GRANT UPDATE (membership_id) ON employees TO bizpilot_runtime" in sql
+    assert not re.search(r"GRANT [A-Z, ]*INSERT[A-Z, ]* ON memberships", sql)
+    for function in ("bizpilot_list_workspaces(text, text, timestamptz)",
+                     "bizpilot_create_workspace(text, text, text, text)",
+                     "bizpilot_accept_invitation(text, text, text, text)"):
+        assert f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC" in sql
+        assert f"GRANT EXECUTE ON FUNCTION {function} TO bizpilot_authenticator" in sql
     assert "GRANT DELETE" not in sql
 
 

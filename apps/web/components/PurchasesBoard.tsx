@@ -47,7 +47,7 @@ export function PurchasesBoard({ workspaceName, roleLabel, state, suppliers, dra
         <a className="secondary-button" href="/agents/procurement">Ask Procurement agent</a>
       </header>
       {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see purchases.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Purchase costs are visible to owners, admins and operations managers only.</span></section>}
+      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Purchase costs are visible to owners, admins and operations managers only. <a href="/start">Choose another workspace</a></span></section>}
       {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Purchases unavailable</strong><span>Try again in a minute.</span></section>}
       {state === "ready" && <>
         {notice && <p className="notice info" role="status">{notice}</p>}

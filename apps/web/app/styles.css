@@ -242,3 +242,5 @@ a.agent-card:hover { border-color: var(--green); transform: translateY(-2px); }
 .pay-footer { font-size: 0.85rem; color: #66716b; text-align: center; }
 .claim-list { display: grid; gap: 10px; }
 .claim-row { display: grid; gap: 6px; padding: 12px; border: 1px solid #e3e8e5; border-radius: 10px; }
+.start-page h2 { margin: 0; font-size: 1.15rem; }
+.workspace-switch { color: #cfe3d9; font-size: 13px; text-decoration: underline; }
