@@ -8,6 +8,7 @@ import { StateNotice } from "./ui/Notice";
 import { PageHeader } from "./ui/PageHeader";
 import { MetricCard } from "./ui/EmptyState";
 import { PaymentClaims } from "./PaymentClaims";
+import { InvoiceTable } from "./InvoiceTable";
 
 interface Props {
   workspaceName: string;
@@ -34,15 +35,6 @@ export function InvoicesBoard({ workspaceName, roleLabel, state, list, claims, c
         <MetricCard label="Still to collect" value={taka(due)} icon={CircleDollarSign} tone={due ? "warning" : "neutral"} />
         <MetricCard label="Unpaid invoices" value={rows.filter(row => row.outstanding_bdt > 0).length} icon={FileWarning} tone={due ? "warning" : "neutral"} />
       </section>}
-      {state === "ready" && <section className="panel purchase-section">
-        <div className="table-scroll"><table className="supplier-table">
-          <thead><tr><th>Invoice</th><th>Date</th><th>Customer</th><th>Total</th><th>Paid</th><th>Due</th></tr></thead>
-          <tbody>{rows.map(row => <tr key={row.order_key} className={row.outstanding_bdt ? "low" : ""}>
-            <td><a href={`/invoices/${encodeURIComponent(row.order_key)}`}>{row.invoice_number}</a></td>
-            <td>{row.order_date}</td><td>{row.customer_key}</td><td>{taka(row.total_bdt)}</td>
-            <td>{taka(row.received_bdt)}</td><td>{row.outstanding_bdt ? <span className="status low_stock">{taka(row.outstanding_bdt)}</span> : <span className="status in_stock">Paid</span>}</td>
-          </tr>)}</tbody>
-        </table></div>
-      </section>}
+      {state === "ready" && <InvoiceTable rows={rows} />}
   </AppShell>;
 }

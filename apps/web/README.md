@@ -36,8 +36,61 @@ npm run build
 npm run dev
 ```
 
-Open `http://localhost:3000/inventory`. The current page shows the secure
+Open `http://localhost:3000/` for the public landing page, or `/dashboard`
+after signing in. Without a configured session, app pages show the secure
 configuration state and disabled actions without synthetic merchant records.
+
+## Design system and UI conventions
+
+**Pages.** Signed-out visitors land on `/` (English or Bangla, `bp_lang`
+cookie). Signed-in members start on `/dashboard` (the "Today" view). Every app
+page renders inside `components/shell/AppShell.tsx`: sidebar (collapses to a
+rail), top bar, phone tab bar, "Ask BizPilot" drawer and the command palette.
+Add a page to `components/shell/nav.ts` once; the sidebar, drawer, tab bar and
+palette all read it.
+
+**Styles** live in `app/styles/`, imported in this order by `app/layout.tsx`:
+
+| File | Holds |
+| --- | --- |
+| `tokens.css` | colours (light and dark), type scale, radii, shadows, motion, layout sizes |
+| `base.css` | element defaults, focus ring, skip link, keyframes, reduced motion |
+| `shell.css` | app shell, sidebar, rail, drawer, top bar, tab bar |
+| `components.css` | buttons, notices, panels, metric cards, pills, tables, forms, chat, proposals |
+| `pages.css` | page-specific layouts (import, invoices, public pages) |
+| `dashboard.css`, `chat.css`, `command.css`, `landing.css` | the dashboard, chat and drawer, approvals and palette, landing page |
+
+Use tokens (`var(--brand)`, `var(--muted)`, `var(--radius)`), never raw colours
+in components. Theme (`bp_theme`) and sidebar (`bp_sidebar`) choices are
+cookies the server reads, so pages never flash. Preference cookie names must
+not contain "session", "auth" or "token" (an e2e test checks storage).
+
+**The CSP shapes the code.** `proxy.ts` sends a nonce-based policy that blocks
+inline `style=""` attributes. Size charts with SVG attributes
+(`width={…}`, `strokeDasharray`) or CSS classes, not inline styles. Fonts come
+from `next/font` and are self-hosted.
+
+**Building blocks** (`components/ui/`): `PageHeader`, `Notice` and
+`StateNotice` (signed-out / denied / unavailable), `EmptyState`, `MetricCard`,
+`CountUp`, `SortHeader`, `Skeletons`, `PublicFrame`, `useToast()` and
+`useUnsavedGuard(dirty)`. Chat pieces are in `components/chat/` and are shared by
+the chat pages and the drawer. Agent answers render through `RichText`, a safe
+Markdown subset parsed in `lib/richtext.ts` into React text nodes; never use
+`dangerouslySetInnerHTML`.
+
+**Rules for screens.** Every number shown comes from an API row (count, sum or
+label it, never estimate). Anything that changes data appears as a
+`ProposalCard` and waits for approval. Icons come from `lucide-react` with
+`aria-hidden="true"` next to visible text. Animations respect
+`prefers-reduced-motion`.
+
+**Keyboard.** Ctrl/⌘+K opens the command palette; `g` then a letter jumps
+(`g d` dashboard, `g a` approvals, `g c` assistant, `g i` inventory,
+`g n` invoices). Esc closes the palette, drawer and menus.
+
+**Checks.** `npm test` (pure helpers in `lib/*.test.ts`), `npm run typecheck`,
+and `npm run browser:security`, which builds and runs the unauthenticated
+security, landing and axe accessibility (WCAG 2.1 AA, light and dark) specs.
 
 ## Phase 1H staging and browser validation
 

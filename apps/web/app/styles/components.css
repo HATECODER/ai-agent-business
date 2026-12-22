@@ -270,3 +270,19 @@ a.agent-card:hover { border-color: var(--success-line); transform: translateY(-3
 .proposal-eyebrow { display: inline-flex; align-items: center; gap: 6px; }
 .skeleton-short { width: 120px; }
 .skeleton-block { height: 160px; border-radius: var(--radius); margin-top: 8px; }
+
+/* ---------- sortable headers, field errors, unsaved state ---------- */
+.sort-button {
+  display: inline-flex; align-items: center; gap: 5px; margin: -4px -6px; padding: 4px 6px; border: 0; border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; font-weight: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer;
+}
+.sort-button svg { opacity: .45; transition: opacity var(--fast) var(--ease); }
+.sort-button:hover { background: var(--surface-3); color: var(--ink); }
+.sort-button:hover svg, .sort-button.sorted svg { opacity: 1; }
+.sort-button.sorted { color: var(--brand-ink); }
+th.number .sort-button { flex-direction: row-reverse; }
+.field-error { display: block; margin-top: 4px; color: var(--danger); font-size: var(--text-xs); font-weight: 600; }
+input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+.form-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.unsaved-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--warning); font-size: var(--text-sm); font-weight: 650; }
+.unsaved-hint::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse-dot 1.6s ease-in-out infinite; }

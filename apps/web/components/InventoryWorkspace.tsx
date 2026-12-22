@@ -21,6 +21,14 @@ import { ProposalCard } from "./ProposalCard";
 import { EmptyState, MetricCard } from "./ui/EmptyState";
 import { Notice } from "./ui/Notice";
 import { PageHeader } from "./ui/PageHeader";
+import { SortHeader } from "./ui/SortHeader";
+import { nextSort, sortRows, type SortState } from "@/lib/table";
+
+type InventorySortKey = "product" | "variant" | "sku" | "location" | "quantity" | "threshold";
+const INVENTORY_SORT: Record<InventorySortKey, (item: InventoryItem) => string | number> = {
+  product: item => item.product_name, variant: item => item.variant_name, sku: item => item.sku,
+  location: item => item.location_name, quantity: item => item.quantity, threshold: item => item.low_stock_threshold,
+};
 
 type ConnectionState = "configuration" | "signed_out" | "denied" | "unavailable" | "ready";
 
@@ -84,6 +92,9 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
   const summary = useMemo(() => inventorySummary(items), [items]);
   const latestObservation = useMemo(() => latestInventoryObservation(items), [items]);
   const visibleItems = useMemo(() => filterInventory(items, query, lowStockOnly), [items, query, lowStockOnly]);
+  const [sort, setSort] = useState<SortState<InventorySortKey> | null>(null);
+  const sortedItems = useMemo(() => sort ? sortRows(visibleItems, INVENTORY_SORT[sort.key], sort.dir) : visibleItems, [visibleItems, sort]);
+  const sortBy = (key: InventorySortKey) => setSort(current => nextSort(current, key, key === "quantity" || key === "threshold"));
   const connectionReady = connectionState === "ready";
   const canImport = hasPermission(permissions, "inventory.import");
   const canApprove = hasPermission(permissions, "inventory.adjust");
@@ -165,8 +176,16 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
 
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Product</th><th>Variant</th><th>SKU</th><th>Location</th><th className="number">In stock</th><th className="number">Low-stock level</th><th>Status</th><th>Last updated</th></tr></thead>
-              <tbody>{visibleItems.map((item) => {
+              <thead><tr>
+                <SortHeader label="Product" column="product" sort={sort} onSort={sortBy} />
+                <SortHeader label="Variant" column="variant" sort={sort} onSort={sortBy} />
+                <SortHeader label="SKU" column="sku" sort={sort} onSort={sortBy} />
+                <SortHeader label="Location" column="location" sort={sort} onSort={sortBy} />
+                <SortHeader label="In stock" column="quantity" sort={sort} onSort={sortBy} numeric />
+                <SortHeader label="Low-stock level" column="threshold" sort={sort} onSort={sortBy} numeric />
+                <th>Status</th><th>Last updated</th>
+              </tr></thead>
+              <tbody>{sortedItems.map((item) => {
                 const status = inventoryStatus(item);
                 return <tr key={`${item.sku}:${item.location_code}`}><td><strong>{item.product_name}</strong></td><td>{item.variant_name}</td><td><code>{item.sku}</code></td><td>{item.location_name}</td><td className="number">{item.quantity}</td><td className="number">{item.low_stock_threshold}</td><td><span className={`status ${status}`}>{statusLabel[status]}</span></td><td>{formatObservedAt(item.observed_at)}</td></tr>;
               })}</tbody>

@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 
+import { isDirty } from "@/lib/table";
+import { useUnsavedGuard } from "./ui/useUnsavedGuard";
+
 import type { BusinessProfile, BusinessProfileInput, ProfileChannel, ProfileLanguage, ProfileTone } from "@/lib/agent-types";
 import { PROFILE_CHANNELS, PROFILE_TEXT_LIMITS } from "@/lib/agent-types";
 import type { PaymentSettings } from "@/lib/pay";
@@ -47,6 +50,9 @@ const TEXT_FIELDS: { key: TextField; label: string; hint: string; long?: boolean
 
 export function BusinessProfileForm({ workspaceName, roleLabel, state, profile, canEdit, payment, canEditPayment }: Props) {
   const [form, setForm] = useState<BusinessProfileInput>(profile ? { ...EMPTY, ...profile } : EMPTY);
+  const [saved, setSaved] = useState<BusinessProfileInput>(form);
+  const dirty = canEdit && isDirty(form, saved);
+  useUnsavedGuard(dirty);
   const [savedAt, setSavedAt] = useState(profile?.updated_at ?? null);
   const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -75,6 +81,7 @@ export function BusinessProfileForm({ workspaceName, roleLabel, state, profile, 
         return;
       }
       setForm({ ...EMPTY, ...payload.profile });
+      setSaved({ ...EMPTY, ...payload.profile });
       setSavedAt(payload.profile.updated_at);
       toast({ title: "Profile saved", description: "Your drafting agents use it from the next message." });
     } catch {
@@ -125,7 +132,8 @@ export function BusinessProfileForm({ workspaceName, roleLabel, state, profile, 
           {notice && <p className={`notice ${notice.tone}`} role="status">{notice.text}</p>}
           {canEdit && <div className="proposal-actions">
             <button type="submit" className="primary-button"><Save size={16} aria-hidden="true" />{saving ? "Saving…" : "Save profile"}</button>
-            {savedAt && <span className="answer-meta">Last saved {new Date(savedAt).toLocaleString("en-BD", { timeZone: "Asia/Dhaka" })}</span>}
+            {dirty && <span className="unsaved-hint" role="status">Unsaved changes</span>}
+            {!dirty && savedAt && <span className="answer-meta">Last saved {new Date(savedAt).toLocaleString("en-BD", { timeZone: "Asia/Dhaka" })}</span>}
           </div>}
         </fieldset>
       </form>}
