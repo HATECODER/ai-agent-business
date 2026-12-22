@@ -13,3 +13,17 @@ export const AGENT_ICONS: Record<string, LucideIcon> = {
 };
 
 export const agentIcon = (id: string): LucideIcon => AGENT_ICONS[id] ?? Bot;
+
+const NAMES: Record<string, string> = {
+  marketing: "Marketing", social_media: "Social Media", content: "Content", campaign: "Campaign", seo: "SEO", ads: "Ads",
+  task_manager: "Task Manager", workflow: "Workflow", employee_assistant: "Employee Assistant", inventory: "Inventory",
+  procurement: "Procurement", appointment: "Appointment", finance: "Finance", cashflow: "Cash Flow",
+  invoice_payment: "Invoice & Payment", hr: "HR", recruitment: "Recruitment", employee_performance: "Employee Performance",
+  assistant: "BizPilot Assistant", workflows: "Workflows",
+};
+
+/** Display name for an agent id ("inventory" → "Inventory Agent"). */
+export function agentLabel(id: string): string {
+  const name = NAMES[id] ?? id.replace(/_/gu, " ").replace(/\b\w/gu, letter => letter.toUpperCase());
+  return id === "assistant" ? name : `${name} Agent`;
+}

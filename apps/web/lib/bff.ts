@@ -813,3 +813,37 @@ export async function forwardPendingApprovals(): Promise<Response> {
     return Response.json({ detail: "Approvals unavailable." }, { status: 503, headers });
   }
 }
+
+export type ApprovalsLoad =
+  | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; proposals: AgentProposal[]; visible: boolean };
+
+/** Pending proposals for the Approvals page. A role that cannot list proposals still gets the page, with a note. */
+export async function loadApprovals(): Promise<ApprovalsLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration", workspaceName: "Merchant workspace" };
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration", workspaceName: config.workspaceName };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
+    const { token } = await auth0.getAccessToken();
+    const [workspaceResponse, proposalsResponse] = await Promise.all([
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch("/api/v1/proposals", token, ws.id),
+    ]);
+    if ([401, 403].includes(workspaceResponse.status)) return { state: "denied", workspaceName: ws.name };
+    if (!workspaceResponse.ok || (!proposalsResponse.ok && proposalsResponse.status !== 403)) return { state: "unavailable", workspaceName: ws.name };
+    const proposals = proposalsResponse.ok ? ((await proposalsResponse.json()) as { proposals: AgentProposal[] }).proposals : [];
+    return {
+      state: "ready",
+      workspaceName: ws.name,
+      workspace: (await workspaceResponse.json()) as WorkspaceSession,
+      proposals: proposals.filter(item => item.status === "pending"),
+      visible: proposalsResponse.ok,
+    };
+  } catch {
+    return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}

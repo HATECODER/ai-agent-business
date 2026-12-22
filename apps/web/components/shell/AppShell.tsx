@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, LogIn, LogOut, Menu, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Sparkles, Users, X, ArrowLeftRight, Store } from "lucide-react";
+import { ChevronDown, LogIn, LogOut, Menu, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, Sparkles, Users, X, ArrowLeftRight, Store } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -9,7 +9,9 @@ import { ROLE_LABELS, type Role } from "@/lib/workspaces";
 import { SIDEBAR_COOKIE, preferenceCookie, type Account } from "@/lib/ui-prefs";
 import { AskDrawer } from "../chat/AskDrawer";
 import { NAV_GROUPS, TAB_ITEMS, navItem, type Section } from "./nav";
+import { CommandPalette } from "./CommandPalette";
 import { ThemeToggle } from "./ThemeToggle";
+import { usePendingCount } from "./usePendingCount";
 
 interface Props {
   active?: Section;
@@ -34,7 +36,7 @@ function secureContext(): boolean {
   return typeof window !== "undefined" && window.location.protocol === "https:";
 }
 
-function NavLinks({ active, onNavigate }: { active?: Section; onNavigate?: () => void }) {
+function NavLinks({ active, onNavigate, pending }: { active?: Section; onNavigate?: () => void; pending: number | null }) {
   return <nav className="nav" aria-label="Main">
     {NAV_GROUPS.map(group => <div key={group.label} className="nav-group">
       <span className="nav-group-label">{group.label}</span>
@@ -45,6 +47,7 @@ function NavLinks({ active, onNavigate }: { active?: Section; onNavigate?: () =>
           className={`nav-link${current ? " active" : ""}`} aria-current={current ? "page" : undefined} title={item.label}>
           <Icon className="nav-icon" size={18} aria-hidden="true" />
           <span className="nav-label">{item.label}</span>
+          {item.id === "approvals" && pending !== null && pending > 0 && <span className="nav-badge"><span aria-hidden="true">{pending > 99 ? "99+" : pending}</span><span className="sr-only">({pending} waiting)</span></span>}
         </Link>;
       })}
     </div>)}
@@ -88,6 +91,8 @@ export function AppShell({ active, workspaceName, roleLabel, account, loading, c
   const [ask, setAsk] = useState(false);
   const askRef = useRef<HTMLButtonElement>(null);
   const canAsk = account === "signed_in" && active !== "copilot";
+  const pending = usePendingCount(account === "signed_in");
+  const [palette, setPalette] = useState(false);
   const pathname = usePathname();
   const current = navItem(active);
 
@@ -115,7 +120,7 @@ export function AppShell({ active, workspaceName, roleLabel, account, loading, c
         </a>
         <button type="button" className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setDrawer(false)}><X size={18} aria-hidden="true" /></button>
       </div>
-      <NavLinks active={active} onNavigate={() => setDrawer(false)} />
+      <NavLinks active={active} onNavigate={() => setDrawer(false)} pending={pending} />
       <div className="sidebar-footer">
         {account === "signed_in" && workspaceName && <div className="workspace-card">
           <span className="avatar" aria-hidden="true">{initials(workspaceName)}</span>
@@ -137,6 +142,9 @@ export function AppShell({ active, workspaceName, roleLabel, account, loading, c
           {current && <><current.icon size={16} aria-hidden="true" /><span>{current.label}</span></>}
         </div>
         <div className="topbar-actions">
+          <button type="button" className="palette-trigger" aria-haspopup="dialog" onClick={() => setPalette(true)}>
+            <Search size={15} aria-hidden="true" /><span>Search or jump to…</span><kbd aria-hidden="true">Ctrl K</kbd>
+          </button>
           {canAsk && <button ref={askRef} type="button" className="ask-button" aria-haspopup="dialog" aria-expanded={ask} onClick={() => setAsk(true)}><Sparkles size={16} aria-hidden="true" /><span>Ask BizPilot</span></button>}
           <ThemeToggle />
           {(loading || account === "signed_in") && <WorkspaceMenu workspaceName={workspaceName} roleLabel={roleLabel} loading={loading} />}
@@ -146,6 +154,7 @@ export function AppShell({ active, workspaceName, roleLabel, account, loading, c
       </header>
       <main className="main-content" id="main" tabIndex={-1}>{children}</main>
     </div>
+    <CommandPalette account={account} open={palette} setOpen={setPalette} />
     {canAsk && <AskDrawer open={ask} onClose={() => setAsk(false)} returnFocus={askRef} />}
 
     <nav className="tabbar" aria-label="Quick">

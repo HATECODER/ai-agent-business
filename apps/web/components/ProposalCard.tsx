@@ -149,6 +149,9 @@ function importResult(result: Record<string, unknown> | null): string {
   return `Imported: ${count("variants_created")} new SKUs, ${count("balances_created") + count("balances_updated")} stock rows set, ${count("movements")} stock movements recorded.`;
 }
 
+/** Fired on window after any approve/reject, so counters (the sidebar badge) refresh. */
+export const PROPOSAL_DECIDED = "bizpilot:proposal-decided";
+
 export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; canApprove: boolean }) {
   const [proposal, setProposal] = useState(initial);
   const [busy, setBusy] = useState(false);

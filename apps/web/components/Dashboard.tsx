@@ -99,7 +99,7 @@ export function Dashboard({ workspaceName, roleLabel, state, data, approvable, g
           hint={money ? `${money.unpaidCount} unpaid invoice${money.unpaidCount === 1 ? "" : "s"}` : "Not in your role"}>
           {money ? <CountUp value={money.outstanding} prefix="৳" /> : "—"}
         </Kpi>
-        <Kpi href="/agents" label="Waiting for you" icon={ClipboardCheck} tone={pending?.length ? "warning" : "brand"}
+        <Kpi href="/approvals" label="Waiting for you" icon={ClipboardCheck} tone={pending?.length ? "warning" : "brand"}
           hint={pending ? (pending.length ? "Approve or reject" : "All caught up") : "Not in your role"}>
           {pending ? <CountUp value={pending.length} /> : "—"}
         </Kpi>
@@ -120,7 +120,7 @@ export function Dashboard({ workspaceName, roleLabel, state, data, approvable, g
 
       <div className="dash-grid">
         <div className="dash-col">
-          <Card title="Needs your approval" icon={ShieldCheck} action={{ href: "/agents", label: "Open agents" }}>
+          <Card title="Needs your approval" icon={ShieldCheck} action={{ href: "/approvals", label: "All approvals" }}>
             <Unavailable section={data.proposals}>{proposals => {
               const top = pendingFirst(proposals);
               return top.length === 0
