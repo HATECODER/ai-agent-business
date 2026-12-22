@@ -32,7 +32,7 @@ export function StartWorkspace({ workspaces, activeId, chosen, email }: Props) {
   async function open(workspaceId: string) {
     setBusy(true); setError("");
     const result = await postJson("/api/bff/workspaces/select", { workspace_id: workspaceId });
-    if (result.ok) { window.location.assign("/agents"); return; }
+    if (result.ok) { window.location.assign("/dashboard"); return; }
     setError(result.detail); setBusy(false);
   }
 

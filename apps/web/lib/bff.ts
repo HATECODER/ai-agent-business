@@ -6,7 +6,8 @@ import { hasCompleteBffConfiguration, readBffConfig, type BffConfig } from "./bf
 import type { SessionData } from "@auth0/nextjs-auth0/types";
 import type { ClaimBody, PaymentClaim, PaymentSettings, PublicInvoice } from "./pay";
 import type { MembersView, Role, WorkspaceChoice } from "./workspaces";
-import type { AgentCard, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, InvoiceList, InvoiceView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
+import type { Section } from "./dashboard";
+import type { AgentCard, AgentProposal, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, InvoiceList, InvoiceView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
 
 export interface WorkspaceSession {
   workspace_id: string;
@@ -728,4 +729,62 @@ export function forwardMemberRevoke(membershipId: string): Promise<Response> {
 
 export function forwardEmployeeLogin(employeeKey: string, membershipId: string | null): Promise<Response> {
   return forwardJson(`/api/v1/employees/${encodeURIComponent(employeeKey)}/login`, { membership_id: membershipId }, "Members unavailable.", "PUT");
+}
+
+export interface DashboardData {
+  inventory: Section<InventoryItem[]>;
+  invoices: Section<InvoiceList>;
+  proposals: Section<AgentProposal[]>;
+  appointments: Section<AppointmentsView>;
+  drafts: Section<Draft[]>;
+  workflows: Section<WorkflowList>;
+}
+
+export type DashboardLoad =
+  | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; data: DashboardData };
+
+async function section<T>(request: Promise<Response>, read: (body: unknown) => T): Promise<Section<T>> {
+  try {
+    const response = await request;
+    if (response.status === 401 || response.status === 403) return { status: "denied" };
+    if (!response.ok) return { status: "unavailable" };
+    return { status: "ready", data: read(await response.json()) };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+/** Today's overview: each card loads on its own, so one slow or forbidden API never blanks the page. */
+export async function loadDashboard(): Promise<DashboardLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration", workspaceName: "Merchant workspace" };
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration", workspaceName: config.workspaceName };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
+    const { token } = await auth0.getAccessToken();
+    const get = (path: string) => apiFetch(path, token, ws.id);
+    const [workspaceResponse, inventory, invoices, proposals, appointments, drafts, workflows] = await Promise.all([
+      get("/api/v1/workspace"),
+      section(get("/api/v1/inventory?limit=100"), body => (body as ApiInventoryPage).items.map(merchantInventoryItem)),
+      section(get("/api/v1/invoices"), body => body as InvoiceList),
+      section(get("/api/v1/proposals"), body => (body as { proposals: AgentProposal[] }).proposals),
+      section(get("/api/v1/appointments?days=14"), body => body as AppointmentsView),
+      section(get("/api/v1/drafts"), body => (body as { drafts: Draft[] }).drafts),
+      section(get("/api/v1/workflows"), body => body as WorkflowList),
+    ]);
+    if ([401, 403].includes(workspaceResponse.status)) return { state: "denied", workspaceName: ws.name };
+    if (!workspaceResponse.ok) return { state: "unavailable", workspaceName: ws.name };
+    return {
+      state: "ready",
+      workspaceName: ws.name,
+      workspace: (await workspaceResponse.json()) as WorkspaceSession,
+      data: { inventory, invoices, proposals, appointments, drafts, workflows },
+    };
+  } catch {
+    return { state: "unavailable", workspaceName: config.workspaceName };
+  }
 }

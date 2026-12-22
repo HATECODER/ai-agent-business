@@ -11,6 +11,7 @@ import "./styles/base.css";
 import "./styles/shell.css";
 import "./styles/components.css";
 import "./styles/pages.css";
+import "./styles/dashboard.css";
 
 // Fonts are downloaded at build time and served from this site, so the CSP keeps font-src 'self'.
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });

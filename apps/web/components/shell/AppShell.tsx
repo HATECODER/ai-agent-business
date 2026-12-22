@@ -106,7 +106,7 @@ export function AppShell({ active, workspaceName, roleLabel, account, loading, c
     <a className="skip-link" href="#main">Skip to content</a>
     <aside className="sidebar" id="app-sidebar">
       <div className="sidebar-top">
-        <a className="brand" href="/agents">
+        <a className="brand" href="/dashboard">
           <span className="brand-mark" aria-hidden="true">B</span><span className="brand-name">BizPilot</span>
         </a>
         <button type="button" className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setDrawer(false)}><X size={18} aria-hidden="true" /></button>

@@ -1,10 +1,10 @@
 import {
-  Bot, CalendarDays, FileText, Package, Receipt, ShoppingCart, Sparkles, Store, Users, Workflow,
+  Bot, CalendarDays, FileText, LayoutDashboard, Package, Receipt, ShoppingCart, Sparkles, Store, Users, Workflow,
   type LucideIcon,
 } from "lucide-react";
 
 export type Section =
-  | "inventory" | "agents" | "drafts" | "workflows" | "purchases" | "invoices"
+  | "dashboard" | "inventory" | "agents" | "drafts" | "workflows" | "purchases" | "invoices"
   | "appointments" | "profile" | "copilot" | "members";
 
 export interface NavItem { id: Section; href: string; label: string; icon: LucideIcon; }
@@ -13,6 +13,7 @@ export interface NavGroup { label: string; items: NavItem[]; }
 /** One source for the sidebar, the phone drawer and the phone tab bar. */
 export const NAV_GROUPS: NavGroup[] = [
   { label: "Overview", items: [
+    { id: "dashboard", href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "copilot", href: "/copilot", label: "Assistant", icon: Sparkles },
   ] },
   { label: "AI team", items: [
@@ -35,7 +36,7 @@ export const NAV_GROUPS: NavGroup[] = [
 const ALL = NAV_GROUPS.flatMap(group => group.items);
 
 /** The four most used pages on a phone; everything else is under "More". */
-export const TAB_ITEMS: NavItem[] = (["copilot", "agents", "inventory", "invoices"] as Section[])
+export const TAB_ITEMS: NavItem[] = (["dashboard", "copilot", "agents", "inventory"] as Section[])
   .map(id => ALL.find(item => item.id === id) as NavItem);
 
 export function navItem(id: Section | undefined): NavItem | undefined {

@@ -13,7 +13,7 @@ export function JoinInvite({ token, email }: { token: string; email: string }) {
       const response = await fetch("/api/bff/invitations/accept", {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }),
       });
-      if (response.ok) { window.location.assign("/agents"); return; }
+      if (response.ok) { window.location.assign("/dashboard"); return; }
       const payload = (await response.json()) as { detail?: unknown };
       setError(typeof payload.detail === "string" ? payload.detail : "This invitation could not be accepted.");
     } catch {

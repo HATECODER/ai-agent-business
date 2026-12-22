@@ -20,6 +20,8 @@ interface Props {
   conversations: ConversationSummary[];
   /** Assistant mode: chat with the router, name the agent that answered each turn. */
   assistant?: { agentNames: Record<string, string> };
+  /** A question to place in the message box (from a dashboard suggestion); the user still presses Send. */
+  initialMessage?: string;
 }
 
 interface Exchange { question: string; reply?: AgentReply; error?: string; }
@@ -49,9 +51,9 @@ function exchangesFrom(detail: ConversationDetail): Exchange[] {
   return items;
 }
 
-export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, conversations, assistant }: Props) {
+export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, conversations, assistant, initialMessage }: Props) {
   const chatPath = assistant ? "/api/bff/assistant/chat" : `/api/bff/agents/${agent?.id ?? ""}/chat`;
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(initialMessage ?? "");
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [loading, setLoading] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);

@@ -8,7 +8,9 @@ export const metadata: Metadata = { title: "Assistant · BizPilot" };
 export const dynamic = "force-dynamic";
 
 /** The BizPilot Assistant: one chat box that hands each question to the right agent. */
-export default async function AssistantPage() {
+export default async function AssistantPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
+  const { q } = await searchParams;
+  const initialMessage = typeof q === "string" ? q.slice(0, 500) : undefined;
   const result = await loadAgentsWorkspace();
   const ready = result.state === "ready";
   const open = ready ? result.agents.filter(agent => agent.available) : [];
@@ -27,6 +29,7 @@ export default async function AssistantPage() {
     agent={assistant}
     conversations={conversations}
     approvable={ready ? approvableActions(result.workspace.permissions) : []}
+    initialMessage={ready ? initialMessage : undefined}
     assistant={{ agentNames: Object.fromEntries(open.map(agent => [agent.id, agent.name_en])) }}
   />;
 }
