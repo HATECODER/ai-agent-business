@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import { InventoryWorkspace } from "@/components/InventoryWorkspace";
 import { loadInventoryWorkspace } from "@/lib/bff";
 import { csvImportEnabled } from "@/lib/inventory";
+
+export const metadata: Metadata = { title: "Inventory · BizPilot" };
 
 export const dynamic = "force-dynamic";
 

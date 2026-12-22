@@ -1,6 +1,12 @@
 import type { AppointmentRow, AppointmentsView } from "@/lib/agent-types";
 import { bdt } from "@/lib/agent-types";
-import { AppSidebar } from "./AppSidebar";
+import { Bot, CalendarCheck, CalendarDays, Clock } from "lucide-react";
+
+import { accountFor } from "@/lib/ui-prefs";
+import { AppShell } from "./shell/AppShell";
+import { StateNotice } from "./ui/Notice";
+import { PageHeader } from "./ui/PageHeader";
+import { EmptyState, MetricCard } from "./ui/EmptyState";
 
 interface Props {
   workspaceName: string;
@@ -25,48 +31,42 @@ function byDay(rows: AppointmentRow[]): [string, AppointmentRow[]][] {
 export function AppointmentsBoard({ workspaceName, roleLabel, state, view }: Props) {
   const rows = view?.appointments ?? [];
   const booked = rows.filter(row => row.status === "booked").length;
-  return <div className="app-shell">
-    <AppSidebar active="appointments" workspaceName={workspaceName} roleLabel={roleLabel} />
-    <main className="main-content">
-      <header className="page-header">
-        <div>
-          <span className="eyebrow">Bookings</span>
-          <h1>Appointments</h1>
-          <p>The next 14 days of customer appointments. Bookings, moves and cancellations happen only when you approve the Appointment agent&apos;s proposal. BizPilot never messages customers: reminders are drafts you send yourself.</p>
-        </div>
-        <a className="secondary-button" href="/agents/appointment">Ask Appointment agent</a>
-      </header>
-      {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see appointments.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your role cannot see the booking calendar. <a href="/start">Choose another workspace</a></span></section>}
-      {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Appointments unavailable</strong><span>Try again in a minute.</span></section>}
+  return <AppShell active="appointments" workspaceName={workspaceName} roleLabel={roleLabel} account={accountFor(state)}>
+      <PageHeader icon={CalendarDays} eyebrow="Bookings" title="Appointments"
+        description="The next 14 days of customer appointments. Bookings, moves and cancellations happen only when you approve the Appointment agent's proposal. BizPilot never messages customers: reminders are drafts you send yourself."
+        actions={<a className="secondary-button" href="/agents/appointment"><Bot size={16} aria-hidden="true" />Ask Appointment agent</a>} />
+      <StateNotice state={state} subject="appointments" title="Appointments" denied="Your role cannot see the booking calendar." />
       {state === "ready" && view && <>
-        <p className="answer-meta">From {view.reference_date} · {booked} booked · Shop hours {view.shop_hours}</p>
+        <section className="metric-grid" aria-label="Appointment summary">
+          <MetricCard label="Booked" value={booked} icon={CalendarCheck} tone="brand" hint={`From ${view.reference_date}`} />
+          <MetricCard label="Services" value={view.services.length} icon={CalendarDays} />
+          <MetricCard label="Shop hours" value={<span className="metric-small">{view.shop_hours}</span>} icon={Clock} />
+        </section>
         <section className="panel purchase-section">
           <h2>Calendar</h2>
-          {rows.length === 0 && <p>No appointments in the next 14 days. Ask the Appointment agent: “Kalke bikel 4tay bridal fitting book koro”.</p>}
+          {rows.length === 0 && <EmptyState icon={CalendarDays} title="No appointments in the next 14 days">Ask the Appointment agent: “Kalke bikel 4tay bridal fitting book koro”.</EmptyState>}
           {byDay(rows).map(([day, items]) => <div key={day} className="supplier-block">
             <h3>{items[0].weekday}, {day}</h3>
-            <table className="supplier-table">
+            <div className="table-scroll"><table className="supplier-table">
               <thead><tr><th>Time</th><th>Service</th><th>Customer</th><th>Status</th><th>Key</th></tr></thead>
               <tbody>{items.map(row => <tr key={row.appointment_key} className={row.status === "booked" ? "" : "muted"}>
                 <td>{row.time}–{row.end_time}</td><td>{row.service}</td>
                 <td>{row.customer}{row.customer_key ? ` (${row.customer_key})` : ""}</td>
                 <td>{STATUS_LABELS[row.status]}</td><td>{row.appointment_key}</td>
               </tr>)}</tbody>
-            </table>
+            </table></div>
           </div>)}
         </section>
         <section className="panel purchase-section">
           <h2>Services</h2>
-          <table className="supplier-table">
+          <div className="table-scroll"><table className="supplier-table">
             <thead><tr><th>Key</th><th>Service</th><th>Duration</th><th>Price</th></tr></thead>
             <tbody>{view.services.map(service => <tr key={service.service_key}>
               <td>{service.service_key}</td><td>{service.name}</td><td>{service.duration_minutes} min</td>
               <td>{service.price_minor ? bdt(service.price_minor) : "Free"}</td>
             </tr>)}</tbody>
-          </table>
+          </table></div>
         </section>
       </>}
-    </main>
-  </div>;
+  </AppShell>;
 }

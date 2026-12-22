@@ -1,8 +1,11 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { InvoiceSheet } from "@/components/InvoiceSheet";
 import { ORDER_KEY_PATTERN } from "@/lib/agent-types";
 import { loadInvoicesWorkspace } from "@/lib/bff";
+
+export const metadata: Metadata = { title: "Invoice · BizPilot" };
 
 export const dynamic = "force-dynamic";
 

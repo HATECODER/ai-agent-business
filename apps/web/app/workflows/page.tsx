@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import { WorkflowsBoard } from "@/components/WorkflowsBoard";
 import { approvableActions } from "@/lib/agent-types";
 import { loadWorkflowsWorkspace } from "@/lib/bff";
+
+export const metadata: Metadata = { title: "Workflows · BizPilot" };
 
 export const dynamic = "force-dynamic";
 

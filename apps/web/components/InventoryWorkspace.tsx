@@ -13,8 +13,14 @@ import {
   type InventoryStatus,
 } from "@/lib/inventory";
 import type { AgentProposal } from "@/lib/agent-types";
-import { AppSidebar } from "./AppSidebar";
+import { AlertTriangle, Boxes, Download, PackageSearch, PackageX, Package } from "lucide-react";
+
+import { accountFor } from "@/lib/ui-prefs";
+import { AppShell } from "./shell/AppShell";
 import { ProposalCard } from "./ProposalCard";
+import { EmptyState, MetricCard } from "./ui/EmptyState";
+import { Notice } from "./ui/Notice";
+import { PageHeader } from "./ui/PageHeader";
 
 type ConnectionState = "configuration" | "signed_out" | "denied" | "unavailable" | "ready";
 
@@ -130,18 +136,12 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
   }
 
   return (
-    <div className="app-shell">
-      <AppSidebar active="inventory" workspaceName={workspaceName} roleLabel={roleLabel} />
+    <AppShell active="inventory" workspaceName={workspaceName} roleLabel={roleLabel} account={accountFor(connectionState)}>
+        <PageHeader icon={Package} eyebrow="Operations" title="Inventory"
+          description="See stock by product, variant, and location without database IDs."
+          actions={<a className="secondary-button" href="/inventory-import-template.csv" download><Download size={16} aria-hidden="true" />Download CSV template</a>} />
 
-      <main className="main-content">
-        <header className="page-header">
-          <div><span className="eyebrow">Operations</span><h1>Inventory</h1><p>See stock by product, variant, and location without database IDs.</p></div>
-          <a className="secondary-button" href="/inventory-import-template.csv" download>Download CSV template</a>
-          {connectionState === "signed_out" && <a className="primary-button" href="/auth/login">Sign in</a>}
-          {connectionReady && <a className="secondary-button" href="/auth/logout">Sign out</a>}
-        </header>
-
-        {!connectionReady && <section className="notice warning" role="status"><strong>Secure merchant session required</strong><span>{connectionMessages[connectionState]}</span></section>}
+        {!connectionReady && <Notice tone="warning" title="Secure merchant session required" role="status">{connectionMessages[connectionState]}</Notice>}
 
         <section className="source-banner" aria-label="Inventory source information">
           <div><span className="source-dot" aria-hidden="true" /><strong>CSV snapshot</strong></div>
@@ -149,9 +149,9 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
         </section>
 
         <section className="metric-grid" aria-label="Inventory summary">
-          <article className="metric-card"><span>Variants</span><strong>{summary.total}</strong></article>
-          <article className="metric-card"><span>Low stock</span><strong>{summary.lowStock}</strong></article>
-          <article className="metric-card"><span>Out of stock</span><strong>{summary.outOfStock}</strong></article>
+          <MetricCard label="Variants" value={summary.total} icon={Boxes} tone="brand" />
+          <MetricCard label="Low stock" value={summary.lowStock} icon={AlertTriangle} tone={summary.lowStock ? "warning" : "neutral"} />
+          <MetricCard label="Out of stock" value={summary.outOfStock} icon={PackageX} tone={summary.outOfStock ? "danger" : "neutral"} />
         </section>
 
         <section className="panel">
@@ -171,13 +171,13 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
                 return <tr key={`${item.sku}:${item.location_code}`}><td><strong>{item.product_name}</strong></td><td>{item.variant_name}</td><td><code>{item.sku}</code></td><td>{item.location_name}</td><td className="number">{item.quantity}</td><td className="number">{item.low_stock_threshold}</td><td><span className={`status ${status}`}>{statusLabel[status]}</span></td><td>{formatObservedAt(item.observed_at)}</td></tr>;
               })}</tbody>
             </table>
-            {visibleItems.length === 0 && <div className="empty-state"><span className="empty-icon" aria-hidden="true">□</span><h3>{items.length ? "No matching stock" : "No inventory loaded"}</h3><p>{items.length ? "Try a different search or remove the filter." : connectionReady ? "This workspace has no inventory rows." : "Sign in to load this workspace."}</p></div>}
+            {visibleItems.length === 0 && <EmptyState icon={PackageSearch} title={items.length ? "No matching stock" : "No inventory loaded"}>{items.length ? "Try a different search or remove the filter." : connectionReady ? "This workspace has no inventory rows." : "Sign in to load this workspace."}</EmptyState>}
           </div>
         </section>
 
         <section className="import-panel">
           <div><span className="eyebrow">Bulk update</span><h2>Import inventory from CSV</h2><p>Download the template, add up to 10,000 rows, then preview every change and error.</p></div>
-          {!previewAvailable && <div className="notice info" role="status"><strong>Live CSV preview is not enabled</strong><span>An administrator can switch on CSV import for this workspace (BIZPILOT_IMPORT_MODE).</span></div>}
+          {!previewAvailable && <Notice tone="info" title="Live CSV preview is not enabled" role="status">An administrator can switch on CSV import for this workspace (BIZPILOT_IMPORT_MODE).</Notice>}
           <ol className="steps" aria-label="CSV import steps">
             <li><span>1</span><strong>Prepare</strong><small>UTF-8 CSV · 5 MB maximum</small></li>
             <li><span>2</span><strong>Preview</strong><small>New, changed, conflict, and error rows</small></li>
@@ -187,7 +187,7 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
             <label className="file-field"><span>CSV file</span><input type="file" name="file" accept=".csv,text/csv,application/csv" disabled={!previewAvailable || !canImport || !connectionReady || previewing} onChange={(event) => { setSelectedFile(event.target.files?.[0] ?? null); setPreview(null); setApplyProposal(null); setPreviewError(""); }} /></label>
             <button className="primary-button" type="submit" disabled={!previewAvailable || !selectedFile || !canImport || !connectionReady || previewing}>{!previewAvailable ? "Preview unavailable" : !connectionReady ? "Sign in to preview" : !canImport ? "Preview not allowed for your role" : previewing ? "Checking CSV…" : "Preview CSV"}</button>
           </form>
-          {previewError && <div className="notice error" role="alert"><strong>Preview failed</strong><span>{previewError}</span></div>}
+          {previewError && <Notice tone="error" title="Preview failed">{previewError}</Notice>}
           {preview && <section className="preview-summary" aria-live="polite">
             <div><strong>{PREVIEW_STATUS[preview.status] ?? "Preview ready"}</strong><span>{preview.filename}</span></div>
             <dl><div><dt>Total</dt><dd>{preview.counts.total}</dd></div><div><dt>New</dt><dd>{preview.counts.new}</dd></div><div><dt>Changes</dt><dd>{preview.counts.changes}</dd></div><div><dt>Conflicts</dt><dd>{preview.counts.conflicts}</dd></div><div><dt>Errors</dt><dd>{preview.counts.errors}</dd></div></dl>
@@ -200,7 +200,6 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
           {applyProposal && <ProposalCard initial={applyProposal} canApprove={canApprove} />}
           <p className="helper-text">Existing items get the file's quantity and low-stock threshold, and new SKUs are added. Names and prices of existing items are never changed by import.</p>
         </section>
-      </main>
-    </div>
+    </AppShell>
   );
 }

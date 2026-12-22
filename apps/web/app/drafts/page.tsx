@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { DraftsLibrary } from "@/components/DraftsLibrary";
 import { loadDraftsWorkspace } from "@/lib/bff";
+
+export const metadata: Metadata = { title: "Drafts · BizPilot" };
 
 export const dynamic = "force-dynamic";
 

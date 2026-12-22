@@ -4,8 +4,12 @@ import { FormEvent, useState } from "react";
 
 import type { AgentCard, AgentProposal, AgentReply, ChatTurn, ConversationDetail, ConversationSummary, ProposalAction } from "@/lib/agent-types";
 import { MAX_HISTORY_TURNS, MAX_MESSAGE_CHARS, STATUS_LABELS } from "@/lib/agent-types";
-import { AppSidebar } from "./AppSidebar";
+import { Bot, MessageSquarePlus, Sparkles } from "lucide-react";
+
+import { AppShell } from "./shell/AppShell";
 import { ProposalCard } from "./ProposalCard";
+import { Notice } from "./ui/Notice";
+import { PageHeader } from "./ui/PageHeader";
 
 interface Props {
   workspaceName: string;
@@ -105,22 +109,16 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, 
     } finally { setLoading(false); }
   }
 
-  return <div className="app-shell">
-    <AppSidebar active={assistant ? "copilot" : "agents"} workspaceName={workspaceName} roleLabel={roleLabel} />
-    <main className="main-content">
-      <header className="page-header">
-        <div>
-          {!assistant && <a className="back-link" href="/agents">← All agents</a>}
-          <span className="eyebrow">{agent ? STATUS_LABELS[agent.status] : "AI agent"}</span>
-          <h1>{agent?.name_en ?? "Agent"} <span className="bn">{agent?.name_bn}</span></h1>
-          <p>{agent?.description ?? "Sign in to open this agent."}</p>
-        </div>
-      </header>
-      {!ready && <section className="notice warning"><strong>Secure merchant session required</strong><span>Sign in and load the workspace before chatting. <a href="/auth/login">Sign in</a></span></section>}
-      {agent && !agent.available && <section className="notice warning"><strong>Not available</strong><span>{agent.status === "planned" ? `Coming soon. Needs: ${agent.data_needed}` : "Your role cannot use this agent."}</span></section>}
+  return <AppShell active={assistant ? "copilot" : "agents"} workspaceName={workspaceName} roleLabel={roleLabel} account={ready ? "signed_in" : "signed_out"}>
+      <PageHeader icon={assistant ? Sparkles : Bot} eyebrow={agent ? STATUS_LABELS[agent.status] : "AI agent"}
+        back={assistant ? undefined : { href: "/agents", label: "All agents" }}
+        title={<>{agent?.name_en ?? "Agent"} <span className="bn">{agent?.name_bn}</span></>}
+        description={agent?.description ?? "Sign in to open this agent."} />
+      {!ready && <Notice tone="warning" title="Secure merchant session required">Sign in and load the workspace before chatting. <a href="/auth/login">Sign in</a></Notice>}
+      {ready && agent && !agent.available && <Notice tone="warning" title="Not available">{agent.status === "planned" ? `Coming soon. Needs: ${agent.data_needed}` : "Your role cannot use this agent."}</Notice>}
       <div className="chat-layout">
       <aside className="chat-history panel" aria-label="Recent chats">
-        <button type="button" className="secondary-button" onClick={newChat} disabled={loading}>+ New chat</button>
+        <button type="button" className="secondary-button" onClick={newChat} disabled={loading}><MessageSquarePlus size={16} aria-hidden="true" />New chat</button>
         <span className="eyebrow">Recent chats</span>
         {recent.length === 0 && <p className="muted-small">Your saved chats {assistant ? "with the Assistant" : "with this agent"} appear here.</p>}
         <ul>{recent.map(item => <li key={item.id}><button type="button" className={item.id === conversationId ? "active" : ""} onClick={() => openConversation(item.id)}>{item.title}</button></li>)}</ul>
@@ -129,6 +127,7 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, 
       <section className="chat-panel panel">
         <div className="chat-thread" aria-live="polite">
           {exchanges.length === 0 && <div className="empty-state">
+            <span className="empty-icon" aria-hidden="true">{assistant ? <Sparkles size={22} /> : <Bot size={22} />}</span>
             <h3>Ask in English, বাংলা or Banglish</h3>
             <p>Numbers come from your data. Anything that changes data waits for your approval.</p>
             {agent && <div className="prompt-list">{agent.examples.map(example => <button key={example} type="button" onClick={() => setMessage(example)}>{example}</button>)}</div>}
@@ -156,6 +155,5 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, 
         </form>
       </section>
       </div>
-    </main>
-  </div>;
+  </AppShell>;
 }

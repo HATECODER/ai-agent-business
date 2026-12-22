@@ -5,7 +5,13 @@ import { useState } from "react";
 import type { BusinessProfile, BusinessProfileInput, ProfileChannel, ProfileLanguage, ProfileTone } from "@/lib/agent-types";
 import { PROFILE_CHANNELS, PROFILE_TEXT_LIMITS } from "@/lib/agent-types";
 import type { PaymentSettings } from "@/lib/pay";
-import { AppSidebar } from "./AppSidebar";
+import { Save, Store } from "lucide-react";
+
+import { accountFor } from "@/lib/ui-prefs";
+import { AppShell } from "./shell/AppShell";
+import { StateNotice } from "./ui/Notice";
+import { PageHeader } from "./ui/PageHeader";
+import { useToast } from "./ui/Toast";
 import { PaymentSettingsForm } from "./PaymentSettingsForm";
 
 interface Props {
@@ -44,6 +50,7 @@ export function BusinessProfileForm({ workspaceName, roleLabel, state, profile, 
   const [savedAt, setSavedAt] = useState(profile?.updated_at ?? null);
   const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const toast = useToast();
 
   function set<K extends keyof BusinessProfileInput>(key: K, value: BusinessProfileInput[K]) {
     setForm(current => ({ ...current, [key]: value }));
@@ -69,7 +76,7 @@ export function BusinessProfileForm({ workspaceName, roleLabel, state, profile, 
       }
       setForm({ ...EMPTY, ...payload.profile });
       setSavedAt(payload.profile.updated_at);
-      setNotice({ tone: "info", text: "Saved. Your drafting agents will use this from the next message." });
+      toast({ title: "Profile saved", description: "Your drafting agents use it from the next message." });
     } catch {
       setNotice({ tone: "error", text: "Save failed. Try again in a minute." });
     } finally {
@@ -77,19 +84,10 @@ export function BusinessProfileForm({ workspaceName, roleLabel, state, profile, 
     }
   }
 
-  return <div className="app-shell">
-    <AppSidebar active="profile" workspaceName={workspaceName} roleLabel={roleLabel} />
-    <main className="main-content">
-      <header className="page-header">
-        <div>
-          <span className="eyebrow">Brand voice</span>
-          <h1>Business profile</h1>
-          <p>Tell your agents who you are once. Social Media, Content, Campaign, SEO, Ads, Marketing and Invoice agents use these facts in every draft, so you stop retyping your shop name, delivery charges and payment options.</p>
-        </div>
-      </header>
-      {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see your profile.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your role cannot view the business profile. <a href="/start">Choose another workspace</a></span></section>}
-      {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Profile unavailable</strong><span>Try again in a minute.</span></section>}
+  return <AppShell active="profile" workspaceName={workspaceName} roleLabel={roleLabel} account={accountFor(state)}>
+      <PageHeader icon={Store} eyebrow="Brand voice" title="Business profile"
+        description="Tell your agents who you are once. Social Media, Content, Campaign, SEO, Ads, Marketing and Invoice agents use these facts in every draft, so you stop retyping your shop name, delivery charges and payment options." />
+      <StateNotice state={state} subject="your profile" title="Profile" denied="Your role cannot view the business profile." />
       {state === "ready" && <form className="panel profile-form" onSubmit={save}>
         {!canEdit && <p className="notice info">Only the owner or an admin can change the profile. You can view it.</p>}
         <fieldset disabled={!canEdit || saving}>
@@ -126,12 +124,11 @@ export function BusinessProfileForm({ workspaceName, roleLabel, state, profile, 
           </div>
           {notice && <p className={`notice ${notice.tone}`} role="status">{notice.text}</p>}
           {canEdit && <div className="proposal-actions">
-            <button type="submit" className="primary-button">{saving ? "Saving…" : "Save profile"}</button>
+            <button type="submit" className="primary-button"><Save size={16} aria-hidden="true" />{saving ? "Saving…" : "Save profile"}</button>
             {savedAt && <span className="answer-meta">Last saved {new Date(savedAt).toLocaleString("en-BD", { timeZone: "Asia/Dhaka" })}</span>}
           </div>}
         </fieldset>
       </form>}
       {state === "ready" && payment && <PaymentSettingsForm initial={payment} canEdit={Boolean(canEditPayment)} />}
-    </main>
-  </div>;
+  </AppShell>;
 }

@@ -5,7 +5,13 @@ import { FormEvent, useState } from "react";
 import { whatsappUrl } from "@/lib/pay";
 import { ROLE_LABELS, assignableRoles, type MembersView, type Role } from "@/lib/workspaces";
 
-import { AppSidebar } from "./AppSidebar";
+import { Link2, MessageCircle, UserPlus, Users, Copy } from "lucide-react";
+
+import { accountFor } from "@/lib/ui-prefs";
+import { AppShell } from "./shell/AppShell";
+import { StateNotice } from "./ui/Notice";
+import { PageHeader } from "./ui/PageHeader";
+import { useToast } from "./ui/Toast";
 
 interface Props {
   workspaceName: string;
@@ -39,6 +45,7 @@ export function MembersBoard({ workspaceName, roleLabel, state, view }: Props) {
   const [link, setLink] = useState<{ url: string; email: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string } | null>(null);
+  const toast = useToast();
 
   async function act(work: () => Promise<{ ok: boolean; payload: Record<string, unknown> }>, done: string) {
     setBusy(true); setNotice(null);
@@ -61,17 +68,10 @@ export function MembersBoard({ workspaceName, roleLabel, state, view }: Props) {
 
   const message = link ? `You are invited to ${workspaceName} on BizPilot. Sign in with ${link.email} and open: ${link.url}` : "";
 
-  return <div className="app-shell">
-    <AppSidebar active="members" workspaceName={workspaceName} roleLabel={roleLabel} />
-    <main className="main-content">
-      <header className="page-header"><div>
-        <span className="eyebrow">Team</span>
-        <h1>Members</h1>
-        <p>Invite staff with their own login and choose what each person can do. Role changes and removals apply on their next click.</p>
-      </div></header>
-      {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see members.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Only owners and admins can see members. <a href="/start">Choose another workspace</a></span></section>}
-      {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Members unavailable</strong><span>Try again in a minute.</span></section>}
+  return <AppShell active="members" workspaceName={workspaceName} roleLabel={roleLabel} account={accountFor(state)}>
+      <PageHeader icon={Users} eyebrow="Team" title="Members"
+        description="Invite staff with their own login and choose what each person can do. Role changes and removals apply on their next click." />
+      <StateNotice state={state} subject="members" title="Members" denied="Only owners and admins can see members." />
       {notice && <p className={`notice ${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.text}</p>}
       {state === "ready" && view && <>
         <section className="panel profile-form" aria-label="Members">
@@ -94,7 +94,7 @@ export function MembersBoard({ workspaceName, roleLabel, state, view }: Props) {
                   {view.employees.map(employee => <option key={employee.employee_key} value={employee.employee_key}>{employee.name} ({employee.employee_key})</option>)}
                 </select></label>}
                 {!view.can_link_employees && member.employee_name && <span>Employee: {member.employee_name}</span>}
-                {editable && <button type="button" className="secondary-button" disabled={busy} onClick={() => {
+                {editable && <button type="button" className="danger-button" disabled={busy} onClick={() => {
                   if (window.confirm(`Remove ${member.email ?? "this member"}? They lose access immediately.`)) void reload(() => send(`/api/bff/members/${member.membership_id}/revoke`, "POST"), "Member removed.");
                 }}>Remove</button>}
               </li>;
@@ -102,18 +102,18 @@ export function MembersBoard({ workspaceName, roleLabel, state, view }: Props) {
           </ul>
         </section>
         {view.can_invite && <form className="panel profile-form" onSubmit={invite} aria-label="Invite a member">
-          <h2>Invite someone</h2>
+          <h2><UserPlus size={18} aria-hidden="true" className="heading-icon" /> Invite someone</h2>
           <p className="answer-meta">BizPilot does not send emails. You get a link to share; it works once, for 7 days, and only for the email you enter.</p>
           <label>Email<input type="email" value={email} required maxLength={254} onChange={event => setEmail(event.target.value)} /></label>
           <label>Role<select value={role} onChange={event => setRole(event.target.value as Role)}>
             {assignableRoles(view.can_assign_owner).map(option => <option key={option} value={option}>{ROLE_LABELS[option]}</option>)}
           </select></label>
-          <button type="submit" className="primary-button" disabled={busy}>{busy ? "Working…" : "Create invitation link"}</button>
+          <button type="submit" className="primary-button" disabled={busy}><Link2 size={16} aria-hidden="true" />{busy ? "Working…" : "Create invitation link"}</button>
           {link && <div className="pay-link-panel">
             <code>{link.url}</code>
             <div className="pay-copy-row">
-              <button type="button" className="secondary-button" onClick={() => void navigator.clipboard?.writeText(message)}>Copy message</button>
-              <a className="secondary-button" href={whatsappUrl(message)} target="_blank" rel="noopener noreferrer">Open in WhatsApp</a>
+              <button type="button" className="secondary-button" onClick={() => { void navigator.clipboard?.writeText(message).then(() => toast({ title: "Invitation message copied" }), () => toast({ tone: "error", title: "Copy failed", description: "Select the link and copy it manually." })); }}><Copy size={16} aria-hidden="true" />Copy message</button>
+              <a className="secondary-button" href={whatsappUrl(message)} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} aria-hidden="true" />Open in WhatsApp</a>
             </div>
           </div>}
           {view.invitations.length > 0 && <>
@@ -128,6 +128,5 @@ export function MembersBoard({ workspaceName, roleLabel, state, view }: Props) {
           </>}
         </form>}
       </>}
-    </main>
-  </div>;
+  </AppShell>;
 }

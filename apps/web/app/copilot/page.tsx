@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import { AgentChat } from "@/components/AgentChat";
 import { ASSISTANT_ID, approvableActions, type AgentCard } from "@/lib/agent-types";
 import { loadAgentsWorkspace, loadConversations } from "@/lib/bff";
+
+export const metadata: Metadata = { title: "Assistant · BizPilot" };
 
 export const dynamic = "force-dynamic";
 

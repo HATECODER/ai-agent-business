@@ -1,0 +1,43 @@
+import {
+  Bot, CalendarDays, FileText, Package, Receipt, ShoppingCart, Sparkles, Store, Users, Workflow,
+  type LucideIcon,
+} from "lucide-react";
+
+export type Section =
+  | "inventory" | "agents" | "drafts" | "workflows" | "purchases" | "invoices"
+  | "appointments" | "profile" | "copilot" | "members";
+
+export interface NavItem { id: Section; href: string; label: string; icon: LucideIcon; }
+export interface NavGroup { label: string; items: NavItem[]; }
+
+/** One source for the sidebar, the phone drawer and the phone tab bar. */
+export const NAV_GROUPS: NavGroup[] = [
+  { label: "Overview", items: [
+    { id: "copilot", href: "/copilot", label: "Assistant", icon: Sparkles },
+  ] },
+  { label: "AI team", items: [
+    { id: "agents", href: "/agents", label: "AI Agents", icon: Bot },
+    { id: "drafts", href: "/drafts", label: "Drafts", icon: FileText },
+    { id: "workflows", href: "/workflows", label: "Workflows", icon: Workflow },
+  ] },
+  { label: "Business", items: [
+    { id: "inventory", href: "/inventory", label: "Inventory", icon: Package },
+    { id: "invoices", href: "/invoices", label: "Invoices", icon: Receipt },
+    { id: "purchases", href: "/purchases", label: "Purchases", icon: ShoppingCart },
+    { id: "appointments", href: "/appointments", label: "Appointments", icon: CalendarDays },
+  ] },
+  { label: "Settings", items: [
+    { id: "profile", href: "/profile", label: "Business profile", icon: Store },
+    { id: "members", href: "/members", label: "Members", icon: Users },
+  ] },
+];
+
+const ALL = NAV_GROUPS.flatMap(group => group.items);
+
+/** The four most used pages on a phone; everything else is under "More". */
+export const TAB_ITEMS: NavItem[] = (["copilot", "agents", "inventory", "invoices"] as Section[])
+  .map(id => ALL.find(item => item.id === id) as NavItem);
+
+export function navItem(id: Section | undefined): NavItem | undefined {
+  return ALL.find(item => item.id === id);
+}

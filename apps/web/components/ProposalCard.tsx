@@ -4,6 +4,8 @@ import { useState } from "react";
 
 import type { AgentProposal } from "@/lib/agent-types";
 import { bdt } from "@/lib/agent-types";
+import { Check, ShieldCheck, X } from "lucide-react";
+import { useToast } from "./ui/Toast";
 
 const ACTION_LABELS: Record<AgentProposal["action_type"], string> = {
   create_task: "Create task",
@@ -151,6 +153,7 @@ export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; 
   const [proposal, setProposal] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const toast = useToast();
   const summary = proposalSummary(proposal);
 
   async function decide(decision: "approve" | "reject") {
@@ -163,12 +166,16 @@ export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; 
         return;
       }
       setProposal(payload);
+      toast(payload.status === "succeeded"
+        ? { title: "Approved", description: summary.title }
+        : payload.status === "rejected" ? { tone: "info", title: "Rejected", description: "Nothing was changed." }
+        : { tone: "error", title: "Not applied", description: "The change could not be applied." });
     } catch { setError("Decision failed."); } finally { setBusy(false); }
   }
 
   return <div className={`proposal-card ${proposal.status}`}>
     <div className="proposal-card-head">
-      <span className="eyebrow">{ACTION_LABELS[proposal.action_type]} · waiting for approval</span>
+      <span className="eyebrow proposal-eyebrow"><ShieldCheck size={14} aria-hidden="true" />{ACTION_LABELS[proposal.action_type]}{proposal.status === "pending" ? " · waiting for approval" : ""}</span>
       <span className={`status-pill ${proposal.status}`}>{proposal.status}</span>
     </div>
     <strong>{summary.title}</strong>
@@ -178,8 +185,8 @@ export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; 
     {error && <p className="proposal-error" role="alert">{error}</p>}
     {proposal.status === "pending" && (canApprove
       ? <div className="proposal-actions">
-          <button type="button" className="primary-button" disabled={busy} onClick={() => decide("approve")}>Approve</button>
-          <button type="button" className="secondary-button" disabled={busy} onClick={() => decide("reject")}>Reject</button>
+          <button type="button" className="primary-button" disabled={busy} onClick={() => decide("approve")}><Check size={16} aria-hidden="true" />Approve</button>
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => decide("reject")}><X size={16} aria-hidden="true" />Reject</button>
         </div>
       : <p className="proposal-done">An owner or manager must approve this.</p>)}
   </div>;

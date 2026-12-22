@@ -3,7 +3,13 @@
 import { useState } from "react";
 
 import type { AgentProposal, ProposalAction, WorkflowRule, WorkflowRunReply } from "@/lib/agent-types";
-import { AppSidebar } from "./AppSidebar";
+import { Play, Power, Save, Workflow } from "lucide-react";
+
+import { accountFor } from "@/lib/ui-prefs";
+import { AppShell } from "./shell/AppShell";
+import { StateNotice } from "./ui/Notice";
+import { PageHeader } from "./ui/PageHeader";
+import { useToast } from "./ui/Toast";
 import { ProposalCard } from "./ProposalCard";
 
 interface Props {
@@ -31,6 +37,7 @@ export function WorkflowsBoard({ workspaceName, roleLabel, state, rules: initial
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [run, setRun] = useState<WorkflowRunReply | null>(null);
+  const toast = useToast();
 
   async function save(rule: WorkflowRule, enabled: boolean) {
     setBusy(rule.rule_type); setNotice(null);
@@ -54,7 +61,7 @@ export function WorkflowsBoard({ workspaceName, roleLabel, state, rules: initial
         return;
       }
       setRules(list => list.map(item => item.rule_type === payload.rule_type ? payload : item));
-      setNotice({ tone: "info", text: `${payload.name}: ${payload.enabled ? "on" : "off"}.` });
+      toast({ title: `${payload.name} is ${payload.enabled ? "on" : "off"}`, description: payload.enabled ? "It runs when you press Run now." : undefined });
     } catch { setNotice({ tone: "error", text: "Save failed." }); } finally { setBusy(""); }
   }
 
@@ -77,22 +84,13 @@ export function WorkflowsBoard({ workspaceName, roleLabel, state, rules: initial
 
   const enabledCount = rules.filter(r => r.enabled).length;
 
-  return <div className="app-shell">
-    <AppSidebar active="workflows" workspaceName={workspaceName} roleLabel={roleLabel} />
-    <main className="main-content">
-      <header className="page-header">
-        <div>
-          <span className="eyebrow">Automation with approval</span>
-          <h1>Workflows</h1>
-          <p>Switch on ready-made routines, then press <strong>Run now</strong>. BizPilot checks today&apos;s data and prepares tasks and drafts for you to approve. Nothing runs on its own and nothing is ever sent.</p>
-        </div>
-        {state === "ready" && canManage && <button type="button" className="primary-button" disabled={busy !== "" || enabledCount === 0} onClick={runNow}>
-          {busy === "run" ? "Running…" : `Run now (${enabledCount} on)`}
-        </button>}
-      </header>
-      {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see workflows.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Your role cannot view workflows. <a href="/start">Choose another workspace</a></span></section>}
-      {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Workflows unavailable</strong><span>Try again in a minute.</span></section>}
+  return <AppShell active="workflows" workspaceName={workspaceName} roleLabel={roleLabel} account={accountFor(state)}>
+      <PageHeader icon={Workflow} eyebrow="Automation with approval" title="Workflows"
+        description={<>Switch on ready-made routines, then press <strong>Run now</strong>. BizPilot checks today&apos;s data and prepares tasks and drafts for you to approve. Nothing runs on its own and nothing is ever sent.</>}
+        actions={state === "ready" && canManage ? <button type="button" className="primary-button" disabled={busy !== "" || enabledCount === 0} onClick={runNow}>
+          <Play size={16} aria-hidden="true" />{busy === "run" ? "Running…" : `Run now (${enabledCount} on)`}
+        </button> : undefined} />
+      <StateNotice state={state} subject="workflows" title="Workflows" denied="Your role cannot view workflows." />
       {state === "ready" && <>
         {!canManage && <p className="notice info">Only an owner, admin or operations manager can change or run workflows.</p>}
         {notice && <p className={`notice ${notice.tone}`} role="status">{notice.text}</p>}
@@ -112,10 +110,10 @@ export function WorkflowsBoard({ workspaceName, roleLabel, state, rules: initial
             {canManage && <div className="proposal-actions">
               {rule.enabled
                 ? <>
-                    <button type="button" className="secondary-button" disabled={busy !== ""} onClick={() => save(rule, false)}>Switch off</button>
-                    {rule.param_name && <button type="button" className="secondary-button" disabled={busy !== ""} onClick={() => save(rule, true)}>Save setting</button>}
+                    <button type="button" className="secondary-button" disabled={busy !== ""} onClick={() => save(rule, false)}><Power size={16} aria-hidden="true" />Switch off</button>
+                    {rule.param_name && <button type="button" className="secondary-button" disabled={busy !== ""} onClick={() => save(rule, true)}><Save size={16} aria-hidden="true" />Save setting</button>}
                   </>
-                : <button type="button" className="primary-button" disabled={busy !== ""} onClick={() => save(rule, true)}>Switch on</button>}
+                : <button type="button" className="primary-button" disabled={busy !== ""} onClick={() => save(rule, true)}><Power size={16} aria-hidden="true" />Switch on</button>}
             </div>}
           </article>)}
         </div>
@@ -127,6 +125,5 @@ export function WorkflowsBoard({ workspaceName, roleLabel, state, rules: initial
           {run.proposals.map((proposal: AgentProposal) => <ProposalCard key={proposal.id} initial={proposal} canApprove={approvable.includes(proposal.action_type)} />)}
         </section>}
       </>}
-    </main>
-  </div>;
+  </AppShell>;
 }

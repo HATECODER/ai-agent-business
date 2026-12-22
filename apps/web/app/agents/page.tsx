@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { AgentsHub } from "@/components/AgentsHub";
 import { loadAgentsWorkspace } from "@/lib/bff";
+
+export const metadata: Metadata = { title: "AI Agents · BizPilot" };
 
 export const dynamic = "force-dynamic";
 

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { JoinInvite } from "@/components/JoinInvite";
 import { loadStart } from "@/lib/bff";
 import { INVITE_TOKEN_PATTERN } from "@/lib/workspaces";
+import { PublicFrame } from "@/components/ui/PublicFrame";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -19,15 +20,15 @@ export default async function JoinPage({ params }: { params: Promise<{ token: st
   const result = await loadStart();
   const returnTo = encodeURIComponent(`/join/${token}`);
   if (result.state === "signed_out") {
-    return <main className="pay-page"><section className="panel pay-card">
+    return <PublicFrame><section className="panel pay-card">
       <h1>Join a workspace</h1>
       <p>Sign in or create an account with the email address the invitation was sent to.</p>
       <a className="primary-button" href={`/auth/login?returnTo=${returnTo}`}>Sign in</a>
       <a className="secondary-button" href={`/auth/login?screen_hint=signup&returnTo=${returnTo}`}>Create an account</a>
-    </section></main>;
+    </section></PublicFrame>;
   }
   if (result.state !== "ready") {
-    return <main className="pay-page"><section className="panel pay-card"><h1>Unavailable</h1><p>Try again in a minute.</p></section></main>;
+    return <PublicFrame><section className="panel pay-card"><h1>Unavailable</h1><p>Try again in a minute.</p></section></PublicFrame>;
   }
-  return <main className="pay-page"><JoinInvite token={token} email={result.email} /></main>;
+  return <PublicFrame><JoinInvite token={token} email={result.email} /></PublicFrame>;
 }

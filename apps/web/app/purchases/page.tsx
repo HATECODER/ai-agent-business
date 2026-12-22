@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { PurchasesBoard } from "@/components/PurchasesBoard";
 import { loadPurchasesWorkspace } from "@/lib/bff";
+
+export const metadata: Metadata = { title: "Purchases · BizPilot" };
 
 export const dynamic = "force-dynamic";
 

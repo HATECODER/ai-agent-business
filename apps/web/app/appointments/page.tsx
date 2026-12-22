@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { AppointmentsBoard } from "@/components/AppointmentsBoard";
 import { loadAppointmentsWorkspace } from "@/lib/bff";
+
+export const metadata: Metadata = { title: "Appointments · BizPilot" };
 
 export const dynamic = "force-dynamic";
 

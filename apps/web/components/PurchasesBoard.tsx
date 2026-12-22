@@ -4,7 +4,13 @@ import { useState } from "react";
 
 import type { PurchaseDraft, Supplier } from "@/lib/agent-types";
 import { bdt } from "@/lib/agent-types";
-import { AppSidebar } from "./AppSidebar";
+import { Archive, Bot, Copy, ShoppingCart } from "lucide-react";
+
+import { accountFor } from "@/lib/ui-prefs";
+import { AppShell } from "./shell/AppShell";
+import { StateNotice } from "./ui/Notice";
+import { PageHeader } from "./ui/PageHeader";
+import { useToast } from "./ui/Toast";
 
 interface Props {
   workspaceName: string;
@@ -18,10 +24,11 @@ export function PurchasesBoard({ workspaceName, roleLabel, state, suppliers, dra
   const [items, setItems] = useState(drafts);
   const [showArchived, setShowArchived] = useState(false);
   const [notice, setNotice] = useState("");
+  const toast = useToast();
   const visible = items.filter(d => showArchived || d.status === "draft");
 
   async function copy(draft: PurchaseDraft) {
-    try { await navigator.clipboard.writeText(draft.text); setNotice(`Copied ${draft.po_key}. Send it to ${draft.supplier} yourself.`); }
+    try { await navigator.clipboard.writeText(draft.text); toast({ title: `Copied ${draft.po_key}`, description: `Send it to ${draft.supplier} yourself.` }); }
     catch { setNotice("Copy failed. Select the text and copy it manually."); }
   }
 
@@ -35,22 +42,13 @@ export function PurchasesBoard({ workspaceName, roleLabel, state, suppliers, dra
     } catch { setNotice("Archive failed."); }
   }
 
-  return <div className="app-shell">
-    <AppSidebar active="purchases" workspaceName={workspaceName} roleLabel={roleLabel} />
-    <main className="main-content">
-      <header className="page-header">
-        <div>
-          <span className="eyebrow">Procurement</span>
-          <h1>Purchases</h1>
-          <p>Your suppliers with purchase costs, and purchase-order drafts the Procurement agent prepared and you approved. BizPilot never sends orders to suppliers and never pays: copy a draft and send it yourself.</p>
-        </div>
-        <a className="secondary-button" href="/agents/procurement">Ask Procurement agent</a>
-      </header>
-      {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see purchases.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Purchase costs are visible to owners, admins and operations managers only. <a href="/start">Choose another workspace</a></span></section>}
-      {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Purchases unavailable</strong><span>Try again in a minute.</span></section>}
+  return <AppShell active="purchases" workspaceName={workspaceName} roleLabel={roleLabel} account={accountFor(state)}>
+      <PageHeader icon={ShoppingCart} eyebrow="Procurement" title="Purchases"
+        description="Your suppliers with purchase costs, and purchase-order drafts the Procurement agent prepared and you approved. BizPilot never sends orders to suppliers and never pays: copy a draft and send it yourself."
+        actions={<a className="secondary-button" href="/agents/procurement"><Bot size={16} aria-hidden="true" />Ask Procurement agent</a>} />
+      <StateNotice state={state} subject="purchases" title="Purchases" denied="Purchase costs are visible to owners, admins and operations managers only." />
       {state === "ready" && <>
-        {notice && <p className="notice info" role="status">{notice}</p>}
+        {notice && <p className="notice error" role="alert">{notice}</p>}
         <section className="panel purchase-section">
           <div className="draft-filters"><h2>Purchase-order drafts</h2>
             <label className="check-filter"><input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} /> Show archived</label>
@@ -63,8 +61,8 @@ export function PurchasesBoard({ workspaceName, roleLabel, state, suppliers, dra
               <p className="answer-meta">{draft.lines.length} lines · {bdt(draft.total_minor)} · {new Date(draft.created_at).toLocaleString("en-BD", { timeZone: "Asia/Dhaka" })}</p>
               <pre className="proposal-body">{draft.text}</pre>
               <div className="proposal-actions">
-                <button type="button" className="primary-button" onClick={() => copy(draft)}>Copy text</button>
-                {draft.status === "draft" && <button type="button" className="secondary-button" onClick={() => archive(draft)}>Archive</button>}
+                <button type="button" className="primary-button" onClick={() => copy(draft)}><Copy size={16} aria-hidden="true" />Copy text</button>
+                {draft.status === "draft" && <button type="button" className="secondary-button" onClick={() => archive(draft)}><Archive size={16} aria-hidden="true" />Archive</button>}
               </div>
             </article>)}
           </div>
@@ -74,16 +72,15 @@ export function PurchasesBoard({ workspaceName, roleLabel, state, suppliers, dra
           {suppliers.length === 0 && <p>No suppliers yet.</p>}
           {suppliers.map(supplier => <div key={supplier.supplier_key} className="supplier-block">
             <h3>{supplier.name} <span className="answer-meta">{supplier.supplier_key} · {supplier.phone || "no phone"} · lead time {supplier.lead_time_days} days{supplier.payment_terms ? ` · ${supplier.payment_terms}` : ""}</span></h3>
-            <table className="supplier-table">
+            <div className="table-scroll"><table className="supplier-table">
               <thead><tr><th>SKU</th><th>Product</th><th>Unit cost</th><th>Min order</th><th>In stock</th><th>Preferred</th></tr></thead>
               <tbody>{supplier.products.map(product => <tr key={product.sku} className={product.quantity <= product.low_stock_threshold ? "low" : ""}>
                 <td>{product.sku}</td><td>{product.product} {product.variant}</td><td>{bdt(product.unit_cost_minor)}</td>
                 <td>{product.min_order_qty}</td><td>{product.quantity}{product.quantity <= product.low_stock_threshold ? " (low)" : ""}</td><td>{product.preferred ? "Yes" : ""}</td>
               </tr>)}</tbody>
-            </table>
+            </table></div>
           </div>)}
         </section>
       </>}
-    </main>
-  </div>;
+  </AppShell>;
 }

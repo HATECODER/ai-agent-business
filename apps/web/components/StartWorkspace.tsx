@@ -1,8 +1,10 @@
 "use client";
 
+import { ArrowRight } from "lucide-react";
 import { FormEvent, useState } from "react";
 
 import { ROLE_LABELS, type WorkspaceChoice } from "@/lib/workspaces";
+import { PublicFrame } from "./ui/PublicFrame";
 
 interface Props {
   workspaces: WorkspaceChoice[];
@@ -42,16 +44,16 @@ export function StartWorkspace({ workspaces, activeId, chosen, email }: Props) {
     setError(result.detail); setBusy(false);
   }
 
-  return <main className="pay-page start-page">
+  return <PublicFrame>
     <section className="panel pay-card">
       <span className="eyebrow">BizPilot</span>
       <h1>{workspaces.length ? "Choose a workspace" : "Welcome to BizPilot"}</h1>
       {email && <p className="answer-meta">Signed in as {email}. <a href="/auth/logout">Sign out</a></p>}
       {workspaces.length > 0 && <ul className="claim-list" aria-label="Your workspaces">
-        {workspaces.map(workspace => <li key={workspace.workspace_id} className="claim-row">
-          <strong>{workspace.workspace_name}</strong>
-          <span>{ROLE_LABELS[workspace.role] ?? workspace.role}{chosen && workspace.workspace_id === activeId ? " · open now" : ""}</span>
-          <button type="button" className="primary-button" disabled={busy} onClick={() => open(workspace.workspace_id)}>Open</button>
+        {workspaces.map(workspace => <li key={workspace.workspace_id} className="claim-row workspace-choice">
+          <span className="avatar" aria-hidden="true">{workspace.workspace_name.slice(0, 2).toUpperCase()}</span>
+          <span className="workspace-text"><strong>{workspace.workspace_name}</strong><small>{ROLE_LABELS[workspace.role] ?? workspace.role}{chosen && workspace.workspace_id === activeId ? " · open now" : ""}</small></span>
+          <button type="button" className="primary-button small" disabled={busy} onClick={() => open(workspace.workspace_id)} aria-label={`Open ${workspace.workspace_name}`}>Open<ArrowRight size={16} aria-hidden="true" /></button>
         </li>)}
       </ul>}
       {workspaces.length === 0 && <p>You are not part of a workspace yet. Create your business below, or open the invitation link your shop owner sent you.</p>}
@@ -63,5 +65,5 @@ export function StartWorkspace({ workspaces, activeId, chosen, email }: Props) {
       <button type="submit" className="primary-button" disabled={busy || name.trim().length < 2}>{busy ? "Working…" : "Create business"}</button>
     </form>
     {error && <p className="notice error" role="alert">{error}</p>}
-  </main>;
+  </PublicFrame>;
 }

@@ -1,8 +1,10 @@
 "use client";
 
+import { ShieldCheck } from "lucide-react";
 import { FormEvent, useState } from "react";
 
 import { LAST3_PATTERN, TRX_ID_PATTERN, type ClaimResult, type PayMethod, type PublicInvoice } from "@/lib/pay";
+import { PublicFrame } from "./ui/PublicFrame";
 
 const taka = (value: number) => `BDT ${value.toLocaleString("en-US")}`;
 
@@ -61,7 +63,7 @@ export function PayPage({ token, invoice }: { token: string; invoice: PublicInvo
     } catch { setError("Something went wrong. Try again."); } finally { setBusy(false); }
   }
 
-  return <main className="pay-page">
+  return <PublicFrame brand={false}>
     <section className="panel pay-card">
       <span className="eyebrow">{invoice.shop_name}</span>
       <h1>{paid ? "Paid in full · সম্পূর্ণ পরিশোধিত" : `${taka(invoice.outstanding_bdt)} due · বাকি`}</h1>
@@ -100,6 +102,6 @@ export function PayPage({ token, invoice }: { token: string; invoice: PublicInvo
       <p className="bn">দোকান আপনার পেমেন্ট যাচাই করে নিশ্চিত করবে।</p>
     </section>}
 
-    <p className="pay-footer">You pay {invoice.shop_name} directly. BizPilot never takes or holds your money{invoice.contact_info ? ` · ${invoice.contact_info}` : ""}.</p>
-  </main>;
+    <p className="pay-footer"><ShieldCheck size={14} aria-hidden="true" className="heading-icon" /> You pay {invoice.shop_name} directly. BizPilot never takes or holds your money{invoice.contact_info ? ` · ${invoice.contact_info}` : ""}.</p>
+  </PublicFrame>;
 }

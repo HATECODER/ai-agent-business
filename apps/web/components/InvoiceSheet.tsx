@@ -4,7 +4,13 @@ import { useState } from "react";
 
 import type { InvoiceView } from "@/lib/agent-types";
 import type { PayLinkResponse } from "@/lib/pay";
-import { AppSidebar } from "./AppSidebar";
+import { ArrowLeft, Copy, Link2, MessageCircle, Printer } from "lucide-react";
+
+import { accountFor } from "@/lib/ui-prefs";
+import { AppShell } from "./shell/AppShell";
+import { StateNotice } from "./ui/Notice";
+
+import { useToast } from "./ui/Toast";
 
 interface Props {
   workspaceName: string;
@@ -20,6 +26,7 @@ export function InvoiceSheet({ workspaceName, roleLabel, state, invoice, permiss
   const [notice, setNotice] = useState("");
   const [link, setLink] = useState<PayLinkResponse | null>(null);
   const [linkBusy, setLinkBusy] = useState(false);
+  const toast = useToast();
   const canLink = permissions.includes("finance.payment.record") && Boolean(invoice?.outstanding_bdt);
 
   async function createLink() {
@@ -35,39 +42,36 @@ export function InvoiceSheet({ workspaceName, roleLabel, state, invoice, permiss
 
   async function copyLink() {
     if (!link) return;
-    try { await navigator.clipboard.writeText(link.message); setNotice("Message with the pay link copied."); }
+    try { await navigator.clipboard.writeText(link.message); toast({ title: "Message copied", description: "Paste it to the customer with the pay link." }); }
     catch { setNotice("Copy failed. Select the text and copy it manually."); }
   }
 
   async function copy() {
     if (!invoice) return;
-    try { await navigator.clipboard.writeText(invoice.text); setNotice("Copied. Send it to the customer yourself."); }
+    try { await navigator.clipboard.writeText(invoice.text); toast({ title: "Invoice copied", description: "Send it to the customer yourself." }); }
     catch { setNotice("Copy failed. Select the text and copy it manually."); }
   }
 
-  return <div className="app-shell">
-    <AppSidebar active="invoices" workspaceName={workspaceName} roleLabel={roleLabel} />
-    <main className="main-content">
-      {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see this invoice.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Invoices are visible to owners, admins and finance viewers. <a href="/start">Choose another workspace</a></span></section>}
-      {(state === "unavailable" || state === "configuration") && <section className="notice error"><strong>Invoice unavailable</strong><span>Try again in a minute.</span></section>}
+  return <AppShell active="invoices" workspaceName={workspaceName} roleLabel={roleLabel} account={accountFor(state)}>
+      <StateNotice state={state} subject="this invoice" title="Invoice" denied="Invoices are visible to owners, admins and finance viewers." />
       {state === "ready" && invoice && <>
-        <div className="proposal-actions no-print">
-          <a className="secondary-button" href="/invoices">All invoices</a>
-          <button type="button" className="secondary-button" onClick={copy}>Copy text</button>
-          <button type="button" className="primary-button" onClick={() => window.print()}>Print</button>
-          {canLink && <button type="button" className="secondary-button" disabled={linkBusy} onClick={createLink}>{linkBusy ? "Creating…" : "Create pay link"}</button>}
+        <div className="proposal-actions invoice-toolbar no-print">
+          <a className="ghost-button" href="/invoices"><ArrowLeft size={16} aria-hidden="true" />All invoices</a>
+          <span className="toolbar-spacer" />
+          <button type="button" className="secondary-button" onClick={copy}><Copy size={16} aria-hidden="true" />Copy text</button>
+          {canLink && <button type="button" className="secondary-button" disabled={linkBusy} onClick={createLink}><Link2 size={16} aria-hidden="true" />{linkBusy ? "Creating…" : "Create pay link"}</button>}
+          <button type="button" className="primary-button" onClick={() => window.print()}><Printer size={16} aria-hidden="true" />Print</button>
         </div>
         {link && <section className="panel no-print pay-link-panel" aria-live="polite">
           <strong>Pay link ready (valid until {link.expires_at.slice(0, 10)})</strong>
           <p>The customer sees this bill and your bKash, Nagad or cash-on-delivery options, then tells you the transaction ID. You check it and approve before anything is recorded.</p>
           <pre className="proposal-body">{link.message}</pre>
           <div className="proposal-actions">
-            <a className="primary-button" href={link.whatsapp_url} target="_blank" rel="noopener noreferrer">Open in WhatsApp</a>
+            <a className="primary-button" href={link.whatsapp_url} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} aria-hidden="true" />Open in WhatsApp</a>
             <button type="button" className="secondary-button" onClick={copyLink}>Copy message</button>
           </div>
         </section>}
-        {notice && <p className="notice info no-print" role="status">{notice}</p>}
+        {notice && <p className="notice error no-print" role="alert">{notice}</p>}
         <article className="panel invoice-sheet">
           <header className="page-header">
             <div>
@@ -75,22 +79,21 @@ export function InvoiceSheet({ workspaceName, roleLabel, state, invoice, permiss
               <h1>{invoice.customer_name ?? invoice.customer_key}</h1>
               <p>Order {invoice.order_key} · {invoice.order_date} · {invoice.status}</p>
             </div>
-            <strong className="invoice-due">{invoice.outstanding_bdt ? `Due ${taka(invoice.outstanding_bdt)}` : "Paid in full"}</strong>
+            <strong className={`invoice-due${invoice.outstanding_bdt ? "" : " paid"}`}>{invoice.outstanding_bdt ? `Due ${taka(invoice.outstanding_bdt)}` : "Paid in full"}</strong>
           </header>
-          <table className="supplier-table">
+          <div className="table-scroll"><table className="supplier-table">
             <thead><tr><th>#</th><th>Item</th><th>SKU</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
             <tbody>{invoice.lines.map(line => <tr key={line.line_no}>
               <td>{line.line_no}</td><td>{line.product}</td><td>{line.sku}</td><td>{line.quantity}</td>
               <td>{taka(line.unit_price_bdt)}</td><td>{taka(line.line_total_bdt)}</td>
             </tr>)}</tbody>
             <tfoot><tr><th colSpan={5}>Total</th><th>{taka(invoice.total_bdt)}</th></tr></tfoot>
-          </table>
+          </table></div>
           <h2>Payments</h2>
           {invoice.payments.length === 0 && <p>No payments recorded.</p>}
           <ul>{invoice.payments.map(payment => <li key={payment.payment_key}>{payment.paid_on} · {payment.method} · {taka(payment.amount_bdt)}</li>)}</ul>
           <pre className="proposal-body no-print">{invoice.text}</pre>
         </article>
       </>}
-    </main>
-  </div>;
+  </AppShell>;
 }

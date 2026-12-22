@@ -9,7 +9,7 @@
     "start": "next start",
     "test": "node --test --experimental-strip-types lib/*.test.ts",
     "staging:preflight": "node scripts/check-staging-config.mjs",
-    "browser:security": "npm run build && playwright test e2e/unauthenticated-security.spec.ts",
+    "browser:security": "npm run build && playwright test e2e/unauthenticated-security.spec.ts e2e/accessibility.spec.ts",
     "browser:authenticated": "playwright test e2e/authenticated-security.spec.ts",
     "browser:demo:rehearse": "playwright test e2e/november-demo-rehearsal.spec.ts",
     "browser:auth:capture": "node e2e/capture-auth-state.mjs",
@@ -18,12 +18,14 @@
   },
   "dependencies": {
     "@auth0/nextjs-auth0": "4.31.1",
+    "lucide-react": "1.92.0",
     "next": "16.5.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "redis": "6.3.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.64.0",
     "@types/node": "26.6.4",
     "@types/react": "19.3.0",

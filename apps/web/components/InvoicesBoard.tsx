@@ -1,6 +1,12 @@
 import type { InvoiceList } from "@/lib/agent-types";
 import type { PaymentClaim } from "@/lib/pay";
-import { AppSidebar } from "./AppSidebar";
+import { Bot, CircleDollarSign, FileWarning, Receipt } from "lucide-react";
+
+import { accountFor } from "@/lib/ui-prefs";
+import { AppShell } from "./shell/AppShell";
+import { StateNotice } from "./ui/Notice";
+import { PageHeader } from "./ui/PageHeader";
+import { MetricCard } from "./ui/EmptyState";
 import { PaymentClaims } from "./PaymentClaims";
 
 interface Props {
@@ -17,32 +23,26 @@ const taka = (value: number) => `BDT ${value.toLocaleString("en-US")}`;
 export function InvoicesBoard({ workspaceName, roleLabel, state, list, claims, canRecord }: Props) {
   const rows = list?.invoices ?? [];
   const due = rows.reduce((sum, row) => sum + row.outstanding_bdt, 0);
-  return <div className="app-shell">
-    <AppSidebar active="invoices" workspaceName={workspaceName} roleLabel={roleLabel} />
-    <main className="main-content">
-      <header className="page-header">
-        <div>
-          <span className="eyebrow">Finance</span>
-          <h1>Invoices</h1>
-          <p>An invoice for every confirmed or delivered order, built from its line items and payments. Open one to print or copy it. Payments are recorded only when an owner or admin approves the Invoice &amp; Payment agent&apos;s proposal; BizPilot never moves money or sends invoices.</p>
-        </div>
-        <a className="secondary-button" href="/agents/invoice_payment">Ask Invoice &amp; Payment agent</a>
-      </header>
-      {state === "signed_out" && <section className="notice warning"><strong>Sign in required</strong><span><a href="/auth/login">Sign in</a> to see invoices.</span></section>}
-      {state === "denied" && <section className="notice warning"><strong>Access denied</strong><span>Invoices are visible to owners, admins and finance viewers. <a href="/start">Choose another workspace</a></span></section>}
-      {(state === "unavailable" || state === "configuration" || state === "not_found") && <section className="notice error"><strong>Invoices unavailable</strong><span>Try again in a minute.</span></section>}
+  return <AppShell active="invoices" workspaceName={workspaceName} roleLabel={roleLabel} account={accountFor(state)}>
+      <PageHeader icon={Receipt} eyebrow="Finance" title="Invoices"
+        description="An invoice for every confirmed or delivered order, built from its line items and payments. Open one to print or copy it. Payments are recorded only when an owner or admin approves the Invoice & Payment agent's proposal; BizPilot never moves money or sends invoices."
+        actions={<a className="secondary-button" href="/agents/invoice_payment"><Bot size={16} aria-hidden="true" />Ask Invoice &amp; Payment agent</a>} />
+      <StateNotice state={state} subject="invoices" title="Invoices" denied="Invoices are visible to owners, admins and finance viewers." />
       {state === "ready" && <PaymentClaims claims={claims} canRecord={canRecord} />}
+      {state === "ready" && <section className="metric-grid" aria-label="Invoice summary">
+        <MetricCard label="Invoices" value={rows.length} icon={Receipt} tone="brand" hint={`Up to ${list?.reference_date ?? ""}`} />
+        <MetricCard label="Still to collect" value={taka(due)} icon={CircleDollarSign} tone={due ? "warning" : "neutral"} />
+        <MetricCard label="Unpaid invoices" value={rows.filter(row => row.outstanding_bdt > 0).length} icon={FileWarning} tone={due ? "warning" : "neutral"} />
+      </section>}
       {state === "ready" && <section className="panel purchase-section">
-        <p className="answer-meta">Up to {list?.reference_date} · {rows.length} invoices · {taka(due)} still to collect</p>
-        <table className="supplier-table">
+        <div className="table-scroll"><table className="supplier-table">
           <thead><tr><th>Invoice</th><th>Date</th><th>Customer</th><th>Total</th><th>Paid</th><th>Due</th></tr></thead>
           <tbody>{rows.map(row => <tr key={row.order_key} className={row.outstanding_bdt ? "low" : ""}>
             <td><a href={`/invoices/${encodeURIComponent(row.order_key)}`}>{row.invoice_number}</a></td>
             <td>{row.order_date}</td><td>{row.customer_key}</td><td>{taka(row.total_bdt)}</td>
-            <td>{taka(row.received_bdt)}</td><td>{row.outstanding_bdt ? taka(row.outstanding_bdt) : "Paid"}</td>
+            <td>{taka(row.received_bdt)}</td><td>{row.outstanding_bdt ? <span className="status low_stock">{taka(row.outstanding_bdt)}</span> : <span className="status in_stock">Paid</span>}</td>
           </tr>)}</tbody>
-        </table>
+        </table></div>
       </section>}
-    </main>
-  </div>;
+  </AppShell>;
 }

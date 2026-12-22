@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 
 import type { PaymentSettings } from "@/lib/pay";
+import { useToast } from "./ui/Toast";
 
 const EMPTY: PaymentSettings = { bkash_number: null, bkash_type: "payment", nagad_number: null, cod_enabled: false, pay_note: "" };
 
@@ -10,12 +11,12 @@ const EMPTY: PaymentSettings = { bkash_number: null, bkash_type: "payment", naga
 export function PaymentSettingsForm({ initial, canEdit }: { initial: PaymentSettings | null; canEdit: boolean }) {
   const [form, setForm] = useState<PaymentSettings>(initial ?? EMPTY);
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const toast = useToast();
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSaving(true); setNotice(""); setError("");
+    setSaving(true); setError("");
     try {
       const response = await fetch("/api/bff/payment-settings", {
         method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form),
@@ -25,7 +26,7 @@ export function PaymentSettingsForm({ initial, canEdit }: { initial: PaymentSett
         setError("detail" in payload && typeof payload.detail === "string" ? payload.detail : "Check the numbers and try again.");
         return;
       }
-      setForm(payload); setNotice("Saved. New pay links show these options.");
+      setForm(payload); toast({ title: "Payment options saved", description: "New pay links show these options." });
     } catch { setError("Could not save. Try again."); } finally { setSaving(false); }
   }
 
@@ -42,7 +43,6 @@ export function PaymentSettingsForm({ initial, canEdit }: { initial: PaymentSett
       <label className="checkbox-label"><input type="checkbox" checked={form.cod_enabled} onChange={event => setForm({ ...form, cod_enabled: event.target.checked })} /> Offer cash on delivery</label>
       <label>Note for customers (optional)<input value={form.pay_note} maxLength={200} onChange={event => setForm({ ...form, pay_note: event.target.value })} placeholder="e.g. Delivery charge is included." /></label>
       {canEdit && <button type="submit" className="primary-button">{saving ? "Saving…" : "Save payment options"}</button>}
-      {notice && <p className="notice info" role="status">{notice}</p>}
       {error && <p className="notice error" role="alert">{error}</p>}
     </fieldset>
   </form>;

@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { BusinessProfileForm } from "@/components/BusinessProfileForm";
 import { loadProfileWorkspace } from "@/lib/bff";
+
+export const metadata: Metadata = { title: "Business profile · BizPilot" };
 
 export const dynamic = "force-dynamic";
 
