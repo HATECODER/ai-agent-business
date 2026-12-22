@@ -14,6 +14,7 @@ import "./styles/pages.css";
 import "./styles/dashboard.css";
 import "./styles/chat.css";
 import "./styles/command.css";
+import "./styles/landing.css";
 
 // Fonts are downloaded at build time and served from this site, so the CSP keeps font-src 'self'.
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
@@ -22,6 +23,8 @@ const bangla = Hind_Siliguri({ subsets: ["bengali", "latin"], weight: ["400", "5
 export const metadata: Metadata = {
   title: "BizPilot · AI business team",
   description: "AI agents that run your shop's numbers in English and বাংলা, and ask before they change anything.",
+  // App, pay and invite pages are private; only the landing page (app/page.tsx) opts back in.
+  robots: { index: false, follow: false },
 };
 
 export const viewport: Viewport = {

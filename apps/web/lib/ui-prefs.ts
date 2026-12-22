@@ -34,3 +34,11 @@ export function accountFor(state: string): Account {
   if (state === "ready" || state === "denied" || state === "not_found") return "signed_in";
   return "unknown";
 }
+
+export const LANG_COOKIE = "bp_lang";
+export type LangChoice = "en" | "bn";
+
+/** Landing-page language; anything unknown falls back to English. */
+export function parseLang(value: string | undefined | null): LangChoice {
+  return value === "bn" ? "bn" : "en";
+}

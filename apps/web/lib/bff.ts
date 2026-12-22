@@ -847,3 +847,11 @@ export async function loadApprovals(): Promise<ApprovalsLoad> {
     return { state: "unavailable", workspaceName: config.workspaceName };
   }
 }
+
+/** True when a merchant session exists; used only to send signed-in visitors from / to their dashboard. */
+export async function hasMerchantSession(): Promise<boolean> {
+  if (!hasCompleteBffConfiguration()) return false;
+  const auth0 = getAuth0Client();
+  if (!auth0) return false;
+  try { return Boolean(await auth0.getSession()); } catch { return false; }
+}

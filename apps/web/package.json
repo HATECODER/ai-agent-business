@@ -9,7 +9,7 @@
     "start": "next start",
     "test": "node --test --experimental-strip-types lib/*.test.ts",
     "staging:preflight": "node scripts/check-staging-config.mjs",
-    "browser:security": "npm run build && playwright test e2e/unauthenticated-security.spec.ts e2e/accessibility.spec.ts",
+    "browser:security": "npm run build && playwright test e2e/unauthenticated-security.spec.ts e2e/accessibility.spec.ts e2e/landing.spec.ts",
     "browser:authenticated": "playwright test e2e/authenticated-security.spec.ts",
     "browser:demo:rehearse": "playwright test e2e/november-demo-rehearsal.spec.ts",
     "browser:auth:capture": "node e2e/capture-auth-state.mjs",

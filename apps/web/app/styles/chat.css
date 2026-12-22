@@ -53,7 +53,7 @@
 .agent-toolbar { justify-content: space-between; margin-top: 22px; }
 .segmented { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--radius-pill); background: var(--surface-3); border: 1px solid var(--line); }
 .segmented button {
-  border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--text-sm); font-weight: 600;
+  border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: var(--text-sm); font-weight: 600;
   padding: 6px 14px; border-radius: var(--radius-pill); cursor: pointer; transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
 }
 .segmented button:hover { color: var(--ink); }
