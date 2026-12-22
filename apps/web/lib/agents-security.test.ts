@@ -6,7 +6,9 @@ import { AGENT_ID_PATTERN, UUID_PATTERN, isWorkflowRuleType, parseChatBody, pars
 
 const chatRoute = readFileSync(new URL("../app/api/bff/agents/[agentId]/chat/route.ts", import.meta.url), "utf8");
 const decisionRoute = readFileSync(new URL("../app/api/bff/proposals/[proposalId]/[decision]/route.ts", import.meta.url), "utf8");
-const chat = readFileSync(new URL("../components/AgentChat.tsx", import.meta.url), "utf8");
+// The chat page and the drawer share components/chat/*; scan them together.
+const chat = ["AgentChat.tsx", "chat/useChat.ts", "chat/ChatMessages.tsx", "chat/RichText.tsx", "chat/Typewriter.tsx", "chat/AskDrawer.tsx"]
+  .map(file => readFileSync(new URL(`../components/${file}`, import.meta.url), "utf8")).join("\n");
 const hub = readFileSync(new URL("../components/AgentsHub.tsx", import.meta.url), "utf8");
 const card = readFileSync(new URL("../components/ProposalCard.tsx", import.meta.url), "utf8");
 const workflowsBoard = readFileSync(new URL("../components/WorkflowsBoard.tsx", import.meta.url), "utf8");

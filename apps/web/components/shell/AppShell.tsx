@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ROLE_LABELS, type Role } from "@/lib/workspaces";
 import { SIDEBAR_COOKIE, preferenceCookie, type Account } from "@/lib/ui-prefs";
+import { AskDrawer } from "../chat/AskDrawer";
 import { NAV_GROUPS, TAB_ITEMS, navItem, type Section } from "./nav";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -84,6 +85,9 @@ function WorkspaceMenu({ workspaceName, roleLabel, loading }: { workspaceName: s
 /** The signed-in frame: sidebar (rail on tablets, drawer on phones), top bar, content and phone tab bar. */
 export function AppShell({ active, workspaceName, roleLabel, account, loading, children }: Props) {
   const [drawer, setDrawer] = useState(false);
+  const [ask, setAsk] = useState(false);
+  const askRef = useRef<HTMLButtonElement>(null);
+  const canAsk = account === "signed_in" && active !== "copilot";
   const pathname = usePathname();
   const current = navItem(active);
 
@@ -133,7 +137,7 @@ export function AppShell({ active, workspaceName, roleLabel, account, loading, c
           {current && <><current.icon size={16} aria-hidden="true" /><span>{current.label}</span></>}
         </div>
         <div className="topbar-actions">
-          {account === "signed_in" && active !== "copilot" && <Link className="ask-button" href="/copilot" prefetch={false}><Sparkles size={16} aria-hidden="true" /><span>Ask BizPilot</span></Link>}
+          {canAsk && <button ref={askRef} type="button" className="ask-button" aria-haspopup="dialog" aria-expanded={ask} onClick={() => setAsk(true)}><Sparkles size={16} aria-hidden="true" /><span>Ask BizPilot</span></button>}
           <ThemeToggle />
           {(loading || account === "signed_in") && <WorkspaceMenu workspaceName={workspaceName} roleLabel={roleLabel} loading={loading} />}
           {account === "signed_in" && <a className="ghost-button account-link" href="/auth/logout"><LogOut size={16} aria-hidden="true" /><span>Sign out</span></a>}
@@ -142,6 +146,7 @@ export function AppShell({ active, workspaceName, roleLabel, account, loading, c
       </header>
       <main className="main-content" id="main" tabIndex={-1}>{children}</main>
     </div>
+    {canAsk && <AskDrawer open={ask} onClose={() => setAsk(false)} returnFocus={askRef} />}
 
     <nav className="tabbar" aria-label="Quick">
       {TAB_ITEMS.map(item => {

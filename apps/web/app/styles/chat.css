@@ -1,0 +1,86 @@
+/* ---------- chat: rich answers, typing, compose ---------- */
+.answer-text { white-space: normal; }
+.rich-text { display: grid; gap: 8px; }
+.rich-text p, .rich-text ul, .rich-text ol { margin: 0; }
+.rich-text ul, .rich-text ol { padding-left: 1.3em; display: grid; gap: 4px; }
+.rich-text li::marker { color: var(--brand); }
+.rich-text code { padding: 0 5px; border-radius: 6px; background: var(--surface-3); border: 1px solid var(--line); font-family: var(--font-mono); font-size: .88em; }
+.rich-text .rich-heading { font-weight: 750; color: var(--ink); }
+.rich-text.typing > :last-child::after {
+  content: ""; display: inline-block; width: 7px; height: 1.05em; margin-left: 3px; vertical-align: -2px;
+  border-radius: 2px; background: var(--brand); animation: caret 900ms steps(2) infinite;
+}
+@keyframes caret { 50% { opacity: 0; } }
+
+.bubble.agent.pending::before { content: none; }
+.typing-dots { display: inline-flex; gap: 4px; }
+.typing-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--brand); animation: typing-bounce 1.1s var(--ease) infinite; }
+.typing-dots i:nth-child(2) { animation-delay: .15s; }
+.typing-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes typing-bounce { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-5px); opacity: 1; } }
+
+.chat-compose textarea { field-sizing: content; max-height: 200px; resize: none; }
+.compose-hint { margin: 0; padding: 0 18px 12px; color: var(--muted); font-size: var(--text-xs); background: var(--surface-2); }
+.primary-button.icon-only { width: 48px; padding: 0; justify-content: center; }
+
+/* ---------- Ask BizPilot drawer ---------- */
+.ask-backdrop {
+  position: fixed; inset: 0; z-index: 70; border: 0; padding: 0; background: var(--overlay);
+  opacity: 0; visibility: hidden; transition: opacity var(--base) var(--ease), visibility var(--base);
+}
+.ask-backdrop.open { opacity: 1; visibility: visible; }
+.ask-drawer {
+  position: fixed; z-index: 71; top: 0; right: 0; bottom: 0; width: min(440px, 100vw);
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--surface);
+  border-left: 1px solid var(--line); box-shadow: var(--shadow-lg);
+  transform: translateX(104%); visibility: hidden;
+  transition: transform var(--slow) var(--ease), visibility var(--slow);
+}
+.ask-drawer.open { transform: none; visibility: visible; }
+.ask-drawer-head { display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 18px; border-bottom: 1px solid var(--line); background: linear-gradient(120deg, var(--brand-softer), var(--surface)); }
+.ask-drawer-head h2 { margin: 0; font-size: var(--text-md); }
+.ask-drawer-head p { margin: 1px 0 0; color: var(--muted); font-size: var(--text-xs); }
+.ask-drawer-icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 10px; color: var(--on-brand); background: var(--brand); box-shadow: 0 6px 16px -6px var(--brand); }
+.ask-drawer-tools { margin-left: auto; display: flex; gap: 4px; }
+.ask-drawer-thread { overflow-y: auto; padding: 18px; gap: 16px; overscroll-behavior: contain; }
+.ask-drawer-thread .bubble { max-width: 100%; }
+.ask-drawer-empty { display: grid; gap: 8px; justify-items: start; color: var(--muted); font-size: var(--text-sm); }
+.ask-drawer-empty p { margin: 0 0 4px; }
+.ask-drawer-empty .chip { cursor: pointer; font: inherit; font-size: var(--text-sm); }
+.ask-drawer-compose { flex-direction: row !important; align-items: flex-end !important; }
+
+/* ---------- agents directory ---------- */
+.agent-toolbar { justify-content: space-between; margin-top: 22px; }
+.segmented { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--radius-pill); background: var(--surface-3); border: 1px solid var(--line); }
+.segmented button {
+  border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--text-sm); font-weight: 600;
+  padding: 6px 14px; border-radius: var(--radius-pill); cursor: pointer; transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.segmented button:hover { color: var(--ink); }
+.segmented button[aria-pressed="true"] { background: var(--surface); color: var(--brand-ink); box-shadow: var(--shadow-xs); }
+.agent-card { animation: rise var(--slow) var(--ease) both; }
+.agent-card.d1 { animation-delay: 30ms; } .agent-card.d2 { animation-delay: 60ms; } .agent-card.d3 { animation-delay: 90ms; }
+.agent-card.d4 { animation-delay: 120ms; } .agent-card.d5 { animation-delay: 150ms; } .agent-card.d6 { animation-delay: 180ms; }
+.agent-card.d7 { animation-delay: 210ms; } .agent-card.d8 { animation-delay: 240ms; }
+.agent-card > strong { font-size: var(--text-md); margin-top: 6px; }
+.agent-icon { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 12px; color: var(--brand); background: var(--brand-soft); transition: transform var(--base) var(--ease); }
+.agent-icon.g-growth { color: #b4236c; background: #fdebf3; }
+.agent-icon.g-finance_people { color: var(--info); background: var(--info-soft); }
+:root[data-theme="dark"] .agent-icon.g-growth { color: #f59ac6; background: rgba(244, 114, 182, .14); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .agent-icon.g-growth { color: #f59ac6; background: rgba(244, 114, 182, .14); } }
+a.agent-card:hover .agent-icon { transform: scale(1.06) rotate(-4deg); }
+.agent-card small { display: inline-flex; align-items: center; gap: 5px; }
+.agent-try { color: var(--muted) !important; font-style: italic; font-weight: 500 !important; }
+.agent-open { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; color: var(--brand); font-size: var(--text-sm); font-weight: 650; opacity: 0; transform: translateX(-4px); transition: opacity var(--base) var(--ease), transform var(--base) var(--ease); }
+a.agent-card:hover .agent-open, a.agent-card:focus-visible .agent-open { opacity: 1; transform: none; }
+
+@media (max-width: 767px) {
+  .agent-toolbar { flex-direction: column; align-items: stretch; }
+  .segmented { overflow-x: auto; }
+  .segmented button { flex: 1; white-space: nowrap; }
+}
+@media (prefers-reduced-motion: reduce) { .rich-text.typing > :last-child::after { animation: none; } }
+/* The entrance animation ends at full opacity, so dim a locked card's contents instead of the card. */
+.agent-card.locked { opacity: 1; background: var(--surface-2); box-shadow: none; }
+.agent-card.locked > * { opacity: .62; }
+.agent-toolbar .search-field input { min-width: 300px; }

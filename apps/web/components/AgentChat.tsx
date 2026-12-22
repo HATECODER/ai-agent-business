@@ -1,13 +1,14 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
-import type { AgentCard, AgentProposal, AgentReply, ChatTurn, ConversationDetail, ConversationSummary, ProposalAction } from "@/lib/agent-types";
-import { MAX_HISTORY_TURNS, MAX_MESSAGE_CHARS, STATUS_LABELS } from "@/lib/agent-types";
-import { Bot, MessageSquarePlus, Sparkles } from "lucide-react";
+import type { AgentCard, ConversationSummary, ProposalAction } from "@/lib/agent-types";
+import { MAX_MESSAGE_CHARS, STATUS_LABELS } from "@/lib/agent-types";
+import { ArrowUp, Bot, MessageSquarePlus, Sparkles } from "lucide-react";
 
 import { AppShell } from "./shell/AppShell";
-import { ProposalCard } from "./ProposalCard";
+import { ChatMessages } from "./chat/ChatMessages";
+import { useChat } from "./chat/useChat";
 import { Notice } from "./ui/Notice";
 import { PageHeader } from "./ui/PageHeader";
 
@@ -24,92 +25,27 @@ interface Props {
   initialMessage?: string;
 }
 
-interface Exchange { question: string; reply?: AgentReply; error?: string; }
-
-const MODE_LABELS: Record<AgentReply["mode"], string> = {
-  ai: "AI + verified tools",
-  policy: "Safety rule",
-  offline: "Offline answer (AI unavailable)",
-  deterministic: "Deterministic",
-};
-
-
-function exchangesFrom(detail: ConversationDetail): Exchange[] {
-  const items: Exchange[] = [];
-  for (const message of detail.messages) {
-    if (message.role === "user") { items.push({ question: message.content }); continue; }
-    const last = items[items.length - 1];
-    const meta = message.metadata;
-    const reply: AgentReply = {
-      agent_id: meta.agent_id ?? detail.agent_id, conversation_id: detail.id, answer: message.content,
-      language: meta.language ?? "English", mode: meta.mode ?? "ai",
-      reference_date: meta.reference_date ?? "", sources: meta.sources ?? [],
-      proposals: meta.proposals ?? [], limitations: [],
-    };
-    if (last && !last.reply) last.reply = reply; else items.push({ question: "", reply });
-  }
-  return items;
-}
-
 export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, conversations, assistant, initialMessage }: Props) {
   const chatPath = assistant ? "/api/bff/assistant/chat" : `/api/bff/agents/${agent?.id ?? ""}/chat`;
+  const chat = useChat(chatPath, conversations);
   const [message, setMessage] = useState(initialMessage ?? "");
-  const [exchanges, setExchanges] = useState<Exchange[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [conversationId, setConversationId] = useState<string | null>(null);
-  const [recent, setRecent] = useState<ConversationSummary[]>(conversations);
-  const [historyError, setHistoryError] = useState("");
+  const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  function newChat() { setConversationId(null); setExchanges([]); setHistoryError(""); }
-
-  async function openConversation(id: string) {
-    if (loading) return;
-    setHistoryError("");
-    try {
-      const response = await fetch(`/api/bff/conversations/${id}`, { credentials: "same-origin" });
-      const payload = await response.json() as ConversationDetail | { detail?: string };
-      if (!response.ok || !("messages" in payload)) { setHistoryError("That chat could not be loaded."); return; }
-      setConversationId(payload.id);
-      setExchanges(exchangesFrom(payload));
-    } catch { setHistoryError("That chat could not be loaded."); }
-  }
-
-  function history(): ChatTurn[] {
-    const turns: ChatTurn[] = [];
-    for (const item of exchanges) {
-      if (!item.reply) continue;
-      turns.push({ role: "user", content: item.question }, { role: "assistant", content: item.reply.answer.slice(0, 4000) });
-    }
-    return turns.slice(-MAX_HISTORY_TURNS);
-  }
+  useEffect(() => {
+    if (chat.exchanges.length) endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [chat.exchanges]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
     const question = message.trim();
-    if (!ready || !agent || question.length < 2 || loading) return;
-    setLoading(true); setMessage("");
-    const index = exchanges.length;
-    setExchanges(items => [...items, { question }]);
-    try {
-      const response = await fetch(chatPath, {
-        method: "POST", credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(conversationId ? { message: question, conversation_id: conversationId } : { message: question, history: history() }),
-      });
-      const payload = await response.json() as AgentReply | { detail?: string };
-      if (response.ok && "answer" in payload && payload.conversation_id && payload.conversation_id !== conversationId) {
-        const id = payload.conversation_id;
-        setConversationId(id);
-        setRecent(items => [{ id, agent_id: payload.agent_id, title: question.slice(0, 80), updated_at: new Date().toISOString() }, ...items.filter(item => item.id !== id)]);
-      }
-      setExchanges(items => items.map((item, i) => i !== index ? item
-        : !response.ok || !("answer" in payload)
-          ? { ...item, error: "detail" in payload && payload.detail ? payload.detail : "Agent unavailable." }
-          : { ...item, reply: payload }));
-    } catch {
-      setExchanges(items => items.map((item, i) => i === index ? { ...item, error: "Agent unavailable." } : item));
-    } finally { setLoading(false); }
+    if (!ready || !agent || question.length < 2 || chat.loading) return;
+    setMessage("");
+    await chat.send(question);
+    inputRef.current?.focus();
   }
+
+  function pick(example: string) { setMessage(example); inputRef.current?.focus(); }
 
   return <AppShell active={assistant ? "copilot" : "agents"} workspaceName={workspaceName} roleLabel={roleLabel} account={ready ? "signed_in" : "signed_out"}>
       <PageHeader icon={assistant ? Sparkles : Bot} eyebrow={agent ? STATUS_LABELS[agent.status] : "AI agent"}
@@ -120,41 +56,34 @@ export function AgentChat({ workspaceName, roleLabel, ready, agent, approvable, 
       {ready && agent && !agent.available && <Notice tone="warning" title="Not available">{agent.status === "planned" ? `Coming soon. Needs: ${agent.data_needed}` : "Your role cannot use this agent."}</Notice>}
       <div className="chat-layout">
       <aside className="chat-history panel" aria-label="Recent chats">
-        <button type="button" className="secondary-button" onClick={newChat} disabled={loading}><MessageSquarePlus size={16} aria-hidden="true" />New chat</button>
+        <button type="button" className="secondary-button" onClick={chat.newChat} disabled={chat.loading}><MessageSquarePlus size={16} aria-hidden="true" />New chat</button>
         <span className="eyebrow">Recent chats</span>
-        {recent.length === 0 && <p className="muted-small">Your saved chats {assistant ? "with the Assistant" : "with this agent"} appear here.</p>}
-        <ul>{recent.map(item => <li key={item.id}><button type="button" className={item.id === conversationId ? "active" : ""} onClick={() => openConversation(item.id)}>{item.title}</button></li>)}</ul>
-        {historyError && <p className="proposal-error" role="alert">{historyError}</p>}
+        {chat.recent.length === 0 && <p className="muted-small">Your saved chats {assistant ? "with the Assistant" : "with this agent"} appear here.</p>}
+        <ul>{chat.recent.map(item => <li key={item.id}><button type="button" className={item.id === chat.conversationId ? "active" : ""} onClick={() => chat.openConversation(item.id)}>{item.title}</button></li>)}</ul>
+        {chat.historyError && <p className="proposal-error" role="alert">{chat.historyError}</p>}
       </aside>
       <section className="chat-panel panel">
         <div className="chat-thread" aria-live="polite">
-          {exchanges.length === 0 && <div className="empty-state">
+          {chat.exchanges.length === 0 && <div className="empty-state">
             <span className="empty-icon" aria-hidden="true">{assistant ? <Sparkles size={22} /> : <Bot size={22} />}</span>
             <h3>Ask in English, বাংলা or Banglish</h3>
             <p>Numbers come from your data. Anything that changes data waits for your approval.</p>
-            {agent && <div className="prompt-list">{agent.examples.map(example => <button key={example} type="button" onClick={() => setMessage(example)}>{example}</button>)}</div>}
+            {agent && <div className="prompt-list">{agent.examples.map(example => <button key={example} type="button" onClick={() => pick(example)}>{example}</button>)}</div>}
           </div>}
-          {exchanges.map((item, index) => <div key={index} className="chat-exchange">
-            {item.question && <div className="bubble user">{item.question}</div>}
-            {!item.reply && !item.error && <div className="bubble agent pending">Checking your business data…</div>}
-            {item.error && <div className="notice error" role="alert"><strong>Answer unavailable</strong><span>{item.error}</span></div>}
-            {item.reply && <div className="bubble agent">
-              <p className="answer-text">{item.reply.answer}</p>
-              {item.reply.sources.length > 0 && <dl className="source-chips">{item.reply.sources.map((source, i) => <div key={`${source.label}-${i}`}><dt>Source</dt><dd>{source.value}</dd></div>)}</dl>}
-              {item.reply.proposals.map(proposal => <ProposalCard key={proposal.id} initial={proposal} canApprove={approvable.includes(proposal.action_type)} />)}
-              {assistant && assistant.agentNames[item.reply.agent_id] && <p className="answer-meta">Answered by <a href={`/agents/${item.reply.agent_id}`}>{assistant.agentNames[item.reply.agent_id]}</a> · open it to keep going with that agent</p>}
-              <p className="answer-meta">Data date: {item.reply.reference_date} · {item.reply.language} · {MODE_LABELS[item.reply.mode] ?? item.reply.mode}</p>
-            </div>}
-          </div>)}
+          <ChatMessages exchanges={chat.exchanges} approvable={approvable} agentNames={assistant?.agentNames} />
+          <div ref={endRef} />
         </div>
         <form className="chat-compose" onSubmit={send}>
           <label className="sr-only" htmlFor="agent-message">Message</label>
-          <textarea id="agent-message" value={message} maxLength={MAX_MESSAGE_CHARS} rows={2}
+          <textarea id="agent-message" ref={inputRef} value={message} maxLength={MAX_MESSAGE_CHARS} rows={1}
             placeholder="Type your question… (e.g. Kon product er stock kom?)"
             onChange={event => setMessage(event.target.value)}
             onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
-          <button className="primary-button" disabled={!ready || !agent?.available || loading || message.trim().length < 2}>{loading ? "Thinking…" : "Send"}</button>
+          <button className="primary-button" disabled={!ready || !agent?.available || chat.loading || message.trim().length < 2}>
+            {chat.loading ? "Thinking…" : <><ArrowUp size={16} aria-hidden="true" />Send</>}
+          </button>
         </form>
+        <p className="compose-hint">Enter to send · Shift+Enter for a new line · {message.length}/{MAX_MESSAGE_CHARS}</p>
       </section>
       </div>
   </AppShell>;

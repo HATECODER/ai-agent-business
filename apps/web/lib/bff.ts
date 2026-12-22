@@ -8,6 +8,7 @@ import type { ClaimBody, PaymentClaim, PaymentSettings, PublicInvoice } from "./
 import type { MembersView, Role, WorkspaceChoice } from "./workspaces";
 import type { Section } from "./dashboard";
 import type { AgentCard, AgentProposal, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, InvoiceList, InvoiceView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
+import { approvableActions } from "./agent-types";
 
 export interface WorkspaceSession {
   workspace_id: string;
@@ -786,5 +787,29 @@ export async function loadDashboard(): Promise<DashboardLoad> {
     };
   } catch {
     return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}
+
+/** Pending proposals plus the action types this member may approve, for the drawer and the approvals badge. */
+export async function forwardPendingApprovals(): Promise<Response> {
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) return Response.json({ detail: "Authentication required." }, { status: 401 });
+  const headers = { "Cache-Control": "no-store" };
+  try {
+    const { token } = await auth0.getAccessToken();
+    const ws = activeWorkspace(session, config);
+    const [workspace, proposals] = await Promise.all([apiFetch("/api/v1/workspace", token, ws.id), apiFetch("/api/v1/proposals", token, ws.id)]);
+    if (!workspace.ok) return Response.json({ detail: "Workspace unavailable." }, { status: workspace.status === 403 ? 403 : 503, headers });
+    const access = (await workspace.json()) as WorkspaceSession;
+    const list = proposals.ok ? ((await proposals.json()) as { proposals: AgentProposal[] }).proposals : [];
+    return Response.json({
+      proposals: list.filter(item => item.status === "pending"),
+      approvable: approvableActions(access.permissions),
+      visible: proposals.ok,
+    }, { headers });
+  } catch {
+    return Response.json({ detail: "Approvals unavailable." }, { status: 503, headers });
   }
 }

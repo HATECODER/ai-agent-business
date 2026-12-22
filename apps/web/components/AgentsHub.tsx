@@ -3,6 +3,7 @@ import { GROUP_LABELS, STATUS_LABELS } from "@/lib/agent-types";
 import { Bot, CheckCircle2, Clock, ShieldCheck } from "lucide-react";
 
 import { accountFor } from "@/lib/ui-prefs";
+import { AgentDirectory } from "./agents/AgentDirectory";
 import { AppShell } from "./shell/AppShell";
 import { MetricCard } from "./ui/EmptyState";
 import { Notice, StateNotice } from "./ui/Notice";
@@ -30,28 +31,6 @@ export function AgentsHub({ workspaceName, roleLabel, state, agents }: Props) {
         <MetricCard label="Coming soon" value={agents.length - live} icon={Clock} />
         <MetricCard label="Changes without approval" value={0} icon={ShieldCheck} hint="Every change waits for you" />
       </section>}
-      {GROUPS.map(group => {
-        const items = agents.filter(agent => agent.group === group);
-        if (!items.length) return null;
-        return <section key={group} className="agent-group">
-          <h2>{GROUP_LABELS[group].en} <span className="bn">· {GROUP_LABELS[group].bn}</span></h2>
-          <div className="agent-grid">
-            {items.map(agent => {
-              const body = <>
-                <div className="agent-card-top"><strong>{agent.name_en}</strong><span className={`status-pill ${agent.status}`}>{STATUS_LABELS[agent.status]}</span></div>
-                <span className="bn">{agent.name_bn}</span>
-                <p>{agent.description}</p>
-                {agent.status === "planned"
-                  ? <small>Needs: {agent.data_needed}</small>
-                  : !agent.available ? <small>Not available for your role.</small>
-                  : agent.examples[0] ? <small>Try: “{agent.examples[0]}”</small> : null}
-              </>;
-              return agent.available
-                ? <a key={agent.id} className="agent-card" href={`/agents/${agent.id}`}>{body}</a>
-                : <div key={agent.id} className="agent-card locked" aria-disabled="true">{body}</div>;
-            })}
-          </div>
-        </section>;
-      })}
+      {state === "ready" && <AgentDirectory agents={agents} />}
   </AppShell>;
 }
