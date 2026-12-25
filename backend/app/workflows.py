@@ -24,6 +24,7 @@ from backend.app.authorization import (
     require_permission,
 )
 from backend.app.database import tenant_transaction
+from backend.app.inventory import read_all_inventory
 
 if TYPE_CHECKING:  # pragma: no cover
     from backend.app.actions import Proposal
@@ -254,7 +255,7 @@ def _shop(services: AgentServices, authority: TenantAuthority):
 def _low_stock(services, authority, today: date, _params: dict) -> tuple[str, list[tuple[str, dict]]]:
     if services.inventory is None:
         raise LookupError("inventory")
-    items = sorted(services.inventory(authority, 100, None, True).items,
+    items = sorted(read_all_inventory(services.inventory, authority, low_stock_only=True),
                    key=lambda i: (i.quantity, i.sku))
     if not items:
         return "No variants are at or below their low-stock threshold.", []

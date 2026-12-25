@@ -1,3 +1,4 @@
+from dataclasses import replace
 import os
 from pathlib import Path
 from datetime import date, datetime, timedelta, timezone
@@ -567,6 +568,105 @@ def test_agent_proposals_are_tenant_isolated_and_execute_once(migrated_database)
     with tenant_transaction(migrated_database, authority_b()) as connection:
         assert connection.execute(text("SELECT COUNT(*) FROM tasks")).scalar_one() == 0
         assert connection.execute(text("SELECT COUNT(*) FROM action_proposals")).scalar_one() == 0
+
+
+def test_an_expired_proposal_is_saved_as_expired_with_its_audit_event(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+
+    start = datetime.now(timezone.utc)
+    clock = {"now": start}
+    store = DatabaseProposalStore(migrated_database, clock=lambda: clock["now"])
+    proposal = store.propose(authority_a(), "task_manager", "create_task",
+                             {"title": "Too late to approve", "category": "operations"})
+    clock["now"] = start + timedelta(hours=2)
+    for expected in ("Proposal expired", "status 'expired'"):
+        with pytest.raises(ProposalRejected, match=expected):
+            store.approve(authority_a(), proposal.id, "test-correlation")
+
+    with tenant_transaction(migrated_database, authority_a()) as connection:
+        status = connection.execute(
+            text("SELECT status FROM action_proposals WHERE id = :id"), {"id": proposal.id}).scalar_one()
+        events = connection.execute(
+            text("SELECT event_type FROM audit_events WHERE target_id = :id ORDER BY occurred_at"),
+            {"id": str(proposal.id)}).scalars().all()
+        created = connection.execute(
+            text("SELECT COUNT(*) FROM tasks WHERE title = 'Too late to approve'")).scalar_one()
+    assert (status, created) == ("expired", 0)
+    assert events == ["action.proposed", "action.expired"]
+
+
+def test_approvals_and_activity_stay_in_the_members_own_domain(migrated_database):
+    from backend.app.actions import DatabaseProposalStore
+    from backend.app.audit import database_audit_reader
+
+    store = DatabaseProposalStore(migrated_database)
+    read = database_audit_reader(migrated_database)
+    task = store.propose(authority_a(), "task_manager", "create_task",
+                         {"title": "Domain check task", "category": "operations"})
+    draft = store.propose(authority_a(), "marketing_content", "save_draft",
+                          {"kind": "content", "title": "Domain check draft", "body": "Eid offer text"})
+    leave = store.propose(authority_a(), "hr", "request_leave",
+                          {"employee_key": "EMP-001", "leave_type": "sick", "start_date": "2026-11-10",
+                           "end_date": "2026-11-10", "days": 1})
+    ids = {str(p.id) for p in (task, draft, leave)}
+    # RLS checks the membership, not the role, so the same login can stand in for each role.
+    seen = {
+        role: replace(authority_a(), role=role)
+        for role in (MerchantRole.OWNER, MerchantRole.ADMIN, MerchantRole.OPERATIONS, MerchantRole.GROWTH)
+    }
+    expected = {MerchantRole.OWNER: ids, MerchantRole.ADMIN: ids,
+                MerchantRole.OPERATIONS: {str(task.id)}, MerchantRole.GROWTH: {str(draft.id)}}
+    for role, authority in seen.items():
+        assert {str(p.id) for p in store.list_pending(authority)} & ids == expected[role], role
+        events = read(authority, 100, None).events
+        assert {e.target_id for e in events} & ids == expected[role], role
+        assert all(e.is_you for e in events)
+    for role in (MerchantRole.FINANCE_VIEWER, MerchantRole.VIEWER):
+        for call in (store.list_pending, lambda who: read(who, 10, None)):
+            with pytest.raises(AuthorizationDenied):
+                call(replace(authority_a(), role=role))
+
+    # A domain role sees nothing about people, money settings or members.
+    with tenant_transaction(migrated_database, authority_a()) as connection:
+        for event in ("payment_settings.updated", "member.revoked", "workflow_rule.updated", "future.event"):
+            connection.execute(text("""
+                INSERT INTO audit_events (id, tenant_id, membership_id, identity_id, event_type,
+                    target_type, target_id, outcome, correlation_id)
+                VALUES (gen_random_uuid(), :t, :m, :i, :e, 'test', 'not-a-uuid', 'succeeded', 'test')
+            """), {"t": TENANT_A, "m": MEMBERSHIP_A, "i": IDENTITY_A, "e": event})
+    other = {e.event_type for e in read(seen[MerchantRole.OPERATIONS], 100, None).events
+             if not e.event_type.startswith("action.")}
+    assert other == {"workflow_rule.updated"}
+    assert all(e.event_type.startswith("action.") for e in read(seen[MerchantRole.GROWTH], 100, None).events)
+    assert "future.event" in {e.event_type for e in read(seen[MerchantRole.ADMIN], 100, None).events}
+
+    # Emails are only for members who may see the member list.
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE memberships SET email = 'owner@shop.example' WHERE id = :m"),
+                           {"m": MEMBERSHIP_A})
+    assert read(seen[MerchantRole.OWNER], 1, None).events[0].actor_email == "owner@shop.example"
+    assert read(seen[MerchantRole.OPERATIONS], 1, None).events[0].actor_email is None
+    with migrated_database.begin() as connection:  # later tests expect no email on this member
+        connection.execute(text("UPDATE memberships SET email = NULL WHERE id = :m"), {"m": MEMBERSHIP_A})
+
+    # Paging returns every event once, newest first, even when many share one timestamp.
+    everything = read(authority_a(), 100, None).events
+    paged, cursor = [], None
+    while True:
+        page = read(authority_a(), 2, cursor)
+        paged += page.events
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    assert [e.id for e in paged] == [e.id for e in everything]
+    assert [e.occurred_at for e in paged] == sorted((e.occurred_at for e in paged), reverse=True)
+
+    # Tenant B sees none of it, including when it guesses one of tenant A's cursors.
+    assert not {e.id for e in read(authority_b(), 100, None).events} & {e.id for e in everything}
+    assert read(authority_b(), 100, everything[0].id).events == []
+
+    for proposal in (task, draft, leave):
+        store.reject(authority_a(), proposal.id, "test-correlation")
 
 
 def test_runtime_cannot_delete_proposals_or_write_memory(migrated_database):

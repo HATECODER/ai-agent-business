@@ -116,7 +116,7 @@ If any condition fails, execution stops and a new proposal is required.
 - hidden buttons cannot be invoked directly through the API;
 - active-tenant switching changes scope and cannot reuse Tenant A IDs in Tenant B;
 - removed/suspended membership loses read, write, export, job, and approval access;
-- Operations/Growth scoped approvals cannot cross domains;
+- Operations/Growth scoped approvals and activity (`audit.read`) cannot cross domains: lists contain only actions the role may decide;
 - Finance Viewer cannot reach customer detail, campaign, inventory write, refund, or payment paths;
 - Platform Support sees no merchant records without an approved support session;
 - support-session expiry and revocation take effect immediately for new requests;

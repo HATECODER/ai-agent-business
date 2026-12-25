@@ -10,7 +10,9 @@ from pydantic import BaseModel, Field
 from backend.app.ai.language import detect_language, localized  # noqa: F401 (re-exported)
 from backend.app.authorization import Permission, TenantAuthority, require_permission
 from backend.app.business_facts import FinanceReader, InactiveCustomerReader, TaskReader
-from backend.app.inventory import InventoryReader
+from backend.app.inventory import InventoryReader, read_all_inventory
+
+MAX_LISTED_SKUS = 25
 
 
 class CopilotQuestion(StrEnum):
@@ -100,7 +102,7 @@ def build_copilot_reader(
 
         if question_type in (CopilotQuestion.RESTOCK, CopilotQuestion.RESTOCK_PROPOSAL):
             items = sorted(
-                inventory_reader(authority, 100, None, True).items,
+                read_all_inventory(inventory_reader, authority, low_stock_only=True),
                 key=lambda item: (item.quantity, item.sku),
             )
             if not items:
@@ -161,8 +163,10 @@ def build_copilot_reader(
                     proposal_items=proposals,
                 )
             summary = ", ".join(
-                f"{item.sku} ({item.quantity} in stock)" for item in items
+                f"{item.sku} ({item.quantity} in stock)" for item in items[:MAX_LISTED_SKUS]
             )
+            if len(items) > MAX_LISTED_SKUS:
+                summary += f", … (+{len(items) - MAX_LISTED_SKUS})"
             text = localized(
                 language,
                 f"{len(items)} product variants need attention: {summary}.",

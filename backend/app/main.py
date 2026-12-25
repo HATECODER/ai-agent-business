@@ -33,6 +33,7 @@ from backend.app.ai.runtime import (
     run_agent,
 )
 from backend.app.api_auth import AuthServices, deny_request, require_tenant_authority
+from backend.app.audit import AuditPage, AuditReader, AuditUnavailable, database_audit_reader
 from backend.app.authorization import (
     AuthorizationDenied,
     Permission,
@@ -319,6 +320,7 @@ def create_app(
     import_apply_planner: ImportApplyPlanner | None = None,
     pay_services: PayServices | None = None,
     workspace_services: WorkspaceServices | None = None,
+    audit_reader: AuditReader | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -334,6 +336,7 @@ def create_app(
     app.state.import_apply_planner = import_apply_planner
     app.state.pay_services = pay_services
     app.state.workspace_services = workspace_services
+    app.state.audit_reader = audit_reader
 
     def _import_service(request: Request, name: str):
         """One of the import services, configured on first use; 503 when imports are off."""
@@ -754,6 +757,28 @@ def create_app(
         except ActionUnavailable:
             deny_request(request, "approvals_unavailable", 503, "Approvals unavailable.")
 
+    @app.get("/api/v1/audit", response_model=AuditPage)
+    def list_audit_events(
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=100),
+        before: UUID | None = Query(default=None),
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> AuditPage:
+        try:
+            require_permission(authority, Permission.AUDIT_READ)
+        except AuthorizationDenied:
+            deny_request(request, "audit_permission_denied", 403, "Permission denied.")
+        reader = request.app.state.audit_reader
+        if reader is None:
+            try:
+                reader = database_audit_reader(create_database_engine())
+            except RuntimeError:
+                deny_request(request, "audit_configuration", 503, "Activity unavailable.")
+            request.app.state.audit_reader = reader
+        try:
+            return reader(authority, limit, before)
+        except AuditUnavailable:
+            deny_request(request, "audit_unavailable", 503, "Activity unavailable.")
 
     @app.get("/api/v1/agents/{agent_id}/conversations", response_model=ConversationList)
     def list_conversations(

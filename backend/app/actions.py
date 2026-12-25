@@ -21,6 +21,7 @@ from backend.app.authorization import (
     AuthorizationDenied,
     Permission,
     TenantAuthority,
+    granted_permissions,
     require_permission,
 )
 from backend.app.bookings import local_start, parse_time, within_hours
@@ -317,6 +318,12 @@ ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
     # Bulk stock changes need the same permission as a single stock change.
     "apply_inventory_import": Permission.INVENTORY_ADJUST,
 }
+
+
+def approvable_actions(authority: TenantAuthority) -> list[str]:
+    """The action types this member may decide; nothing else is shown to them."""
+    granted = granted_permissions(authority)
+    return [action for action, needed in ACTION_APPROVAL_PERMISSION.items() if needed in granted]
 
 
 class Proposal(BaseModel):
@@ -917,6 +924,7 @@ class DatabaseProposalStore:
             raise ActionUnavailable("Proposal store unavailable.") from error
 
     def list_pending(self, authority: TenantAuthority) -> list[Proposal]:
+        """Proposals this member may decide. Payloads can hold pay or leave details."""
         require_permission(authority, Permission.APPROVALS_READ)
         try:
             with tenant_transaction(self.engine, authority) as connection:
@@ -924,9 +932,11 @@ class DatabaseProposalStore:
                     text("""
                         SELECT * FROM action_proposals
                         WHERE tenant_id = :t AND status = 'pending' AND expires_at > :now
+                          AND action_type = ANY(CAST(:actions AS text[]))
                         ORDER BY created_at LIMIT 50
                     """),
-                    {"t": UUID(authority.tenant_id), "now": self.clock()},
+                    {"t": UUID(authority.tenant_id), "now": self.clock(),
+                     "actions": approvable_actions(authority)},
                 ).mappings().all()
         except SQLAlchemyError as error:
             raise ActionUnavailable("Proposal store unavailable.") from error
@@ -943,6 +953,14 @@ class DatabaseProposalStore:
 
     def approve(self, authority: TenantAuthority, proposal_id: UUID,
                 correlation_id: str) -> Proposal:
+        decided = self._execute_or_expire(authority, proposal_id, correlation_id)
+        if decided.status == "expired":
+            raise ProposalRejected("Proposal expired. Ask the agent again to create a new one.")
+        return decided
+
+    def _execute_or_expire(self, authority: TenantAuthority, proposal_id: UUID,
+                           correlation_id: str) -> Proposal:
+        """Returns an expired proposal instead of raising, so its status and audit row commit."""
         now = self.clock()
         try:
             with tenant_transaction(self.engine, authority) as connection:
@@ -956,12 +974,13 @@ class DatabaseProposalStore:
                 if row["status"] != "pending":
                     raise ProposalRejected(f"Proposal cannot be approved from status '{row['status']}'.")
                 if row["expires_at"] <= now:
-                    connection.execute(
-                        text("UPDATE action_proposals SET status = 'expired', decided_at = :now WHERE id = :id"),
+                    expired = connection.execute(
+                        text("UPDATE action_proposals SET status = 'expired', decided_at = :now "
+                             "WHERE id = :id RETURNING *"),
                         {"now": now, "id": proposal_id},
-                    )
+                    ).mappings().one()
                     _audit(connection, authority, "action.expired", proposal_id, "expired", correlation_id)
-                    raise ProposalRejected("Proposal expired. Ask the agent again to create a new one.")
+                    return _row_to_proposal(expired)
                 if payload_hash(row["payload"]) != row["payload_hash"]:
                     raise ProposalRejected("Proposal integrity check failed.")
                 proposal = _row_to_proposal(row)

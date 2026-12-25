@@ -3,23 +3,9 @@
 import { useState } from "react";
 
 import type { AgentProposal } from "@/lib/agent-types";
-import { bdt } from "@/lib/agent-types";
+import { ACTION_LABELS, bdt } from "@/lib/agent-types";
 import { Check, ShieldCheck, X } from "lucide-react";
 import { useToast } from "./ui/Toast";
-
-const ACTION_LABELS: Record<AgentProposal["action_type"], string> = {
-  create_task: "Create task",
-  save_draft: "Save draft",
-  update_task: "Update task",
-  adjust_stock: "Adjust stock",
-  set_workflow_rule: "Workflow rule",
-  draft_purchase_order: "Purchase order draft",
-  book_appointment: "Book appointment",
-  change_appointment: "Change appointment",
-  record_payment: "Record payment",
-  request_leave: "Leave request",
-  apply_inventory_import: "Apply CSV import",
-};
 
 const WORKFLOW_NAMES: Record<string, string> = {
   low_stock_task: "Low stock → restock task",

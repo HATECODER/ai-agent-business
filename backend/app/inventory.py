@@ -45,6 +45,26 @@ class InventoryPage(BaseModel):
 
 InventoryReader = Callable[[TenantAuthority, int, UUID | None, bool], InventoryPage]
 
+PAGE_SIZE = 100
+MAX_PAGES = 100
+
+
+def read_all_inventory(reader: InventoryReader, authority: TenantAuthority,
+                       low_stock_only: bool = False) -> list[InventoryItem]:
+    """Every matching stock row, for totals and searches that would be wrong on one page.
+
+    Above 10,000 rows this fails instead of returning a partial list as if it were complete.
+    """
+    items: list[InventoryItem] = []
+    after: UUID | None = None
+    for _ in range(MAX_PAGES):
+        page = reader(authority, PAGE_SIZE, after, low_stock_only)
+        items.extend(page.items)
+        after = page.next_cursor
+        if after is None:
+            return items
+    raise InventoryUnavailable("Inventory is too large to read at once.")
+
 
 def database_inventory_reader(engine: Engine) -> InventoryReader:
     def read(

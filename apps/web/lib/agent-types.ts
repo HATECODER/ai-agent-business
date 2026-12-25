@@ -30,6 +30,20 @@ export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
   apply_inventory_import: "inventory.adjust",
 };
 
+export const ACTION_LABELS: Record<ProposalAction, string> = {
+  create_task: "Create task",
+  save_draft: "Save draft",
+  update_task: "Update task",
+  adjust_stock: "Adjust stock",
+  set_workflow_rule: "Workflow rule",
+  draft_purchase_order: "Purchase order draft",
+  book_appointment: "Book appointment",
+  change_appointment: "Change appointment",
+  record_payment: "Record payment",
+  request_leave: "Leave request",
+  apply_inventory_import: "Apply CSV import",
+};
+
 export function approvableActions(permissions: string[]): ProposalAction[] {
   return (Object.keys(APPROVAL_PERMISSION) as ProposalAction[]).filter(a => permissions.includes(APPROVAL_PERMISSION[a]));
 }

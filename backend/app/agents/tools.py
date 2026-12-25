@@ -50,7 +50,7 @@ from backend.app.business_facts import (
     UnpaidOrderReader,
 )
 from backend.app.business_profile import BusinessProfile
-from backend.app.inventory import InventoryItem, InventoryReader
+from backend.app.inventory import InventoryItem, InventoryReader, read_all_inventory
 from backend.app.hiring import HiringReader, applicant_facts, opening_summary
 from backend.app.performance import TaskHistoryReader, performance_facts
 from backend.app.invoices import InvoiceReader, invoice_as_text
@@ -153,7 +153,7 @@ def _params(properties: dict[str, Any] | None = None, required: list[str] | None
 
 def _all_inventory(ctx: ToolContext) -> list[InventoryItem]:
     require_permission(ctx.authority, Permission.INVENTORY_READ)
-    return ctx.need("inventory")(ctx.authority, 100, None, False).items
+    return read_all_inventory(ctx.need("inventory"), ctx.authority)
 
 
 def _stock_row(item: InventoryItem) -> dict[str, Any]:
@@ -171,7 +171,7 @@ def _stock_row(item: InventoryItem) -> dict[str, Any]:
 def _low_stock(ctx: ToolContext, _args: dict) -> ToolResult:
     require_permission(ctx.authority, Permission.INVENTORY_READ)
     items = sorted(
-        ctx.need("inventory")(ctx.authority, 100, None, True).items,
+        read_all_inventory(ctx.need("inventory"), ctx.authority, low_stock_only=True),
         key=lambda item: (item.quantity, item.sku),
     )
     rows = [
