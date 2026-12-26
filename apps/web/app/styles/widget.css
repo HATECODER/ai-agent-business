@@ -1,0 +1,14 @@
+/* The website chat frame (/w/<key>) and its settings page. */
+.widget-page { height: 100dvh; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--surface); }
+.widget-head h1 { margin: 0; font-size: var(--text-md); }
+.widget-head p, .widget-note { margin: 0; color: var(--muted); font-size: var(--text-xs); }
+.widget-thread { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.widget-thread .bubble { margin: 0; max-width: 85%; padding: 9px 13px; font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.widget-thread .bubble.user { align-self: flex-end; }
+.widget-thread .bubble.agent { align-self: flex-start; }
+.widget-person { display: block; font-size: var(--text-xs); color: var(--brand-ink); }
+.widget-error { margin: 0; color: var(--danger); font-size: var(--text-sm); }
+.widget-compose { display: flex; gap: 8px; align-items: flex-end; }
+.widget-compose textarea { flex: 1; resize: none; max-height: 120px; font-size: 16px; }
+.widget-closed { margin: auto; text-align: center; color: var(--muted); }
+.snippet { margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--font-mono); font-size: var(--text-xs); }

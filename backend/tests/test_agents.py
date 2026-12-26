@@ -167,6 +167,7 @@ def test_visible_agents_respect_role_permissions():
     ("Which products are low on stock?", "English"),
     ("কোন পণ্যের স্টক কম?", "Bangla"),
     ("Kon product er stock kom ache?", "Banglish"),
+    ("Is it ৳850?", "English"),
     ("vai 20 ta nile kom porbe?", "Banglish"),
 ])
 def test_language_detection(message, expected):

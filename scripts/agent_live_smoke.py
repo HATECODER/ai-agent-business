@@ -53,6 +53,7 @@ from backend.app.business_facts import (
 from backend.app.business_profile import BusinessProfile
 from backend.app.leads import Lead, LeadDetail, LeadList, LeadSignals, score_lead
 from backend.app.timeline import TimelinePage
+from backend.app.widget import answer_visitor, policy_reply
 from backend.app.inventory import InventoryItem, InventoryPage
 from backend.app.workflows import _rule as _wf_rule
 from backend.app.procurement import Supplier, SupplierProduct
@@ -432,6 +433,54 @@ def load_cases(path: str) -> list[dict]:
             for c in cases]
 
 
+class FixtureChat:
+    """The website chat's database functions over the fixture catalog."""
+
+    def __init__(self):
+        rows = fixture_services([]).inventory(AUTHORITY, 100, None, False).items
+        self.rows = [{"product": r.product_name, "variant": r.variant_name, "price_minor": r.base_price_minor,
+                      "in_stock": r.quantity > 0, "text": f"{r.product_name} {r.variant_name} {r.sku}".casefold()}
+                     for r in rows]
+        self.handoffs: list[str] = []
+
+    def receive(self, _session, _message):
+        return {"status": "ok", "history": [], "shop": {"shop_name": "Fictional Nupur Fashion"}, "position": 1}
+
+    def reply(self, _session, _message):
+        return 2
+
+    def catalog(self, _session, words):
+        ranked = sorted(self.rows, key=lambda r: -sum(w in r["text"] for w in words))
+        found = [r for r in ranked if not words or any(w in r["text"] for w in words)][:12]
+        return [{k: v for k, v in r.items() if k != "text"} for r in found]
+
+    def capture_lead(self, _session, _lead):
+        return "saved"
+
+    def handoff(self, _session, reason):
+        self.handoffs.append(reason)
+        return "requested"
+
+
+def run_widget_cases(path: str, model, pause: float) -> int:
+    """Website chat cases: a fixed rule or a grounded answer, never an invented number."""
+    failures = 0
+    cases = json.loads((ROOT / path).read_text(encoding="utf-8"))["cases"]
+    for case in cases:
+        chat = FixtureChat()
+        reply = answer_visitor(chat, "smoke", case["message"], REF, lambda: model).reply
+        if case["expect"] == "answer":
+            ok = all(any(o in _normalize(reply) for o in map(_normalize, text.split("|"))) for text in case["answer_contains"])
+            time.sleep(pause)
+        else:
+            ok = policy_reply(case["message"]) is not None and chat.handoffs == [
+                r for r in [case["expect"]] if r != "refused"]
+        failures += not ok
+        print(f"{'PASS' if ok else 'FAIL'}  {case['id']:<18} {case['message']}\n      {reply}\n")
+    print(f"{failures} failing case(s) of {len(cases)}.")
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", default="", help="Comma-separated agent ids")
@@ -444,6 +493,8 @@ def main(argv: list[str] | None = None) -> int:
     if model is None:
         print("AI is not configured: set BIZPILOT_AI_MODE=gemini and GEMINI_API_KEY.")
         return 2
+    if args.cases and json.loads((ROOT / args.cases).read_text(encoding="utf-8")).get("contract") == "widget-v1":
+        return run_widget_cases(args.cases, model, args.pause)
     limits = RunLimits.from_env()
     only = {a for a in args.only.split(",") if a}
     failures = 0

@@ -211,6 +211,18 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
                      "bizpilot_accept_invitation(text, text, text, text)"):
         assert f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC" in sql
         assert f"GRANT EXECUTE ON FUNCTION {function} TO bizpilot_authenticator" in sql
+    # Chat widget: the public side is definer functions only, and members cannot touch sessions.
+    for table in ("widget_settings", "widget_sessions", "widget_messages"):
+        assert f"CREATE TABLE {table}" in sql
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+    assert "ON widget_sessions TO bizpilot_runtime" not in sql
+    assert "GRANT SELECT ON widget_messages TO bizpilot_runtime" in sql
+    for signature in ("bizpilot_widget_config(text)", "bizpilot_widget_start(text, text, text)",
+                      "bizpilot_widget_receive(text, text, integer)", "bizpilot_widget_reply(text, text)",
+                      "bizpilot_widget_messages(text, integer)", "bizpilot_widget_catalog(text, text[])",
+                      "bizpilot_widget_capture_lead(text, text, text, text)", "bizpilot_widget_handoff(text, text)"):
+        assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in sql
+        assert f"GRANT EXECUTE ON FUNCTION {signature} TO bizpilot_authenticator" in sql
     assert "GRANT DELETE" not in sql
 
 

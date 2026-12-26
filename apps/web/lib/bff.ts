@@ -595,7 +595,7 @@ export function forwardClaimDecision(claimId: string, decision: "propose" | "dis
 }
 
 /** Public pay page calls: no login and no workspace header; the link token is the only key. */
-async function publicApiPost(path: string, body: unknown): Promise<Response> {
+export async function publicApiPost(path: string, body: unknown): Promise<Response> {
   const config = readBffConfig();
   return fetch(new URL(path, config.apiBaseUrl), {
     method: "POST",
@@ -604,6 +604,11 @@ async function publicApiPost(path: string, body: unknown): Promise<Response> {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
+}
+
+/** Public reads by a key that is not secret (the website chat's settings). */
+export async function publicApiGet(path: string): Promise<Response> {
+  return fetch(new URL(path, readBffConfig().apiBaseUrl), { cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 }
 
 export type PublicInvoiceLoad = { state: "ready"; invoice: PublicInvoice } | { state: "not_found" | "busy" | "unavailable" };

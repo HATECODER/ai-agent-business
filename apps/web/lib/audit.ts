@@ -54,6 +54,7 @@ export function auditLabel(event: Pick<AuditEvent, "event_type" | "action_type" 
     const action = ACTION_LABELS[event.action_type as ProposalAction];
     return action ? `${decision}: ${action.toLowerCase()}` : decision;
   }
+  if (event.event_type === "widget_settings.updated") return event.outcome === "enabled" ? "Website chat settings saved (on)" : "Website chat settings saved (off)";
   if (event.event_type === "workflow_rule.updated") return `Workflow rule turned ${event.outcome === "enabled" ? "on" : "off"}`;
   const role = event.event_type.match(/^member\.role_changed\.(.+)$/u)?.[1];
   if (role) return `Role changed to ${isRole(role) ? ROLE_LABELS[role].toLowerCase() : role}`;

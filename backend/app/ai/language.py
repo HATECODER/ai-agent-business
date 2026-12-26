@@ -2,7 +2,8 @@
 
 import re
 
-BANGLA_SCRIPT = re.compile(r"[ঀ-৿]")
+# The taka sign (৳) is in the Bangla block but is used in English and Banglish too.
+BANGLA_SCRIPT = re.compile(r"[ঀ-৲৴-৿]")
 
 # Union of the prototype and November-demo word lists. Keep words that are
 # unlikely to appear in plain English business questions.

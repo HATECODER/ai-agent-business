@@ -1891,3 +1891,93 @@ def test_leads_are_scored_versioned_and_tenant_isolated(migrated_database):
     with pytest.raises(DBAPIError):
         with tenant_transaction(migrated_database, authority_a()) as connection:
             connection.execute(text("UPDATE leads SET phone = NULL, phone_last4 = NULL"))
+
+
+def test_chat_widget_is_capped_idempotent_and_tenant_isolated(migrated_database, monkeypatch):
+    import json
+
+    from backend.app.leads import DatabaseLeadStore, LeadInput
+    from backend.app.widget import (
+        DatabaseWidgetChat,
+        DatabaseWidgetSettings,
+        WidgetRejected,
+        WidgetSettingsInput,
+        session_hash,
+    )
+
+    monkeypatch.setenv("BIZPILOT_TURNSTILE_SECRET", "x")
+    settings, chat = DatabaseWidgetSettings(migrated_database), DatabaseWidgetChat(migrated_database)
+    shop = WidgetSettingsInput(enabled=True, allowed_origins=["https://shop-a.example"], daily_message_cap=3)
+    with pytest.raises(AuthorizationDenied):
+        settings.save(replace(authority_a(), role=MerchantRole.OPERATIONS), shop, "test")
+    saved = settings.save(authority_a(), shop, "test")
+    with pytest.raises(WidgetRejected, match="Someone else"):
+        settings.save(authority_a(), shop, "test")  # still says "nothing saved yet"
+    other = settings.save(authority_b(), shop.model_copy(update={"allowed_origins": ["https://shop-b.example"]}), "test")
+    assert saved.public_key != other.public_key and saved.record_version == 1
+
+    # Only the shop's own origin can start a chat, and switching off ends every chat.
+    assert chat.start(saved.public_key, "https://shop-b.example") == ("origin", "")
+    assert chat.start("A" * 22, "https://shop-a.example")[0] == "not_found"
+    status, token = chat.start(saved.public_key, "https://shop-a.example")
+    a = session_hash(token)
+    b = session_hash(chat.start(other.public_key, "https://shop-b.example")[1])
+    assert status == "started" and token not in json.dumps(chat.config(saved.public_key).model_dump())
+
+    # Each chat sees its own shop's catalog, with no count, cost or SKU.
+    ours, theirs = chat.catalog(a, ["tenant"]), chat.catalog(b, ["tenant"])
+    assert {r["product"] for r in ours} == {"Tenant A Shirt"} and {r["product"] for r in theirs} == {"Tenant B Shoe"}
+    assert set(ours[0]) == {"product", "variant", "price_minor", "in_stock"}
+    assert ours[0]["in_stock"] is True and chat.catalog(a, ["shoe"]) == []
+
+    first = chat.receive(a, "hello")
+    assert (first["status"], first["position"], first["history"]) == ("ok", 1, [])
+    assert set(first["shop"]) == {"shop_name", "tagline", "delivery_info", "payment_methods", "return_policy",
+                                  "contact_info"}
+    assert chat.reply(a, "Hi!") == 2
+    assert [h["role"] for h in chat.receive(a, "again")["history"]] == ["customer", "agent"]
+    assert [m.body for m in chat.messages(a, 1)] == ["Hi!", "again"] and chat.messages(b, 0) == []
+    assert chat.messages(session_hash("unknown"), 0) is None
+
+    # The daily cap is per shop, across sessions.
+    a2 = session_hash(chat.start(saved.public_key, "https://shop-a.example")[1])
+    assert chat.receive(a2, "third")["status"] == "ok"
+    assert chat.receive(a, "fourth")["status"] == "daily_limit" and chat.receive(b, "hi")["status"] == "ok"
+    assert settings.get(authority_a()).messages_today == 3
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE widget_sessions SET message_count = 30 WHERE session_token_hash = :h"), {"h": b})
+    assert chat.receive(b, "hi")["status"] == "session_limit"
+
+    # One lead per session; a known phone is linked, not duplicated; a missing phone is filled in later.
+    leads, today = DatabaseLeadStore(migrated_database), datetime.now(timezone.utc).date()
+
+    def widget_leads(authority):
+        return [x for x in leads.list(authority, today).leads if x.source == "widget"]
+
+    assert chat.capture_lead(a, LeadInput(name="Web Visitor", source="widget", interest="black shirt")) == "saved"
+    assert chat.capture_lead(a, LeadInput(name="Web Visitor", phone="01912345678", source="widget")) == "saved"
+    assert [(x.name, x.phone) for x in widget_leads(authority_a())] == [("Web Visitor", "01912345678")]
+    assert chat.capture_lead(a2, LeadInput(name="Same Person", phone="01912345678", source="widget")) == "saved"
+    assert len(widget_leads(authority_a())) == 1 and widget_leads(authority_b()) == []
+    assert chat.handoff(a, "discount") == chat.handoff(a, "discount") == "requested"
+    timeline = leads.detail(authority_a(), widget_leads(authority_a())[0].lead_key, today).timeline.events
+    assert sum("Asked for a person" in e.summary for e in timeline) == 1
+
+    # An expired chat and a switched-off widget both stop at once.
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE widget_sessions SET expires_at = CURRENT_TIMESTAMP WHERE session_token_hash = :h"),
+                           {"h": a2})
+    assert chat.receive(a2, "hi")["status"] == "expired" and chat.reply(a2, "x") is None
+    assert chat.capture_lead(a2, LeadInput(name="Late", source="widget")) == "expired"
+    settings.save(authority_a(), shop.model_copy(update={"enabled": False, "record_version": 1}), "test")
+    assert chat.config(saved.public_key) is None and chat.receive(a, "hi")["status"] == "expired"
+
+    # Members cannot read sessions or forge messages, and never see the other shop's.
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM widget_messages WHERE tenant_id = :a"),
+                                  {"a": TENANT_A}).scalar_one() == 0
+    for statement in ("SELECT * FROM widget_sessions", "SELECT bizpilot_widget_config('x')",
+                      "INSERT INTO widget_messages SELECT * FROM widget_messages"):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))

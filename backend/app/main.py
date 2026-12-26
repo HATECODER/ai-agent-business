@@ -152,6 +152,7 @@ from backend.app.inventory_import import (
 )
 from backend.app.import_policy import import_checker_from_environment
 from backend.app.pay_api import PayServices, pay_router, pay_services_from_env
+from backend.app.widget_api import WidgetServices, widget_router, widget_services_from_env
 from backend.app.workspaces_api import WorkspaceServices, workspace_services_from_env, workspaces_router
 
 
@@ -324,6 +325,7 @@ def create_app(
     pay_services: PayServices | None = None,
     workspace_services: WorkspaceServices | None = None,
     audit_reader: AuditReader | None = None,
+    widget_services: WidgetServices | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -340,6 +342,7 @@ def create_app(
     app.state.pay_services = pay_services
     app.state.workspace_services = workspace_services
     app.state.audit_reader = audit_reader
+    app.state.widget_services = widget_services
 
     def _import_service(request: Request, name: str):
         """One of the import services, configured on first use; 503 when imports are off."""
@@ -1115,6 +1118,13 @@ def create_app(
         return store
 
     app.include_router(leads_router(_leads, _proposals))
+
+    def _widget(request: Request) -> WidgetServices:
+        if request.app.state.widget_services is None:
+            request.app.state.widget_services = widget_services_from_env()
+        return request.app.state.widget_services
+
+    app.include_router(widget_router(_widget))
     return app
 
 

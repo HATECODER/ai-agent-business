@@ -116,6 +116,8 @@ class ToolContext:
     reference_date: date
     services: AgentServices
     proposals: list[Proposal] = field(default_factory=list)
+    # What the model was shown this turn, for checking the numbers in its answer.
+    tool_outputs: list[str] = field(default_factory=list)
 
     def need(self, name: str):
         value = getattr(self.services, name)

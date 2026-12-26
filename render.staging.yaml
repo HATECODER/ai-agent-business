@@ -46,6 +46,9 @@ services:
       # demo = synthetic November fixtures date; switch to "today" for real merchant data.
       - key: BIZPILOT_BUSINESS_DATE
         value: demo
+      # Website chat: Cloudflare Turnstile secret. Empty = no chat can start.
+      - key: BIZPILOT_TURNSTILE_SECRET
+        sync: false
 
   - type: web
     name: bizpilot-hatecoder-staging-web
@@ -82,6 +85,8 @@ services:
       - key: BIZPILOT_SESSION_REDIS_URL
         sync: false
       - key: BIZPILOT_SESSION_ENCRYPTION_KEY
+        sync: false
+      - key: BIZPILOT_TURNSTILE_SITE_KEY
         sync: false
       - key: BIZPILOT_IMPORT_MODE
         value: "validated"

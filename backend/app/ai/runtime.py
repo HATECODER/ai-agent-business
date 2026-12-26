@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from backend.app.actions import Proposal
 from backend.app.agents.registry import AgentSpec, AgentStatus
-from backend.app.agents.tools import TOOLS, AgentServices, ToolContext
+from backend.app.agents.tools import TOOLS, AgentServices, AgentTool, ToolContext
 from backend.app.ai.language import (
     answer_language_matches,
     detect_language,
@@ -111,6 +111,8 @@ def run_agent(
     context: ToolContext,
     model: ChatModel,
     limits: RunLimits,
+    registry: dict[str, AgentTool] = TOOLS,
+    instructions: str = BASE_INSTRUCTIONS,
 ) -> AgentReply:
     language = detect_language(message)
     base = {"agent_id": spec.id, "language": language, "reference_date": context.reference_date}
@@ -121,8 +123,8 @@ def run_agent(
     if spec.status is AgentStatus.PLANNED:
         raise AgentRunFailed("This agent is not available yet.")
 
-    tools = [TOOLS[name] for name in spec.tools if name in TOOLS]
-    system = BASE_INSTRUCTIONS.format(
+    tools = [registry[name] for name in spec.tools if name in registry]
+    system = instructions.format(
         name=spec.name_en, role=spec.instructions, today=context.reference_date.isoformat()
     ) + "\n" + language_instruction(language)
     if spec.uses_profile:
@@ -170,7 +172,7 @@ def run_agent(
                 raise AgentRunFailed("The request reached the safety limit for tool calls.")
             messages.append({
                 "role": "tool", "tool_call_id": call.id,
-                "content": _run_tool(call.name, call.arguments, spec, context, trace),
+                "content": _run_tool(call.name, call.arguments, spec, context, trace, registry),
             })
 
     if context.proposals:
@@ -188,11 +190,11 @@ def run_agent(
 
 
 def _run_tool(name: str, arguments: dict[str, Any], spec: AgentSpec,
-              context: ToolContext, trace: _Trace) -> str:
-    if name not in spec.tools or name not in TOOLS:
+              context: ToolContext, trace: _Trace, registry: dict[str, AgentTool]) -> str:
+    if name not in spec.tools or name not in registry:
         return json.dumps({"error": "This tool is not available to this agent."})
     try:
-        result = TOOLS[name].handler(context, arguments)
+        result = registry[name].handler(context, arguments)
     except AuthorizationDenied:
         return json.dumps({"error": "Your role does not allow this data."})
     except RunLimitError:
@@ -204,6 +206,7 @@ def _run_tool(name: str, arguments: dict[str, Any], spec: AgentSpec,
     encoded = json.dumps(result.data, ensure_ascii=False, default=str)
     if len(encoded) > MAX_TOOL_RESULT_CHARS:
         encoded = encoded[:MAX_TOOL_RESULT_CHARS] + '..."truncated"'
+    context.tool_outputs.append(encoded)
     return encoded
 
 

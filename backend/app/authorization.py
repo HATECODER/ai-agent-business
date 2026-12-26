@@ -75,6 +75,7 @@ class Permission(StrEnum):
     LEADS_READ = "leads.read"
     LEADS_LOG = "leads.log"
     LEADS_MANAGE = "leads.manage"
+    WIDGET_MANAGE = "widget.manage"
     COPILOT_USE = "copilot.use"
     AI_SETTINGS_MANAGE = "ai.settings.manage"
 
@@ -135,6 +136,7 @@ _ADMIN_GRANTS = _grants(
     Permission.LEADS_READ,
     Permission.LEADS_LOG,
     Permission.LEADS_MANAGE,
+    Permission.WIDGET_MANAGE,
     Permission.COPILOT_USE,
     Permission.AI_SETTINGS_MANAGE,
 )
