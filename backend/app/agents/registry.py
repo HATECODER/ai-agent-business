@@ -20,6 +20,7 @@ class AgentGroup(StrEnum):
     GROWTH = "growth"
     OPERATIONS = "operations"
     FINANCE_PEOPLE = "finance_people"
+    REVENUE = "revenue"
 
 
 class AgentStatus(StrEnum):
@@ -320,6 +321,21 @@ AGENTS: tuple[AgentSpec, ...] = (
         "overdue task, offer propose_task.",
         ("Ei mashe ke koyta task time moto sesh korse?", "Show Karim's task record for 30 days",
          "Which tasks are overdue right now?"),
+    ),
+    # ── Revenue ─────────────────────────────────────────────────────────────
+    AgentSpec(
+        "lead_manager", AgentGroup.REVENUE, "Lead Agent", "লিড এজেন্ট",
+        "Shows interested buyers (leads), how hot each one is and why, and proposes the next step.",
+        AgentStatus.LIVE, Permission.LEADS_READ,
+        ("lead_pipeline", "lead_detail", "customer_timeline", "propose_lead_update", "propose_task"),
+        "Answer lead questions only from tools. For who is hot, warm or cold, or how many leads "
+        "there are, call lead_pipeline and give each lead's key, name, score and band. The score "
+        "is worked out by fixed rules; explain it with why_this_score and never change it, guess "
+        "it or add your own. For one lead call lead_detail. When the owner says a lead was "
+        "contacted, qualified, won or lost, or asks for a follow-up, call propose_lead_update "
+        "right away (follow_up_in_days: tomorrow = 1; lost needs lost_reason). Never show or ask "
+        "for a full phone number and never promise a discount.",
+        ("Kon lead gulo hot?", "Why is this lead cold?", "Which leads need a follow-up?"),
     ),
 )
 

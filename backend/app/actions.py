@@ -28,6 +28,7 @@ from backend.app.bookings import local_start, parse_time, within_hours
 from backend.app.business_date import BUSINESS_TIMEZONE
 from backend.app.database import tenant_transaction
 from backend.app.inventory_import import ImportApplyRejected, apply_import
+from backend.app.leads import LeadRejected, UpdateLeadPayload, apply_lead_update
 from backend.app.pay_links import (
     PAY_LINK_PLACEHOLDER,
     PayRejected,
@@ -300,6 +301,7 @@ ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "record_payment": RecordPaymentPayload,
     "request_leave": RequestLeavePayload,
     "apply_inventory_import": ApplyInventoryImportPayload,
+    "update_lead": UpdateLeadPayload,
 }
 
 ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
@@ -317,6 +319,7 @@ ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
     "request_leave": Permission.PEOPLE_MANAGE,
     # Bulk stock changes need the same permission as a single stock change.
     "apply_inventory_import": Permission.INVENTORY_ADJUST,
+    "update_lead": Permission.LEADS_MANAGE,
 }
 
 
@@ -862,6 +865,13 @@ def _execute_apply_inventory_import(connection: Connection, authority: TenantAut
         raise ProposalRejected(str(error)) from error
 
 
+def _execute_update_lead(connection: Connection, authority: TenantAuthority, proposal: Proposal) -> dict:
+    try:
+        return apply_lead_update(connection, authority, proposal.payload)
+    except LeadRejected as error:
+        raise ProposalRejected(str(error)) from error
+
+
 EXECUTORS: dict[str, Executor] = {
     "create_task": _execute_create_task,
     "save_draft": _execute_save_draft,
@@ -874,6 +884,7 @@ EXECUTORS: dict[str, Executor] = {
     "record_payment": _execute_record_payment,
     "request_leave": _execute_request_leave,
     "apply_inventory_import": _execute_apply_inventory_import,
+    "update_lead": _execute_update_lead,
 }
 
 

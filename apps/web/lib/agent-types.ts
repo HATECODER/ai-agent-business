@@ -1,4 +1,4 @@
-export type AgentGroup = "growth" | "operations" | "finance_people";
+export type AgentGroup = "growth" | "revenue" | "operations" | "finance_people";
 export type AgentStatus = "live" | "drafting" | "planned";
 
 export interface AgentCard {
@@ -13,7 +13,7 @@ export interface AgentCard {
   data_needed: string;
 }
 
-export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order" | "book_appointment" | "change_appointment" | "record_payment" | "request_leave" | "apply_inventory_import";
+export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order" | "book_appointment" | "change_appointment" | "record_payment" | "request_leave" | "apply_inventory_import" | "update_lead";
 
 /** The permission the API requires to approve each action (mirrors backend actions.py). */
 export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
@@ -28,6 +28,7 @@ export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
   record_payment: "finance.payment.record",
   request_leave: "people.manage",
   apply_inventory_import: "inventory.adjust",
+  update_lead: "leads.manage",
 };
 
 export const ACTION_LABELS: Record<ProposalAction, string> = {
@@ -42,6 +43,7 @@ export const ACTION_LABELS: Record<ProposalAction, string> = {
   record_payment: "Record payment",
   request_leave: "Leave request",
   apply_inventory_import: "Apply CSV import",
+  update_lead: "Update lead",
 };
 
 export function approvableActions(permissions: string[]): ProposalAction[] {
@@ -127,6 +129,7 @@ export interface ChatTurn {
 
 export const GROUP_LABELS: Record<AgentGroup, { en: string; bn: string }> = {
   growth: { en: "Growth", bn: "গ্রোথ" },
+  revenue: { en: "Revenue", bn: "রেভিনিউ" },
   operations: { en: "Operations", bn: "অপারেশনস" },
   finance_people: { en: "Finance & People", bn: "ফাইন্যান্স ও পিপল" },
 };

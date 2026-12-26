@@ -1,11 +1,11 @@
 import {
-  Bot, CalendarDays, FileText, History, LayoutDashboard, Package, Receipt, ShieldCheck, ShoppingCart, Sparkles, Store, Users, Workflow,
+  Bot, CalendarDays, FileText, History, LayoutDashboard, Package, Receipt, ShieldCheck, ShoppingCart, Sparkles, Store, Target, Users, Workflow,
   type LucideIcon,
 } from "lucide-react";
 
 export type Section =
   | "dashboard" | "approvals" | "inventory" | "agents" | "drafts" | "workflows" | "purchases" | "invoices"
-  | "appointments" | "profile" | "copilot" | "members" | "audit";
+  | "appointments" | "leads" | "profile" | "copilot" | "members" | "audit";
 
 export interface NavItem { id: Section; href: string; label: string; icon: LucideIcon; }
 export interface NavGroup { label: string; items: NavItem[]; }
@@ -21,6 +21,9 @@ export const NAV_GROUPS: NavGroup[] = [
     { id: "agents", href: "/agents", label: "AI Agents", icon: Bot },
     { id: "drafts", href: "/drafts", label: "Drafts", icon: FileText },
     { id: "workflows", href: "/workflows", label: "Workflows", icon: Workflow },
+  ] },
+  { label: "Revenue", items: [
+    { id: "leads", href: "/leads", label: "Leads", icon: Target },
   ] },
   { label: "Business", items: [
     { id: "inventory", href: "/inventory", label: "Inventory", icon: Package },

@@ -90,7 +90,7 @@ export function apiHeaders(token: string, workspaceId: string): HeadersInit {
   };
 }
 
-async function apiFetch(path: string, token: string, workspaceId: string, init?: RequestInit): Promise<Response> {
+export async function apiFetch(path: string, token: string, workspaceId: string, init?: RequestInit): Promise<Response> {
   const config = readBffConfig();
   return fetch(new URL(path, config.apiBaseUrl), {
     ...init,
@@ -206,6 +206,54 @@ export type AgentsLoad =
   | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
   | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; agents: AgentCard[] };
 
+/** One page's data: the signed-in member's workspace plus one API read. */
+export type PageLoad<T> =
+  | { state: "configuration" | "signed_out" | "denied" | "unavailable" | "not_found"; workspaceName: string }
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; view: T };
+
+export async function loadPage<T>(path: string): Promise<PageLoad<T>> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration", workspaceName: "Merchant workspace" };
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration", workspaceName: config.workspaceName };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
+    const { token } = await auth0.getAccessToken();
+    const [workspaceResponse, viewResponse] = await Promise.all([
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch(path, token, ws.id),
+    ]);
+    if ([workspaceResponse, viewResponse].some(r => r.status === 401 || r.status === 403)) return { state: "denied", workspaceName: ws.name };
+    if (viewResponse.status === 404) return { state: "not_found", workspaceName: ws.name };
+    if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: ws.name };
+    return {
+      state: "ready", workspaceName: ws.name,
+      workspace: (await workspaceResponse.json()) as WorkspaceSession,
+      view: (await viewResponse.json()) as T,
+    };
+  } catch {
+    return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}
+
+/** Pass one uploaded file to the API unchanged. */
+export async function forwardFile(path: string, file: File, unavailable: string): Promise<Response> {
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) return Response.json({ detail: "Authentication required." }, { status: 401 });
+  try {
+    const { token } = await auth0.getAccessToken();
+    const body = new FormData();
+    body.set("file", file, file.name);
+    return await relayJson(await apiFetch(path, token, activeWorkspace(session, config).id, { method: "POST", body }));
+  } catch {
+    return Response.json({ detail: unavailable }, { status: 503 });
+  }
+}
+
 export async function loadAgentsWorkspace(): Promise<AgentsLoad> {
   if (!hasCompleteBffConfiguration()) {
     return { state: "configuration", workspaceName: "Merchant workspace" };
@@ -239,7 +287,7 @@ export async function loadAgentsWorkspace(): Promise<AgentsLoad> {
   }
 }
 
-async function forwardJson(path: string, body: unknown, unavailable: string, method: "POST" | "PUT" = "POST"): Promise<Response> {
+export async function forwardJson(path: string, body: unknown, unavailable: string, method: "POST" | "PUT" = "POST"): Promise<Response> {
   const config = readBffConfig();
   const auth0 = getAuth0Client();
   const session = auth0 ? await auth0.getSession() : null;

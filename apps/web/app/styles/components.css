@@ -126,7 +126,7 @@ td.number, th.number { text-align: right; }
 tfoot th, tfoot td { position: static; background: var(--surface-2); color: var(--ink); font-size: var(--text-sm); text-transform: none; letter-spacing: 0; border-top: 1px solid var(--line-strong); border-bottom: 0; }
 
 /* ---------- forms ---------- */
-input[type="text"], input[type="email"], input[type="search"], input[type="number"], input[type="tel"], input:not([type]), textarea, select {
+input[type="text"], input[type="email"], input[type="search"], input[type="number"], input[type="tel"], input[type="date"], input:not([type]), textarea, select {
   width: 100%; min-height: 40px; padding: 9px 12px; border-radius: 10px;
   border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
   transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);

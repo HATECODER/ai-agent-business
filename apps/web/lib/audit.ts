@@ -43,6 +43,8 @@ const EVENTS: Record<string, string> = {
   "employee.login_linked": "Employee linked to a login",
   "employee.login_unlinked": "Employee unlinked from a login",
   "workspace.created": "Workspace created",
+  "lead.created": "Lead added",
+  "lead.imported": "Leads imported from CSV",
 };
 
 /** What happened, in plain words. An event this page does not know yet still shows, as its raw name. */

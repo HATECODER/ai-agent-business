@@ -50,6 +50,7 @@ from backend.app.business_facts import (
     UnpaidOrderReader,
 )
 from backend.app.business_profile import BusinessProfile
+from backend.app.leads import DatabaseLeadStore, Lead
 from backend.app.inventory import InventoryItem, InventoryReader, read_all_inventory
 from backend.app.hiring import HiringReader, applicant_facts, opening_summary
 from backend.app.performance import TaskHistoryReader, performance_facts
@@ -103,6 +104,7 @@ class AgentServices:
     hr_policy: PolicyReader | None = None
     hiring: HiringReader | None = None
     task_history: TaskHistoryReader | None = None
+    leads: DatabaseLeadStore | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -364,7 +366,52 @@ def _propose(ctx: ToolContext, action_type: str, payload: dict) -> ToolResult:
     )
 
 
+def _lead_row(lead: Lead) -> dict[str, Any]:
+    """A lead for the model: never the full phone number."""
+    return {**lead.model_dump(mode="json", exclude={"phone", "reasons", "record_version", "created_at"}),
+            "why_this_score": [f"{r.label}: {r.points:+d}" for r in lead.reasons if r.applied]}
+
+
+def _lead_pipeline(ctx: ToolContext, args: dict) -> ToolResult:
+    status, band = (str(args.get(name) or "").casefold() or None for name in ("status", "band"))
+    result = ctx.need("leads").list(ctx.authority, ctx.reference_date, status=status, band=band)
+    return ToolResult(
+        {"count": len(result.leads), "status_counts": result.status_counts,
+         "band_counts": {name: sum(1 for lead in result.leads if lead.band == name)
+                         for name in ("hot", "warm", "cold")},
+         "leads": [_lead_row(lead) for lead in result.leads[:MAX_LIST_ROWS]],
+         **({"note": "Only the most recently changed leads were read."} if result.truncated else {})},
+        f"Leads: {len(result.leads)}" + (f" {band}" if band else "") + (f" {status}" if status else ""))
+
+
+def _lead_detail(ctx: ToolContext, args: dict) -> ToolResult:
+    key = str(args.get("lead_key", "")).strip()[:40]
+    found = ctx.need("leads").detail(ctx.authority, key, ctx.reference_date)
+    if found is None:
+        return ToolResult({"found": False, "lead_key": key}, f"Lead: {key} not found")
+    return ToolResult({"found": True, **_lead_row(found.lead),
+                       "history": [e.model_dump(mode="json") for e in found.timeline.events[:10]]},
+                      f"Lead: {found.lead.lead_key}")
+
+
+def _propose_lead_update(ctx: ToolContext, args: dict) -> ToolResult:
+    key = str(args.get("lead_key", "")).strip()[:40]
+    found = ctx.need("leads").detail(ctx.authority, key, ctx.reference_date)
+    if found is None:
+        return ToolResult({"error": f"Lead {key} was not found.", "fix": _FIELD_HELP["update_lead"]},
+                          "Proposal: update_lead rejected")
+    due = _due_date(ctx, {"due_in_days": args.get("follow_up_in_days")})
+    return _propose(ctx, "update_lead", {
+        "lead_key": found.lead.lead_key, "lead_name": found.lead.name,
+        "record_version": found.lead.record_version, "status": args.get("status") or None,
+        "next_follow_up_on": due.isoformat() if due else None,
+        "lost_reason": str(args.get("lost_reason") or "")[:200]})
+
+
 _FIELD_HELP = {
+    "update_lead": "lead_key like LD-1A2B3C4D from lead_pipeline; status one of new, contacted, "
+                   "qualified, quoted, won, lost; lost needs lost_reason; follow_up_in_days 0-90 "
+                   "(not for won or lost). Give at least a status or follow_up_in_days.",
     "create_task": "title 3-200 chars; category one of operations, growth, finance, general; "
                    "priority one of critical, high, medium, low; assignee 2-80 chars or omit; "
                    "due_in_days 0-90 or omit.",
@@ -1172,7 +1219,22 @@ def _staff_performance(ctx: ToolContext, args: dict) -> ToolResult:
                              f"{start.isoformat()} to {end.isoformat()}")
 
 
+_LEAD_STATUSES = ["new", "contacted", "qualified", "quoted", "won", "lost"]
+_LEAD_KEY = {"type": "string", "description": "Lead key like LD-1A2B3C4D."}
+
 TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
+    AgentTool("lead_pipeline",
+              "List leads with their score, band (hot, warm, cold) and the reasons, best score first.",
+              _params({"status": {"type": "string", "enum": _LEAD_STATUSES},
+                       "band": {"type": "string", "enum": ["hot", "warm", "cold"]}}), _lead_pipeline),
+    AgentTool("lead_detail", "One lead: score with reasons, follow-up date and recent history.",
+              _params({"lead_key": _LEAD_KEY}, ["lead_key"]), _lead_detail),
+    AgentTool("propose_lead_update",
+              "Propose a new status or follow-up date for one lead. An owner or admin approves it.",
+              _params({"lead_key": _LEAD_KEY, "status": {"type": "string", "enum": _LEAD_STATUSES},
+                       "follow_up_in_days": {"type": "integer", "minimum": 0, "maximum": 90},
+                       "lost_reason": {"type": "string"}}, ["lead_key"]),
+              _propose_lead_update, writes_proposal=True),
     AgentTool("low_stock_items",
               "List product variants at or below their low-stock level, with suggested restock units.",
               _params(), _low_stock),

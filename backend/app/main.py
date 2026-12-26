@@ -83,6 +83,8 @@ from backend.app.invoices import (
     database_invoice_reader,
     invoice_as_text,
 )
+from backend.app.leads import DatabaseLeadStore
+from backend.app.leads_api import leads_router
 from backend.app.money import database_cash_flow_reader, database_profit_reader
 from backend.app.people import (
     database_own_people_reader,
@@ -284,6 +286,7 @@ def _database_agent_services() -> AgentServices:
         hr_policy=database_policy_reader(engine),
         hiring=database_hiring_reader(engine),
         task_history=database_task_history_reader(engine),
+        leads=DatabaseLeadStore(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )
@@ -1104,6 +1107,14 @@ def create_app(
         return request.app.state.workspace_services
 
     app.include_router(workspaces_router(_workspaces))
+
+    def _leads(request: Request) -> DatabaseLeadStore:
+        store = _services(request).leads
+        if store is None:
+            deny_request(request, "leads_configuration", 503, "Leads unavailable.")
+        return store
+
+    app.include_router(leads_router(_leads, _proposals))
     return app
 
 

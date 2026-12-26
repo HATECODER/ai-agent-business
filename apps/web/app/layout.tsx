@@ -11,6 +11,7 @@ import "./styles/base.css";
 import "./styles/shell.css";
 import "./styles/components.css";
 import "./styles/pages.css";
+import "./styles/revenue.css";
 import "./styles/dashboard.css";
 import "./styles/chat.css";
 import "./styles/command.css";

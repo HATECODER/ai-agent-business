@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 
 import { whatsappUrl } from "@/lib/pay";
+import { detail, send } from "@/lib/send";
 import { ROLE_LABELS, assignableRoles, type MembersView, type Role } from "@/lib/workspaces";
 
 import { Link2, MessageCircle, UserPlus, Users, Copy } from "lucide-react";
@@ -18,24 +19,6 @@ interface Props {
   roleLabel: string;
   state: "configuration" | "signed_out" | "denied" | "unavailable" | "ready";
   view: MembersView | null;
-}
-
-async function send(path: string, method: "POST" | "PUT", body?: unknown): Promise<{ ok: boolean; payload: Record<string, unknown> }> {
-  try {
-    const response = await fetch(path, {
-      method, credentials: "same-origin",
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const payload = response.status === 204 ? {} : ((await response.json()) as Record<string, unknown>);
-    return { ok: response.ok, payload };
-  } catch {
-    return { ok: false, payload: { detail: "Could not reach BizPilot. Try again." } };
-  }
-}
-
-function detail(payload: Record<string, unknown>, fallback: string): string {
-  return typeof payload.detail === "string" ? payload.detail : fallback;
 }
 
 /** Members, roles, invitation links and employee logins for the active workspace. */

@@ -13,6 +13,7 @@ case results and answers on synthetic data only: never keys, URLs or real custom
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import csv
 import json
 import os
@@ -50,6 +51,8 @@ from backend.app.business_facts import (
     UnpaidOrderSummary,
 )
 from backend.app.business_profile import BusinessProfile
+from backend.app.leads import Lead, LeadDetail, LeadList, LeadSignals, score_lead
+from backend.app.timeline import TimelinePage
 from backend.app.inventory import InventoryItem, InventoryPage
 from backend.app.workflows import _rule as _wf_rule
 from backend.app.procurement import Supplier, SupplierProduct
@@ -151,6 +154,36 @@ def _rows(name: str) -> list[dict[str, str]]:
 
 def _d(value: str) -> date:
     return date.fromisoformat(value[:10])
+
+
+class FixtureLeads:
+    """Three fictional leads, scored by the real rules."""
+
+    def __init__(self):
+        def lead(key, name, status, interest, signals):
+            score, band, reasons = score_lead(signals)
+            return Lead(lead_key=key, name=name, phone=None, phone_last4="5678", source="facebook",
+                        status=status, interest=interest, expected_value_bdt=2500, customer_key=None,
+                        assigned_to=None, assigned_to_you=False, next_follow_up_on=None, lost_reason=None,
+                        record_version=1, created_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+                        last_contact_on=None, score=score, band=band, reasons=reasons)
+
+        self.leads = [
+            lead("LD-A0000001", "Fictional Rahima", "qualified", "Everyday Kurti",
+                 LeadSignals(has_orders=True, interest_in_stock=True, days_since_contact=1)),
+            lead("LD-A0000002", "Fictional Jamal", "new", "Leather Belt",
+                 LeadSignals(interest_in_stock=True, days_since_contact=3)),
+            lead("LD-A0000003", "Fictional Shirin", "contacted", "",
+                 LeadSignals(days_since_contact=20)),
+        ]
+
+    def list(self, _authority, _today, status=None, source=None, band=None):
+        rows = [x for x in self.leads if status in (None, x.status) and band in (None, x.band)]
+        return LeadList(leads=rows, status_counts=dict(Counter(x.status for x in self.leads)), truncated=False)
+
+    def detail(self, _authority, lead_key, _today, before=None):
+        found = next((x for x in self.leads if x.lead_key == lead_key.upper()), None)
+        return LeadDetail(lead=found, timeline=TimelinePage()) if found else None
 
 
 def fixture_services(proposals: list[Proposal]) -> AgentServices:
@@ -298,6 +331,7 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
             return proposal
 
     return AgentServices(
+        leads=FixtureLeads(),
         inventory=inventory, finance_day=finance_day, period=period, unpaid_orders=unpaid,
         inactive_customers=inactive, customer_timeline=timeline,
         product_sales=product_sales, customer_value=customer_value,

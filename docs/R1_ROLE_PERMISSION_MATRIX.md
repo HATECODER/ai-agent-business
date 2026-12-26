@@ -39,6 +39,9 @@ Legend: `âœ“` allowed, `Own` assigned/created records only, `Scoped` only th
 | `inventory.export` | âœ“ | âœ“ | âœ“ | â€” | â€” | â€” |
 | `tasks.read` | âœ“ | âœ“ | âœ“ | Own | â€” | âœ“ |
 | `tasks.manage` | âœ“ | âœ“ | âœ“ | Own | â€” | â€” |
+| `leads.read` | âœ“ | âœ“ | âœ“ | âœ“ | â€” | âœ“ |
+| `leads.log` (note a call, ask for a change) | âœ“ | âœ“ | âœ“ | âœ“ | â€” | â€” |
+| `leads.manage` (add, import, approve; full phone number) | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
 | `customers.segment.read` | âœ“ | âœ“ | â€” | âœ“ | â€” | â€” |
 | `customers.detail.read` | âœ“ | âœ“ | â€” | Scoped | â€” | â€” |
 | `customers.export` | âœ“ | â€” | â€” | â€” | â€” | â€” |

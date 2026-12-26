@@ -1799,3 +1799,95 @@ def test_signup_invites_and_member_changes_are_safe_and_isolated(migrated_databa
         with pytest.raises(DBAPIError):
             with tenant_transaction(engine, owner) as connection:
                 connection.execute(text(statement))
+
+
+def test_leads_are_scored_versioned_and_tenant_isolated(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.business_facts import database_customer_timeline_reader
+    from backend.app.leads import DatabaseLeadStore, LeadInput, LeadRejected
+
+    today = datetime.now(timezone.utc).date()
+    leads, proposals = DatabaseLeadStore(migrated_database), DatabaseProposalStore(migrated_database)
+    with migrated_database.begin() as connection:
+        customer = connection.execute(text("""
+            INSERT INTO customers (id, tenant_id, customer_key, display_name, source_reference, source_version,
+                observed_at)
+            VALUES (gen_random_uuid(), :t, 'CUST-LEAD', 'Repeat Buyer', 'test', 'v1', CURRENT_TIMESTAMP)
+            RETURNING id"""), {"t": TENANT_A}).scalar_one()
+        connection.execute(text("""
+            INSERT INTO orders (id, tenant_id, customer_id, order_key, order_date, status, total_amount_minor,
+                amount_received_minor, source_reference, source_version, observed_at)
+            SELECT gen_random_uuid(), :t, :c, 'ORD-LEAD-' || n, CURRENT_DATE, 'delivered', 100000, 0, 'test',
+                'v1', CURRENT_TIMESTAMP FROM generate_series(1, 60) AS n"""), {"t": TENANT_A, "c": customer})
+    key = leads.create(authority_a(), LeadInput(
+        name="Repeat Buyer", phone="+880 1712-345678", source="phone", interest="Tenant A shirt in blue",
+        expected_value_bdt=5_000_000, customer_key="cust-lead"), "test")
+    leads.create(authority_b(), LeadInput(name="Other Shop Lead", phone="01712345678"), "test")
+    with pytest.raises(LeadRejected, match="already open"):
+        leads.create(authority_a(), LeadInput(name="Same Phone", phone="01712345678"), "test")
+
+    def applied(lead):
+        return {r.rule for r in lead.reasons if r.applied}
+
+    lead = leads.detail(authority_a(), key, today).lead
+    assert applied(lead) == {"repeat_customer", "interest_in_stock", "high_value"}
+    assert (lead.score, lead.band, lead.phone) == (50, "warm", "01712345678")
+    viewer = replace(authority_a(), role=MerchantRole.VIEWER)
+    seen = leads.detail(viewer, key, today)
+    assert seen.lead.phone is None and seen.lead.phone_last4 == "5678"
+    # A viewer's history has no orders or amounts.
+    assert {e.channel for e in seen.timeline.events} == {"lead"}
+
+    # A contact is logged by staff and moves the score; a viewer cannot log or approve.
+    operations = replace(authority_a(), role=MerchantRole.OPERATIONS)
+    assert leads.log_contact(operations, key, "call", "Asked about sizes")
+    assert leads.detail(operations, key, today).lead.band == "hot"
+    for role in (MerchantRole.VIEWER, MerchantRole.FINANCE_VIEWER):
+        with pytest.raises(AuthorizationDenied):
+            leads.log_contact(replace(authority_a(), role=role), key, "call", "no")
+    payload = {"lead_key": key, "record_version": 1, "status": "qualified",
+               "next_follow_up_on": (today + timedelta(days=2)).isoformat()}
+    first = proposals.propose(operations, "lead_manager", "update_lead", payload)
+    stale = proposals.propose(authority_a(), "lead_manager", "update_lead", {**payload, "status": "contacted"})
+    for role in (MerchantRole.VIEWER, MerchantRole.OPERATIONS, MerchantRole.GROWTH):
+        with pytest.raises(AuthorizationDenied):
+            proposals.approve(replace(authority_a(), role=role), first.id, "test")
+    with pytest.raises(ProposalRejected, match="not found"):
+        proposals.approve(authority_b(), first.id, "test")
+    assert proposals.approve(authority_a(), first.id, "test").result["status"] == "qualified"
+    with pytest.raises(ProposalRejected, match="changed since"):
+        proposals.approve(authority_a(), stale.id, "test")
+    proposals.reject(authority_a(), stale.id, "test")
+
+    # The history pages through every row once, newest first, and matches the agent's view.
+    collected, cursor = [], None
+    while True:
+        page = leads.customer_timeline(authority_a(), "CUST-LEAD", cursor)[1]
+        collected += page.events
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    assert len({(e.kind, e.summary) for e in collected}) == len(collected) == 60 + 3  # orders + lead events
+    assert [e.at for e in collected] == sorted((e.at for e in collected), reverse=True)
+    assert database_customer_timeline_reader(migrated_database)(authority_a(), "CUST-LEAD").order_count == 50
+    with pytest.raises(ValueError):
+        leads.customer_timeline(authority_a(), "CUST-LEAD", "not-a-cursor")
+
+    # Import is one transaction; a phone with an open lead is skipped and reported.
+    result = leads.import_rows(authority_a(), [LeadInput(name="New One", phone="01812345678", source="import"),
+                                               LeadInput(name="Repeat", phone="01712345678", source="import")], "test")
+    assert (result.created, result.skipped) == (1, 1) and "Row 3" in result.errors[0]
+
+    assert leads.detail(authority_b(), key, today) is None
+    assert [x.name for x in leads.list(authority_b(), today).leads] == ["Other Shop Lead"]
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM leads WHERE tenant_id = :a"), {"a": TENANT_A}).scalar_one() == 0
+        assert connection.execute(text("SELECT COUNT(*) FROM lead_events WHERE tenant_id = :a"),
+                                  {"a": TENANT_A}).scalar_one() == 0
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_b()) as connection:
+            connection.execute(text("INSERT INTO leads (id, tenant_id, lead_key, display_name, source) "
+                                    "VALUES (gen_random_uuid(), :a, 'LD-X', 'Forged', 'phone')"), {"a": TENANT_A})
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_a()) as connection:
+            connection.execute(text("UPDATE leads SET phone = NULL, phone_last4 = NULL"))

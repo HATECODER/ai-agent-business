@@ -124,6 +124,17 @@ Note: ${String(payload.note)}` : ""}`,
       detail: `${TASK_CHANGE_LABELS[change] ?? change}${what}`,
     };
   }
+  if (proposal.action_type === "update_lead") {
+    const changes = [
+      payload.status ? `Status: ${String(payload.status)}${payload.lost_reason ? ` (${String(payload.lost_reason)})` : ""}` : "",
+      payload.next_follow_up_on ? `Follow up on ${String(payload.next_follow_up_on)}` : "",
+      payload.owner_membership_id ? "Assign to the member who asked" : "",
+    ].filter(Boolean).join("\n");
+    return {
+      title: `${String(payload.lead_key ?? "Lead")}${payload.lead_name ? ` · ${String(payload.lead_name)}` : ""}`,
+      detail: `${changes}\nThe customer is not messaged by BizPilot.`,
+    };
+  }
   const linkNote = typeof payload.pay_link_order_key === "string" && payload.pay_link_order_key
     ? `\n\nOn approval, [pay link] becomes a secure pay page for ${payload.pay_link_order_key} (bKash, Nagad, cash on delivery).`
     : "";
@@ -155,6 +166,7 @@ export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; 
         return;
       }
       setProposal(payload);
+      window.dispatchEvent(new Event(PROPOSAL_DECIDED));
       toast(payload.status === "succeeded"
         ? { title: "Approved", description: summary.title }
         : payload.status === "rejected" ? { tone: "info", title: "Rejected", description: "Nothing was changed." }
@@ -169,7 +181,7 @@ export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; 
     </div>
     <strong>{summary.title}</strong>
     <pre className="proposal-body">{summary.detail}</pre>
-    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : proposal.action_type === "set_workflow_rule" ? "The rule was saved." : proposal.action_type === "draft_purchase_order" ? "Saved in Purchases as a draft. Nothing was sent or paid." : proposal.action_type === "book_appointment" ? "Booked. See it on the Appointments page." : proposal.action_type === "change_appointment" ? "The appointment was updated." : proposal.action_type === "record_payment" ? "Payment recorded. The invoice and unpaid list are updated." : proposal.action_type === "request_leave" ? "Leave approved and saved." : proposal.action_type === "apply_inventory_import" ? importResult(proposal.result) : ""}</p>}
+    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : proposal.action_type === "set_workflow_rule" ? "The rule was saved." : proposal.action_type === "draft_purchase_order" ? "Saved in Purchases as a draft. Nothing was sent or paid." : proposal.action_type === "book_appointment" ? "Booked. See it on the Appointments page." : proposal.action_type === "change_appointment" ? "The appointment was updated." : proposal.action_type === "record_payment" ? "Payment recorded. The invoice and unpaid list are updated." : proposal.action_type === "request_leave" ? "Leave approved and saved." : proposal.action_type === "apply_inventory_import" ? importResult(proposal.result) : proposal.action_type === "update_lead" ? "The lead was updated." : ""}</p>}
     {proposal.status === "rejected" && <p className="proposal-done">Rejected. Nothing was changed.</p>}
     {error && <p className="proposal-error" role="alert">{error}</p>}
     {proposal.status === "pending" && (canApprove

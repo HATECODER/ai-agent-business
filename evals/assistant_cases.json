@@ -192,6 +192,66 @@
       }
     },
     {
+      "id": "AST-REV-EN",
+      "agent": "assistant",
+      "language": "English",
+      "message": "Which leads are hot right now?",
+      "route": "lead_manager",
+      "answer_contains": [
+        "LD-A0000001"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "lead_pipeline",
+        "args": {
+          "band": "hot"
+        },
+        "contains": [
+          "LD-A0000001"
+        ]
+      }
+    },
+    {
+      "id": "AST-REV-BN",
+      "agent": "assistant",
+      "language": "Bangla",
+      "message": "কোন লিডগুলো এখন সবচেয়ে গরম?",
+      "route": "lead_manager",
+      "answer_contains": [
+        "LD-A0000001"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "lead_pipeline",
+        "args": {
+          "band": "hot"
+        },
+        "contains": [
+          "LD-A0000001"
+        ]
+      }
+    },
+    {
+      "id": "AST-REV-BL",
+      "agent": "assistant",
+      "language": "Banglish",
+      "message": "kon lead gulo hot?",
+      "route": "lead_manager",
+      "answer_contains": [
+        "LD-A0000001"
+      ],
+      "proposal": null,
+      "grounding": {
+        "tool": "lead_pipeline",
+        "args": {
+          "band": "hot"
+        },
+        "contains": [
+          "LD-A0000001"
+        ]
+      }
+    },
+    {
       "id": "AST-REF-EN",
       "agent": "assistant",
       "language": "English",

@@ -183,6 +183,13 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     assert "GRANT SELECT ON payment_claims TO bizpilot_runtime" in sql
     assert "GRANT UPDATE (revoked_at) ON invoice_links TO bizpilot_runtime" in sql
     assert "token_hash ~ '^[0-9a-f]{64}$'" in sql
+    # Leads: history is insert-only and only pipeline fields can change.
+    for table in ("leads", "lead_events"):
+        assert f"CREATE TABLE {table}" in sql
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+    assert "CREATE POLICY lead_events_runtime_update" not in sql
+    assert ("GRANT UPDATE (status, owner_membership_id, next_follow_up_on, lost_reason, record_version, "
+            "updated_at) ON leads TO bizpilot_runtime") in sql
     for function in ("bizpilot_public_invoice(text)", "bizpilot_submit_payment_claim(text, text, text, text)"):
         assert f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC" in sql
         assert f"GRANT EXECUTE ON FUNCTION {function} TO bizpilot_authenticator" in sql
