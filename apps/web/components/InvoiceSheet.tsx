@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import type { InvoiceView } from "@/lib/agent-types";
 import type { PayLinkResponse } from "@/lib/pay";
+import { orderDiscount } from "@/lib/quotations";
 import { ArrowLeft, Copy, Link2, MessageCircle, Printer } from "lucide-react";
 
 import { accountFor } from "@/lib/ui-prefs";
@@ -27,6 +28,7 @@ export function InvoiceSheet({ workspaceName, roleLabel, state, invoice, permiss
   const [link, setLink] = useState<PayLinkResponse | null>(null);
   const [linkBusy, setLinkBusy] = useState(false);
   const toast = useToast();
+  const discount = invoice ? orderDiscount(invoice.lines, invoice.total_bdt) : 0;
   const canLink = permissions.includes("finance.payment.record") && Boolean(invoice?.outstanding_bdt);
 
   async function createLink() {
@@ -87,7 +89,7 @@ export function InvoiceSheet({ workspaceName, roleLabel, state, invoice, permiss
               <td>{line.line_no}</td><td>{line.product}</td><td>{line.sku}</td><td>{line.quantity}</td>
               <td>{taka(line.unit_price_bdt)}</td><td>{taka(line.line_total_bdt)}</td>
             </tr>)}</tbody>
-            <tfoot><tr><th colSpan={5}>Total</th><th>{taka(invoice.total_bdt)}</th></tr></tfoot>
+            <tfoot>{discount > 0 && <tr><th colSpan={5}>Discount</th><td>−{taka(discount)}</td></tr>}<tr><th colSpan={5}>Total</th><th>{taka(invoice.total_bdt)}</th></tr></tfoot>
           </table></div>
           <h2>Payments</h2>
           {invoice.payments.length === 0 && <p>No payments recorded.</p>}

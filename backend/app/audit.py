@@ -28,6 +28,8 @@ DOMAIN_EVENTS: dict[str, Permission] = {
     "workflow_rule.updated": Permission.APPROVE_OPERATIONS,
     "lead.created": Permission.LEADS_LOG,
     "lead.imported": Permission.LEADS_LOG,
+    "quotation.shared": Permission.LEADS_LOG,
+    "quotation.cancelled": Permission.LEADS_LOG,
 }
 
 

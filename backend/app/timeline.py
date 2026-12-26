@@ -35,6 +35,11 @@ _SOURCES: tuple[tuple[Permission, str], ...] = (
         SELECT e.occurred_at, 'lead:' || e.id, 'lead_' || e.kind, 'lead', e.detail, NULL::bigint
         FROM lead_events e JOIN leads l ON l.tenant_id = e.tenant_id AND l.id = e.lead_id
         WHERE e.tenant_id = :t AND (l.id = :lead OR l.customer_id = :customer)"""),
+    # A quotation made for a lead is already in that lead's events.
+    (Permission.LEADS_READ, """
+        SELECT created_at, 'quote:' || quote_key, 'quote_' || status, 'quote', 'Quotation ' || quote_key,
+            total_minor
+        FROM quotations WHERE tenant_id = :t AND customer_id = :customer AND lead_id IS NULL"""),
 )
 
 

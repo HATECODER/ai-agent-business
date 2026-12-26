@@ -143,8 +143,8 @@ def run(agent_id, message, model, svc=None, role=MerchantRole.OWNER):
 # ── registry ────────────────────────────────────────────────────────────────
 
 def test_registry_has_eighteen_agents_with_known_tools():
-    assert len(AGENTS) == 19
-    assert len({a.id for a in AGENTS}) == 19
+    assert len(AGENTS) == 20
+    assert len({a.id for a in AGENTS}) == 20
     for agent in AGENTS:
         assert set(agent.tools) <= set(TOOLS), agent.id
         if agent.status is AgentStatus.PLANNED:
@@ -332,7 +332,7 @@ def test_agents_list_and_planned_agent_is_locked(monkeypatch):
     response = client(ScriptedModel()).get("/api/v1/agents", headers=HEADERS)
     assert response.status_code == 200
     cards = {c["id"]: c for c in response.json()}
-    assert len(cards) == 19 and cards["inventory"]["available"]
+    assert len(cards) == 20 and cards["inventory"]["available"]
     assert not any(c["status"] == "planned" for c in cards.values())
     planned = client(ScriptedModel()).post(
         "/api/v1/agents/employee_performance/chat", headers=HEADERS, json={"message": "hello"})

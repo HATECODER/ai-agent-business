@@ -52,6 +52,7 @@ from backend.app.business_facts import (
 )
 from backend.app.business_profile import BusinessProfile
 from backend.app.leads import Lead, LeadDetail, LeadList, LeadSignals, score_lead
+from backend.app.quotations import QuotationRejected, build_payload
 from backend.app.timeline import TimelinePage
 from backend.app.widget import answer_visitor, policy_reply
 from backend.app.inventory import InventoryItem, InventoryPage
@@ -185,6 +186,22 @@ class FixtureLeads:
     def detail(self, _authority, lead_key, _today, before=None):
         found = next((x for x in self.leads if x.lead_key == lead_key.upper()), None)
         return LeadDetail(lead=found, timeline=TimelinePage()) if found else None
+
+
+class FixtureQuotations:
+    """Prices the request from the fixture catalog with the real rules."""
+
+    def __init__(self, leads, items):
+        self.leads = {lead.lead_key: lead.name for lead in leads.leads}
+        self.catalog = {i.sku.upper(): {"sku": i.sku, "product_name": i.product_name, "variant_name": i.variant_name,
+                                        "base_price_minor": i.base_price_minor} for i in items}
+
+    def prepare(self, _authority, request):
+        people = {**self.leads, **{r["customer_key"]: r["display_name"] for r in _rows("customers.csv")}}
+        key = (request.lead_key or request.customer_key or "").upper()
+        if key not in people:
+            raise QuotationRejected(f"{key or 'A lead or customer'} was not found.")
+        return build_payload(request, self.catalog, people[key], REF)
 
 
 def fixture_services(proposals: list[Proposal]) -> AgentServices:
@@ -332,7 +349,8 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
             return proposal
 
     return AgentServices(
-        leads=FixtureLeads(),
+        leads=(leads := FixtureLeads()),
+        quotations=FixtureQuotations(leads, items),
         inventory=inventory, finance_day=finance_day, period=period, unpaid_orders=unpaid,
         inactive_customers=inactive, customer_timeline=timeline,
         product_sales=product_sales, customer_value=customer_value,

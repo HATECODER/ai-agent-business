@@ -48,7 +48,7 @@ class PayRejected(ValueError):
 
 
 def token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode("ascii")).hexdigest()
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def new_token() -> str:

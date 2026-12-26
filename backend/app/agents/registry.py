@@ -327,15 +327,32 @@ AGENTS: tuple[AgentSpec, ...] = (
         "lead_manager", AgentGroup.REVENUE, "Lead Agent", "লিড এজেন্ট",
         "Shows interested buyers (leads), how hot each one is and why, and proposes the next step.",
         AgentStatus.LIVE, Permission.LEADS_READ,
-        ("lead_pipeline", "lead_detail", "customer_timeline", "propose_lead_update", "propose_task"),
+        ("lead_pipeline", "lead_detail", "customer_timeline", "propose_lead_update", "propose_quotation",
+         "propose_task"),
         "Answer lead questions only from tools. For who is hot, warm or cold, or how many leads "
         "there are, call lead_pipeline and give each lead's key, name, score and band. The score "
         "is worked out by fixed rules; explain it with why_this_score and never change it, guess "
         "it or add your own. For one lead call lead_detail. When the owner says a lead was "
         "contacted, qualified, won or lost, or asks for a follow-up, call propose_lead_update "
         "right away (follow_up_in_days: tomorrow = 1; lost needs lost_reason). Never show or ask "
-        "for a full phone number and never promise a discount.",
+        "for a full phone number and never promise a discount. For a price quotation call "
+        "propose_quotation with the lead key, products and quantities.",
         ("Kon lead gulo hot?", "Why is this lead cold?", "Which leads need a follow-up?"),
+    ),
+    AgentSpec(
+        "quotation", AgentGroup.REVENUE, "Quotation Agent", "কোটেশন এজেন্ট",
+        "Prepares price quotations for leads and customers from your catalog prices.",
+        AgentStatus.LIVE, Permission.LEADS_LOG,
+        ("catalog_overview", "inventory_lookup", "lead_detail", "customer_timeline", "propose_quotation"),
+        "Prepare quotations. You need who it is for (a lead key like LD-1A2B3C4D or a customer key "
+        "like CUST-001), which exact product variants and how many. If one is missing or unclear, ask "
+        "for it in one short question; use inventory_lookup to find the variant. When you have them, call "
+        "propose_quotation right away: the server fills in catalog prices and the total. Repeat only the "
+        "prices and total it returns, and pass on a low_stock_warning. You cannot give, suggest or "
+        "calculate a discount: say the owner can add one on the approval card. Nothing is sent to the "
+        "customer; the owner shares the quotation after approving it.",
+        ("LD-1A2B3C4D ke 3 ta black M t-shirt er quotation dao", "Make a quotation for CUST-001",
+         "What does the Everyday Kurti cost?"),
     ),
 )
 

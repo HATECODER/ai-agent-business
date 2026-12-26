@@ -36,6 +36,13 @@ from backend.app.pay_links import (
     mark_claim_recorded,
     public_app_url,
 )
+from backend.app.quotations import (
+    ConvertQuotationPayload,
+    DraftQuotationPayload,
+    QuotationRejected,
+    apply_convert_quotation,
+    apply_draft_quotation,
+)
 from backend.app.workflows import RULES as WORKFLOW_RULES
 from backend.app.workflows import WorkflowRuleInvalid, upsert_rule, validate_params
 
@@ -302,6 +309,8 @@ ACTION_PAYLOADS: dict[str, type[BaseModel]] = {
     "request_leave": RequestLeavePayload,
     "apply_inventory_import": ApplyInventoryImportPayload,
     "update_lead": UpdateLeadPayload,
+    "draft_quotation": DraftQuotationPayload,
+    "convert_quotation": ConvertQuotationPayload,
 }
 
 ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
@@ -320,6 +329,9 @@ ACTION_APPROVAL_PERMISSION: dict[str, Permission] = {
     # Bulk stock changes need the same permission as a single stock change.
     "apply_inventory_import": Permission.INVENTORY_ADJUST,
     "update_lead": Permission.LEADS_MANAGE,
+    # Prices, discounts and orders promised to a customer.
+    "draft_quotation": Permission.QUOTES_APPROVE,
+    "convert_quotation": Permission.QUOTES_APPROVE,
 }
 
 
@@ -872,6 +884,20 @@ def _execute_update_lead(connection: Connection, authority: TenantAuthority, pro
         raise ProposalRejected(str(error)) from error
 
 
+def _execute_draft_quotation(connection: Connection, authority: TenantAuthority, proposal: Proposal) -> dict:
+    try:
+        return apply_draft_quotation(connection, authority, proposal.id, proposal.payload)
+    except QuotationRejected as error:
+        raise ProposalRejected(str(error)) from error
+
+
+def _execute_convert_quotation(connection: Connection, authority: TenantAuthority, proposal: Proposal) -> dict:
+    try:
+        return apply_convert_quotation(connection, authority, proposal.payload)
+    except QuotationRejected as error:
+        raise ProposalRejected(str(error)) from error
+
+
 EXECUTORS: dict[str, Executor] = {
     "create_task": _execute_create_task,
     "save_draft": _execute_save_draft,
@@ -885,6 +911,8 @@ EXECUTORS: dict[str, Executor] = {
     "request_leave": _execute_request_leave,
     "apply_inventory_import": _execute_apply_inventory_import,
     "update_lead": _execute_update_lead,
+    "draft_quotation": _execute_draft_quotation,
+    "convert_quotation": _execute_convert_quotation,
 }
 
 
@@ -898,6 +926,8 @@ class DatabaseProposalStore:
         """Store a pending proposal. Agents need copilot use; a screen passes its own permission."""
         require_permission(authority, required)
         clean = validate_payload(action_type, payload)
+        if clean.get("discount_minor") and required != Permission.QUOTES_APPROVE:
+            raise ProposalRejected("Only an owner or admin can give a discount, on the approval card.")
         digest = payload_hash(clean)
         key = hashlib.sha256(
             f"{authority.membership_id}|{action_type}|{digest}".encode()

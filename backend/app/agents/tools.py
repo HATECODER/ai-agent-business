@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
+from pydantic import ValidationError
+
 from backend.app.actions import (
     PAYMENT_METHODS,
     STOCK_REASONS,
@@ -68,6 +70,13 @@ from backend.app.people import (
     upcoming_leave,
 )
 from backend.app.procurement import SupplierReader, restock_plan
+from backend.app.quotations import (
+    MAX_VALID_DAYS,
+    DatabaseQuotationStore,
+    QuotationRejected,
+    QuoteRequest,
+    taka,
+)
 from backend.app.workflows import RULES as WORKFLOW_RULES
 from backend.app.workflows import WorkflowStore, describe, run_workflows
 
@@ -105,6 +114,7 @@ class AgentServices:
     hiring: HiringReader | None = None
     task_history: TaskHistoryReader | None = None
     leads: DatabaseLeadStore | None = None
+    quotations: DatabaseQuotationStore | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -410,7 +420,44 @@ def _propose_lead_update(ctx: ToolContext, args: dict) -> ToolResult:
         "lost_reason": str(args.get("lost_reason") or "")[:200]})
 
 
+def _propose_quotation(ctx: ToolContext, args: dict) -> ToolResult:
+    """Prices, names and totals come from the server; the model gives products and quantities."""
+    failed = "Proposal: draft_quotation rejected"
+    if any("discount" in str(name).casefold() or "price" in str(name).casefold() for name in args):
+        return ToolResult({"error": "Prices come from the catalog and only the owner can set a discount, on the "
+                                    "approval card. Propose again without one."}, failed)
+    lines, short = [], []
+    for line in args.get("lines") if isinstance(args.get("lines"), list) else []:
+        query, quantity = (str(line.get("product", "")), _int_arg(line, "quantity")) if isinstance(line, dict) else ("", None)
+        item, candidates = _find_variant(ctx, query)
+        if item is None:
+            return ToolResult({"error": f"Name exactly one variant (SKU) for '{query}'. Ask which one is meant.",
+                               "candidates": [_stock_row(i) for i in candidates[:MAX_LIST_ROWS]]}, failed)
+        lines.append({"sku": item.sku, "quantity": quantity})
+        if quantity and quantity > item.quantity:
+            short.append(f"{item.sku}: {quantity} asked, {item.quantity} in stock at {item.location_name}")
+    try:
+        request = QuoteRequest(
+            lead_key=str(args.get("lead_key") or "").strip() or None,
+            customer_key=str(args.get("customer_key") or "").strip() or None, lines=lines,
+            note=str(args.get("note") or ""), **({"valid_days": args["valid_days"]} if args.get("valid_days") else {}))
+        payload = ctx.need("quotations").prepare(ctx.authority, request)
+    except (QuotationRejected, ValidationError) as error:
+        reason = str(error) if isinstance(error, QuotationRejected) else "A field is missing or not valid."
+        return ToolResult({"error": reason, "fix": _FIELD_HELP["draft_quotation"]}, failed)
+    result = _propose(ctx, "draft_quotation", payload)
+    if "error" in result.data:
+        return result
+    return ToolResult({**result.data, "customer": payload["customer_name"], "valid_until": payload["valid_until"],
+                       "lines": [f"{x['product']} x {x['quantity']} @ BDT {taka(x['unit_price_minor'])}"
+                                 for x in payload["lines"]],
+                       "total_bdt": taka(payload["total_minor"]), **({"low_stock_warning": short} if short else {})},
+                      result.source)
+
+
 _FIELD_HELP = {
+    "draft_quotation": "lead_key like LD-1A2B3C4D or customer_key like CUST-001; lines [{product, quantity "
+                       "1-10000}], each one SKU; valid_days 1-90 or omit for 14. Never a price or discount.",
     "update_lead": "lead_key like LD-1A2B3C4D from lead_pipeline; status one of new, contacted, "
                    "qualified, quoted, won, lost; lost needs lost_reason; follow_up_in_days 0-90 "
                    "(not for won or lost). Give at least a status or follow_up_in_days.",
@@ -1237,6 +1284,17 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
                        "follow_up_in_days": {"type": "integer", "minimum": 0, "maximum": 90},
                        "lost_reason": {"type": "string"}}, ["lead_key"]),
               _propose_lead_update, writes_proposal=True),
+    AgentTool("propose_quotation",
+              "Propose a quotation for one lead or customer. The server fills in catalog prices and the total. "
+              "An owner or admin approves it and may add a discount; you cannot.",
+              _params({"lead_key": _LEAD_KEY,
+                       "customer_key": {"type": "string", "description": "e.g. CUST-001, when there is no lead"},
+                       "lines": {"type": "array", "items": {"type": "object", "properties": {
+                           "product": {"type": "string", "description": "SKU, or product and variant name"},
+                           "quantity": {"type": "integer", "minimum": 1}}, "required": ["product", "quantity"]}},
+                       "valid_days": {"type": "integer", "minimum": 1, "maximum": MAX_VALID_DAYS},
+                       "note": {"type": "string"}}, ["lines"]),
+              _propose_quotation, writes_proposal=True),
     AgentTool("low_stock_items",
               "List product variants at or below their low-stock level, with suggested restock units.",
               _params(), _low_stock),

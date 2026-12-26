@@ -46,6 +46,7 @@ class LeadRejected(ValueError):
 @dataclass(frozen=True)
 class LeadSignals:
     has_orders: bool = False
+    quote_sent: bool = False
     interest_in_stock: bool = False
     days_since_contact: int | None = None  # None: never contacted
     days_since_created: int = 0
@@ -67,6 +68,7 @@ LEAD_SCORE_RULES: tuple[ScoreRule, ...] = (
     ScoreRule("repeat_customer", "Has ordered before", 25),
     ScoreRule("interest_in_stock", "The product they want is in stock", 15),
     ScoreRule("recent_contact", f"Contact in the last {RECENT_CONTACT_DAYS} days", 20),
+    ScoreRule("quote_sent", "A quotation was sent to them", 20),
     ScoreRule("high_value", "Expected value is at least the shop's median order", 10),
     ScoreRule("silent", f"No contact for {SILENT_DAYS} days", -30),
 )
@@ -85,6 +87,7 @@ def _applies(rule: str, s: LeadSignals) -> bool:
         "repeat_customer": s.has_orders,
         "interest_in_stock": s.interest_in_stock,
         "recent_contact": s.days_since_contact is not None and s.days_since_contact <= RECENT_CONTACT_DAYS,
+        "quote_sent": s.quote_sent,
         "high_value": bool(s.expected_value_minor and s.median_order_minor
                            and s.expected_value_minor >= s.median_order_minor),
         "silent": quiet >= SILENT_DAYS,
@@ -213,6 +216,8 @@ _LEAD_ROWS = """
     SELECT l.*, c.customer_key, m.email AS assignee_email, m.role AS assignee_role,
         EXISTS (SELECT 1 FROM orders o WHERE o.tenant_id = l.tenant_id
                 AND o.customer_id = l.customer_id AND o.status IN ('confirmed', 'delivered')) AS has_orders,
+        EXISTS (SELECT 1 FROM quotations q WHERE q.tenant_id = l.tenant_id AND q.lead_id = l.id
+                AND q.status IN ('sent', 'accepted', 'converted')) AS quote_sent,
         GREATEST(
             (SELECT MAX(e.occurred_at) FROM lead_events e
              WHERE e.tenant_id = l.tenant_id AND e.lead_id = l.id AND e.is_contact),
@@ -258,7 +263,8 @@ def read_leads(connection: Connection, authority: TenantAuthority, today: date, 
 def _lead(row, authority: TenantAuthority, granted, today: date, in_stock, median: int | None) -> Lead:
     contact = _shop_date(row["last_contact_at"]) if row["last_contact_at"] else None
     score, band, reasons = score_lead(LeadSignals(
-        has_orders=row["has_orders"], interest_in_stock=interest_in_stock(row["interest"], in_stock),
+        has_orders=row["has_orders"], quote_sent=row["quote_sent"],
+        interest_in_stock=interest_in_stock(row["interest"], in_stock),
         days_since_contact=(today - contact).days if contact else None,
         days_since_created=(today - _shop_date(row["created_at"])).days,
         expected_value_minor=row["expected_value_minor"], median_order_minor=median))
@@ -461,13 +467,13 @@ class DatabaseLeadStore:
 
 
 def _audit(connection: Connection, authority: TenantAuthority, event: str, target: str,
-           correlation_id: str) -> None:
+           correlation_id: str, target_type: str = "lead") -> None:
     connection.execute(text("""
         INSERT INTO audit_events (id, tenant_id, membership_id, identity_id, event_type, target_type,
             target_id, outcome, correlation_id)
-        VALUES (:id, :t, :m, :i, :event, 'lead', :target, 'succeeded', :c)
+        VALUES (:id, :t, :m, :i, :event, :kind, :target, 'succeeded', :c)
     """), {"id": uuid4(), "t": UUID(authority.tenant_id), "m": UUID(authority.membership_id),
-           "i": UUID(authority.identity_id), "event": event, "target": target, "c": correlation_id[:80]})
+           "i": UUID(authority.identity_id), "event": event, "kind": target_type, "target": target, "c": correlation_id[:80]})
 
 
 # --- CSV -------------------------------------------------------------------------

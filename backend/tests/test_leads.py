@@ -36,6 +36,7 @@ def applied(signals):
     ("repeat_customer", LeadSignals(has_orders=True)),
     ("interest_in_stock", LeadSignals(interest_in_stock=True)),
     ("recent_contact", LeadSignals(days_since_contact=7)),
+    ("quote_sent", LeadSignals(quote_sent=True)),
     ("high_value", LeadSignals(expected_value_minor=500, median_order_minor=500)),
     ("silent", LeadSignals(days_since_contact=14)),
     ("silent", LeadSignals(days_since_created=14)),
@@ -53,7 +54,7 @@ def test_rules_do_not_apply_just_outside_their_boundary(signals):
 
 
 def test_score_is_clamped_and_every_rule_is_explained():
-    everything = LeadSignals(has_orders=True, interest_in_stock=True, days_since_contact=1,
+    everything = LeadSignals(has_orders=True, quote_sent=True, interest_in_stock=True, days_since_contact=1,
                              expected_value_minor=5, median_order_minor=1)
     score, band, reasons = score_lead(everything)
     assert score == sum(r.points for r in LEAD_SCORE_RULES if r.points > 0) and band == "hot"

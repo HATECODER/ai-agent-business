@@ -42,6 +42,19 @@ test("the public pay page checks origin, sends no cookies and is not indexed", (
   assert.match(payPageRoute, /index: false/);
   assert.match(payPageRoute, /referrer: "no-referrer"/);
   // The token goes to the API in a POST body, never in an API URL.
-  assert.match(bff, /publicApiPost\("\/api\/v1\/public\/pay\/invoice", \{ token \}\)/);
-  assert.doesNotMatch(bff, /public\/pay\/\$\{/);
+  assert.match(bff, /openLink\("\/api\/v1\/public\/pay\/invoice", token\)/);
+  assert.match(bff, /openLink\("\/api\/v1\/public\/quotation", token\)/);
+  assert.match(bff, /publicApiPost\(path, \{ token \}\)/);
+  assert.doesNotMatch(bff, /public\/(pay|quotation)\/\$\{/);
+});
+
+test("the public quotation page follows the same rules", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const route = read("../app/api/quote/[token]/route.ts"); const page = read("../components/QuotePage.tsx"); const pageRoute = read("../app/q/[token]/page.tsx");
+  assert.match(route, /guardedJson\(request, false\)/); // checks the request origin
+  assert.match(route, /PAY_TOKEN_PATTERN\.test\(token\)/);
+  assert.match(page, /credentials: "omit"/);
+  assert.doesNotMatch(page, /dangerouslySetInnerHTML/);
+  assert.match(pageRoute, /index: false/);
+  assert.match(pageRoute, /referrer: "no-referrer"/);
 });

@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 
-from backend.app.authorization import AuthorizationDenied, MerchantRole, TenantAuthority
+from backend.app.authorization import AuthorizationDenied, MerchantRole, Permission, TenantAuthority
 from backend.app.database import tenant_transaction
 from backend.app.identity import VerifiedIdentity
 from backend.app.inventory import database_inventory_reader
@@ -1978,6 +1978,137 @@ def test_chat_widget_is_capped_idempotent_and_tenant_isolated(migrated_database,
                                   {"a": TENANT_A}).scalar_one() == 0
     for statement in ("SELECT * FROM widget_sessions", "SELECT bizpilot_widget_config('x')",
                       "INSERT INTO widget_messages SELECT * FROM widget_messages"):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))
+
+
+def test_quotations_price_accept_and_convert_once(migrated_database, monkeypatch):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.leads import DatabaseLeadStore, LeadInput
+    from backend.app.quotations import (
+        DatabaseQuotationStore,
+        QuotationRejected,
+        QuoteRequest,
+        QuoteRequestLine,
+        database_public_quotations,
+        with_discount,
+    )
+
+    monkeypatch.setenv("BIZPILOT_PUBLIC_APP_URL", "https://app.example")
+    today = datetime.now(timezone.utc).date()
+    store, leads = DatabaseQuotationStore(migrated_database), DatabaseLeadStore(migrated_database)
+    proposals = DatabaseProposalStore(migrated_database)
+    read, accept = database_public_quotations(migrated_database)
+    item = next(i for i in store.catalog(authority_a()) if "Tenant A" in i.product)
+    lead = leads.create(authority_a(), LeadInput(name="Quote Buyer", phone="01512345678"), "test")
+    request = QuoteRequest(lead_key=lead.lower(), lines=[QuoteRequestLine(sku=item.sku.lower(), quantity=3)])
+    staff = replace(authority_a(), role=MerchantRole.OPERATIONS)
+    payload = store.prepare(staff, request)
+    assert payload["lead_key"] == lead and payload["total_minor"] == 3 * item.price_minor
+    for bad in (request.model_copy(update={"lead_key": "LD-NOPE"}), request.model_copy(update={"lead_key": None}),
+                request.model_copy(update={"lines": [QuoteRequestLine(sku="NOPE", quantity=1)]})):
+        with pytest.raises(QuotationRejected):
+            store.prepare(staff, bad)
+    with pytest.raises(QuotationRejected):  # another shop's lead and product
+        store.prepare(authority_b(), request)
+
+    # Only a member who may approve quotations can put a discount in one.
+    discounted = with_discount(payload, 5000)
+    with pytest.raises(ProposalRejected, match="Only an owner"):
+        proposals.propose(staff, "quotation", "draft_quotation", discounted)
+    asked = proposals.propose(staff, "quotation", "draft_quotation", payload)
+    with pytest.raises(AuthorizationDenied):
+        proposals.approve(staff, asked.id, "test")
+    with pytest.raises(AuthorizationDenied):
+        store.pending_payload(staff, asked.id)
+    assert store.pending_payload(authority_a(), asked.id) == payload
+
+    def reprice(minor):
+        with migrated_database.begin() as connection:
+            connection.execute(text("UPDATE product_variants SET base_price_minor = :p WHERE tenant_id = :t AND sku = :s"),
+                               {"p": minor, "t": TENANT_A, "s": item.sku})
+
+    reprice(item.price_minor + 100)
+    with pytest.raises(ProposalRejected, match="price changed"):
+        proposals.approve(authority_a(), asked.id, "test")
+    assert store.list(authority_a()) == []
+    reprice(item.price_minor)
+
+    owned = proposals.propose(authority_a(), "quotation", "draft_quotation", discounted,
+                              required=Permission.QUOTES_APPROVE)
+    key = proposals.approve(authority_a(), owned.id, "test").result["quote_key"]
+    second = proposals.approve(authority_a(), asked.id, "test").result["quote_key"]
+    assert key.endswith("-0001") and second.endswith("-0002")
+    quote = store.get(authority_a(), key)
+    assert (quote.status, quote.total_minor, quote.phone_last4) == ("approved", 3 * item.price_minor - 5000, "5678")
+    assert leads.detail(authority_a(), lead, today).lead.status == "quoted"
+
+    # Sharing marks it sent and moves the score. The link shows no customer data, and accepting is idempotent.
+    with pytest.raises(QuotationRejected, match="not been shared"):
+        store.conversion_payload(authority_a(), key)
+    with pytest.raises(AuthorizationDenied):
+        store.share(staff, key, "test")
+    link = store.share(authority_a(), key, "test")
+    assert link.url.startswith("https://app.example/q/")
+    assert "quote_sent" in {r.rule for r in leads.detail(authority_a(), lead, today).lead.reasons if r.applied}
+    token = link.url.rsplit("/", 1)[1]
+    page = read(token)
+    assert page.quote_key == key and "Quote Buyer" not in page.model_dump_json() and "5678" not in page.model_dump_json()
+    assert read("A" * 22) is None and accept("A" * 22) == accept("not-a-token") == "not_found"
+    assert accept(token) == accept(token) == "accepted"
+    events = [e.summary for e in leads.detail(authority_a(), lead, today).timeline.events]
+    assert sum("Accepted quotation" in e for e in events) == 1
+
+    # Two people asking to convert still make one order, one customer and a won lead.
+    conversion = store.conversion_payload(authority_a(), key)
+    first = proposals.propose(authority_a(), "quotation", "convert_quotation", conversion)
+    again = proposals.propose(authority_a(), "quotation", "convert_quotation", {**conversion, "customer_name": "x"})
+    order_key = proposals.approve(authority_a(), first.id, "test").result["order_key"]
+    with pytest.raises(ProposalRejected, match="already an order"):
+        proposals.approve(authority_a(), again.id, "test")
+    with migrated_database.connect() as connection:
+        order = connection.execute(text("""
+            SELECT o.total_amount_minor, o.status, o.source_version, SUM(i.quantity) AS units, COUNT(*) AS lines
+            FROM orders o JOIN order_items i ON i.tenant_id = o.tenant_id AND i.order_id = o.id
+            WHERE o.tenant_id = :t AND o.order_key LIKE 'ORD-Q-%' GROUP BY o.id"""), {"t": TENANT_A}).mappings().one()
+        assert connection.execute(text("SELECT SUM(quantity) FROM inventory_balances WHERE tenant_id = :t"),
+                                  {"t": TENANT_A}).scalar_one() is not None
+    assert (order["total_amount_minor"], order["status"], order["units"]) == (quote.total_minor, "confirmed", 3)
+    assert order["source_version"].startswith("quote:")
+    done = store.get(authority_a(), key)
+    won = leads.detail(authority_a(), lead, today).lead
+    assert (done.status, done.order_key) == ("converted", order_key)
+    assert won.status == "won" and won.customer_key == done.customer_key
+
+    # An expired quotation cannot be accepted or converted, and a cancelled one's link stops working.
+    late = store.share(authority_a(), second, "test").url.rsplit("/", 1)[1]
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE quotations SET valid_until = CURRENT_DATE - 2 WHERE tenant_id = :t AND quote_key = :k"),
+                           {"t": TENANT_A, "k": second})
+    assert read(late).status == accept(late) == "expired" == store.get(authority_a(), second).status
+    with pytest.raises(QuotationRejected, match="expired"):
+        store.conversion_payload(authority_a(), second)
+    forced = proposals.propose(authority_a(), "quotation", "convert_quotation", {"quote_key": second})
+    with pytest.raises(ProposalRejected, match="expired"):
+        proposals.approve(authority_a(), forced.id, "test")
+    store.cancel(authority_a(), second, "test")
+    assert read(late) is None and accept(late) == "not_found"
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE quotation_links SET expires_at = CURRENT_TIMESTAMP"))
+    assert read(token) is None and accept(token) == "not_found"
+
+    # The other shop sees and changes nothing; members cannot rewrite amounts or call the public functions.
+    assert store.list(authority_b()) == [] and store.get(authority_b(), key) is None
+    with pytest.raises(QuotationRejected, match="not found"):
+        store.cancel(authority_b(), key, "test")
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        for table in ("quotations", "quotation_items", "quotation_links"):
+            assert connection.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar_one() == 0
+    for statement in ("UPDATE quotations SET discount_minor = 0", "UPDATE quotation_items SET quantity = 1",
+                      "SELECT bizpilot_accept_quotation('x')", "DELETE FROM quotations",
+                      f"INSERT INTO customers (id, tenant_id, customer_key, display_name, source_reference, "
+                      f"source_version, observed_at) VALUES (gen_random_uuid(), '{TENANT_B}', 'X', 'X', 'x', 'x', now())"):
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))

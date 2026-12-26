@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 // WCAG 2.1 AA checks on pages that render without a signed-in session, in both themes.
-const PAGES = ["/", "/dashboard", "/approvals", "/audit", "/inventory", "/leads", "/settings/widget", "/agents", "/copilot", "/workflows", "/start", "/join/abcDEF123_-abcDEF123_-"];
+const PAGES = ["/", "/dashboard", "/approvals", "/audit", "/inventory", "/leads", "/quotations", "/quotations/new", "/settings/widget", "/agents", "/copilot", "/workflows", "/start", "/join/abcDEF123_-abcDEF123_-"];
 
 for (const theme of ["light", "dark"]) {
   for (const path of PAGES) {

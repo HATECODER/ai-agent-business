@@ -4,6 +4,8 @@ import { useState } from "react";
 
 import type { AgentProposal } from "@/lib/agent-types";
 import { ACTION_LABELS, bdt } from "@/lib/agent-types";
+import { money } from "@/lib/quotations";
+import { detail as errorText, send } from "@/lib/send";
 import { Check, ShieldCheck, X } from "lucide-react";
 import { useToast } from "./ui/Toast";
 
@@ -135,6 +137,23 @@ Note: ${String(payload.note)}` : ""}`,
       detail: `${changes}\nThe customer is not messaged by BizPilot.`,
     };
   }
+  if (proposal.action_type === "draft_quotation") {
+    const lines = Array.isArray(payload.lines) ? payload.lines as { product?: unknown; sku?: unknown; quantity?: unknown; unit_price_minor?: unknown }[] : [];
+    const discount = Number(payload.discount_minor ?? 0);
+    const body = lines.map(line => `${String(line.product || line.sku)} × ${Number(line.quantity ?? 0)} @ ${money(Number(line.unit_price_minor ?? 0))}`).join("\n");
+    return {
+      title: `${String(payload.customer_name ?? "")} · ${money(Number(payload.total_minor ?? 0))}`,
+      detail: `${body}${discount ? `\nSubtotal: ${money(Number(payload.subtotal_minor ?? 0))}\nDiscount: −${money(discount)}` : ""}\nTotal: ${money(Number(payload.total_minor ?? 0))}
+Valid until ${String(payload.valid_until ?? "")}${payload.note ? `\nNote: ${String(payload.note)}` : ""}
+Prices are checked again on approval. Nothing is sent to the customer.`,
+    };
+  }
+  if (proposal.action_type === "convert_quotation") {
+    return {
+      title: `${String(payload.quote_key ?? "Quotation")}${payload.customer_name ? ` · ${String(payload.customer_name)}` : ""}${payload.total_minor ? ` · ${money(Number(payload.total_minor))}` : ""}`,
+      detail: "Makes one confirmed order with the quoted prices and marks the lead as won.\nStock is not reserved or reduced, and no payment is recorded.",
+    };
+  }
   const linkNote = typeof payload.pay_link_order_key === "string" && payload.pay_link_order_key
     ? `\n\nOn approval, [pay link] becomes a secure pay page for ${payload.pay_link_order_key} (bKash, Nagad, cash on delivery).`
     : "";
@@ -144,6 +163,24 @@ Note: ${String(payload.note)}` : ""}`,
 function importResult(result: Record<string, unknown> | null): string {
   const count = (key: string) => Number(result?.[key] ?? 0);
   return `Imported: ${count("variants_created")} new SKUs, ${count("balances_created") + count("balances_updated")} stock rows set, ${count("movements")} stock movements recorded.`;
+}
+
+/** Only whoever approves can give a discount. The API replaces the proposal, so what is approved is what is shown. */
+function DiscountForm({ proposal, onChange }: { proposal: AgentProposal; onChange: (next: AgentProposal) => void }) {
+  const [value, setValue] = useState(String(Number(proposal.payload.discount_minor ?? 0) / 100));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function apply() {
+    setBusy(true); setError("");
+    const result = await send(`/api/bff/quotations/proposals/${proposal.id}/discount`, "POST", { discount_bdt: value.trim() === "" ? 0 : Number(value) });
+    setBusy(false);
+    if (result.ok) onChange(result.payload as unknown as AgentProposal); else setError(errorText(result.payload, "The discount was not applied."));
+  }
+  return <div className="quote-discount">
+    <label>Discount (taka)<input type="number" min={0} step={1} inputMode="numeric" value={value} onChange={event => setValue(event.target.value)} /></label>
+    <button type="button" className="secondary-button" disabled={busy} onClick={apply}>Apply discount</button>
+    {error && <p className="proposal-error" role="alert">{error}</p>}
+  </div>;
 }
 
 /** Fired on window after any approve/reject, so counters (the sidebar badge) refresh. */
@@ -181,9 +218,10 @@ export function ProposalCard({ initial, canApprove }: { initial: AgentProposal; 
     </div>
     <strong>{summary.title}</strong>
     <pre className="proposal-body">{summary.detail}</pre>
-    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : proposal.action_type === "set_workflow_rule" ? "The rule was saved." : proposal.action_type === "draft_purchase_order" ? "Saved in Purchases as a draft. Nothing was sent or paid." : proposal.action_type === "book_appointment" ? "Booked. See it on the Appointments page." : proposal.action_type === "change_appointment" ? "The appointment was updated." : proposal.action_type === "record_payment" ? "Payment recorded. The invoice and unpaid list are updated." : proposal.action_type === "request_leave" ? "Leave approved and saved." : proposal.action_type === "apply_inventory_import" ? importResult(proposal.result) : proposal.action_type === "update_lead" ? "The lead was updated." : ""}</p>}
+    {proposal.status === "succeeded" && <p className="proposal-done">Approved and saved. {proposal.action_type === "save_draft" ? "It is a draft only; nothing was sent or published." : proposal.action_type === "update_task" ? "The task was updated." : proposal.action_type === "adjust_stock" ? "Stock was updated and the change was recorded." : proposal.action_type === "set_workflow_rule" ? "The rule was saved." : proposal.action_type === "draft_purchase_order" ? "Saved in Purchases as a draft. Nothing was sent or paid." : proposal.action_type === "book_appointment" ? "Booked. See it on the Appointments page." : proposal.action_type === "change_appointment" ? "The appointment was updated." : proposal.action_type === "record_payment" ? "Payment recorded. The invoice and unpaid list are updated." : proposal.action_type === "request_leave" ? "Leave approved and saved." : proposal.action_type === "apply_inventory_import" ? importResult(proposal.result) : proposal.action_type === "update_lead" ? "The lead was updated." : proposal.action_type === "convert_quotation" ? `Order ${String(proposal.result?.order_key ?? "")} was made.` : ""}{proposal.action_type === "draft_quotation" && <a href={`/quotations/${String(proposal.result?.quote_key ?? "")}`}>Open {String(proposal.result?.quote_key ?? "the quotation")} to share it</a>}</p>}
     {proposal.status === "rejected" && <p className="proposal-done">Rejected. Nothing was changed.</p>}
     {error && <p className="proposal-error" role="alert">{error}</p>}
+    {proposal.status === "pending" && canApprove && proposal.action_type === "draft_quotation" && <DiscountForm key={proposal.id} proposal={proposal} onChange={setProposal} />}
     {proposal.status === "pending" && (canApprove
       ? <div className="proposal-actions">
           <button type="button" className="primary-button" disabled={busy} onClick={() => decide("approve")}><Check size={16} aria-hidden="true" />Approve</button>

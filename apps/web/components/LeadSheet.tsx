@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, Target } from "lucide-react";
+import { Bot, FileCheck2, Target } from "lucide-react";
 
 import type { AgentProposal } from "@/lib/agent-types";
 import { taka } from "@/lib/dashboard";
@@ -38,7 +38,10 @@ export function LeadSheet({ workspaceName, roleLabel, state, detail, permissions
   return <AppShell active="leads" workspaceName={workspaceName} roleLabel={roleLabel} account={accountFor(state)}>
     <PageHeader icon={Target} eyebrow={lead?.lead_key ?? "Lead"} title={lead?.name ?? "Lead"} back={{ href: "/leads", label: "Leads" }}
       description={lead?.interest || undefined}
-      actions={lead && <a className="secondary-button" href="/agents/lead_manager"><Bot size={16} aria-hidden="true" />Ask Lead agent</a>} />
+      actions={lead && <>
+        {permissions.includes("leads.log") && lead.status !== "won" && lead.status !== "lost" && <a className="primary-button" href={`/quotations/new?lead=${lead.lead_key}`}><FileCheck2 size={16} aria-hidden="true" />Create quotation</a>}
+        <a className="secondary-button" href="/agents/lead_manager"><Bot size={16} aria-hidden="true" />Ask Lead agent</a>
+      </>} />
     <StateNotice state={state} subject="this lead" title="Lead" denied="Your role cannot see leads." />
     {detail && lead && <>
       <div className="lead-columns">

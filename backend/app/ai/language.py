@@ -12,7 +12,7 @@ BANGLISH_WORDS = frozenset({
     "dekhao", "dhore", "din", "dorkar", "eder", "egular", "ekta", "emon",
     "gula", "gulo", "hobe", "jonno", "kara", "kemon", "kine", "koto", "kokhon",
     "kon", "koro", "korba", "korte", "koyta", "lagbe", "nai", "nei", "niche",
-    "shoho", "soman", "vai", "bhai", "kal", "kalke",
+    "shoho", "soman", "vai", "bhai", "kal", "kalke", "aaj", "dao", "diye", "kake", "korbo",
 })
 
 LANGUAGES = ("English", "Bangla", "Banglish")

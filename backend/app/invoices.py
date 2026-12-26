@@ -168,6 +168,9 @@ def invoice_as_text(invoice: Invoice, profile: BusinessProfile | None = None) ->
                      f"BDT {line.unit_price_bdt:,} = BDT {line.line_total_bdt:,}")
     if not invoice.lines:
         lines.append("(no line items recorded)")
+    discount = sum(line.line_total_bdt for line in invoice.lines) - invoice.total_bdt
+    if discount > 0:
+        lines += ["", f"Discount: BDT {discount:,}"]
     lines += ["", f"Total: BDT {invoice.total_bdt:,}"]
     for payment in invoice.payments:
         lines.append(f"Paid {payment.paid_on.isoformat()} ({payment.method}): "

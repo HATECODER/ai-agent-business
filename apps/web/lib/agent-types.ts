@@ -13,7 +13,7 @@ export interface AgentCard {
   data_needed: string;
 }
 
-export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order" | "book_appointment" | "change_appointment" | "record_payment" | "request_leave" | "apply_inventory_import" | "update_lead";
+export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order" | "book_appointment" | "change_appointment" | "record_payment" | "request_leave" | "apply_inventory_import" | "update_lead" | "draft_quotation" | "convert_quotation";
 
 /** The permission the API requires to approve each action (mirrors backend actions.py). */
 export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
@@ -29,6 +29,8 @@ export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
   request_leave: "people.manage",
   apply_inventory_import: "inventory.adjust",
   update_lead: "leads.manage",
+  draft_quotation: "quotes.approve",
+  convert_quotation: "quotes.approve",
 };
 
 export const ACTION_LABELS: Record<ProposalAction, string> = {
@@ -44,6 +46,8 @@ export const ACTION_LABELS: Record<ProposalAction, string> = {
   request_leave: "Leave request",
   apply_inventory_import: "Apply CSV import",
   update_lead: "Update lead",
+  draft_quotation: "Quotation",
+  convert_quotation: "Quotation to order",
 };
 
 export function approvableActions(permissions: string[]): ProposalAction[] {

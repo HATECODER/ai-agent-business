@@ -85,6 +85,12 @@ from backend.app.invoices import (
 )
 from backend.app.leads import DatabaseLeadStore
 from backend.app.leads_api import leads_router
+from backend.app.quotations import DatabaseQuotationStore
+from backend.app.quotations_api import (
+    QuotationServices,
+    quotation_services_from_env,
+    quotations_router,
+)
 from backend.app.money import database_cash_flow_reader, database_profit_reader
 from backend.app.people import (
     database_own_people_reader,
@@ -288,6 +294,7 @@ def _database_agent_services() -> AgentServices:
         hiring=database_hiring_reader(engine),
         task_history=database_task_history_reader(engine),
         leads=DatabaseLeadStore(engine),
+        quotations=DatabaseQuotationStore(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )
@@ -326,6 +333,7 @@ def create_app(
     workspace_services: WorkspaceServices | None = None,
     audit_reader: AuditReader | None = None,
     widget_services: WidgetServices | None = None,
+    quotation_services: QuotationServices | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -343,6 +351,7 @@ def create_app(
     app.state.workspace_services = workspace_services
     app.state.audit_reader = audit_reader
     app.state.widget_services = widget_services
+    app.state.quotation_services = quotation_services
 
     def _import_service(request: Request, name: str):
         """One of the import services, configured on first use; 503 when imports are off."""
@@ -1125,6 +1134,13 @@ def create_app(
         return request.app.state.widget_services
 
     app.include_router(widget_router(_widget))
+
+    def _quotations(request: Request) -> QuotationServices:
+        if request.app.state.quotation_services is None:
+            request.app.state.quotation_services = quotation_services_from_env()
+        return request.app.state.quotation_services
+
+    app.include_router(quotations_router(_quotations, _proposals))
     return app
 
 

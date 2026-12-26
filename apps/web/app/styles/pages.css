@@ -91,6 +91,7 @@
 .pay-page { width: 100%; max-width: 540px; margin: 0 auto; display: grid; gap: 14px; }
 .pay-card { padding: 22px; display: grid; gap: 12px; animation: pop var(--slow) var(--ease) both; }
 .pay-card + .pay-card { animation-delay: 60ms; }
+.pay-card .supplier-table { min-width: 0; } /* fits a phone without scrolling */
 .pay-card h1 { font-size: 26px; margin: 0; }
 .pay-card h2 { font-size: var(--text-md); margin: 0; }
 .pay-card p { margin: 0; color: var(--muted); }

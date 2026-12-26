@@ -190,6 +190,15 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     assert "CREATE POLICY lead_events_runtime_update" not in sql
     assert ("GRANT UPDATE (status, owner_membership_id, next_follow_up_on, lost_reason, record_version, "
             "updated_at) ON leads TO bizpilot_runtime") in sql
+    # Quotations: lines and amounts are fixed at approval; the public side is two functions.
+    for table in ("quotations", "quotation_items", "quotation_links"):
+        assert f"CREATE TABLE {table}" in sql
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+    assert ("GRANT UPDATE (status, customer_id, order_id, sent_at, record_version, updated_at) "
+            "ON quotations TO bizpilot_runtime") in sql
+    assert "CREATE POLICY quotation_items_runtime_update" not in sql
+    for signature in ("bizpilot_public_quotation(text)", "bizpilot_accept_quotation(text)"):
+        assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in sql
     for function in ("bizpilot_public_invoice(text)", "bizpilot_submit_payment_claim(text, text, text, text)"):
         assert f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC" in sql
         assert f"GRANT EXECUTE ON FUNCTION {function} TO bizpilot_authenticator" in sql

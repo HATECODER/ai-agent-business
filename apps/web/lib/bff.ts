@@ -5,6 +5,7 @@ import { getAuth0Client } from "./auth0";
 import { hasCompleteBffConfiguration, readBffConfig, type BffConfig } from "./bff-config";
 import type { SessionData } from "@auth0/nextjs-auth0/types";
 import type { ClaimBody, PaymentClaim, PaymentSettings, PublicInvoice } from "./pay";
+import type { PublicQuotation } from "./quotations";
 import type { MembersView, Role, WorkspaceChoice } from "./workspaces";
 import type { Section } from "./dashboard";
 import type { AgentCard, AgentProposal, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, InvoiceList, InvoiceView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
@@ -235,6 +236,23 @@ export async function loadPage<T>(path: string): Promise<PageLoad<T>> {
     };
   } catch {
     return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}
+
+/** One generated file from the API, as a download. Errors stay JSON. */
+export async function forwardDownload(path: string, filename: string, type: string): Promise<Response> {
+  const auth0 = getAuth0Client();
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) return Response.json({ detail: "Authentication required." }, { status: 401 });
+  try {
+    const { token } = await auth0.getAccessToken();
+    const upstream = await apiFetch(path, token, activeWorkspace(session, readBffConfig()).id);
+    if (!upstream.ok) return await relayJson(upstream);
+    return new Response(await upstream.arrayBuffer(), {
+      headers: { "Content-Type": type, "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "no-store" },
+    });
+  } catch {
+    return Response.json({ detail: "The file is unavailable right now." }, { status: 503 });
   }
 }
 
@@ -613,17 +631,28 @@ export async function publicApiGet(path: string): Promise<Response> {
 
 export type PublicInvoiceLoad = { state: "ready"; invoice: PublicInvoice } | { state: "not_found" | "busy" | "unavailable" };
 
-export async function loadPublicInvoice(token: string): Promise<PublicInvoiceLoad> {
-  if (!hasCompleteBffConfiguration()) return { state: "unavailable" };
+type LinkFailure = "not_found" | "busy" | "unavailable";
+
+/** What a secret link's token opens, or why it does not. */
+async function openLink(path: string, token: string): Promise<LinkFailure | { data: unknown }> {
+  if (!hasCompleteBffConfiguration()) return "unavailable";
   try {
-    const response = await publicApiPost("/api/v1/public/pay/invoice", { token });
-    if (response.status === 404) return { state: "not_found" };
-    if (response.status === 429) return { state: "busy" };
-    if (!response.ok) return { state: "unavailable" };
-    return { state: "ready", invoice: (await response.json()) as PublicInvoice };
+    const response = await publicApiPost(path, { token });
+    if (response.ok) return { data: await response.json() };
+    return response.status === 404 ? "not_found" : response.status === 429 ? "busy" : "unavailable";
   } catch {
-    return { state: "unavailable" };
+    return "unavailable";
   }
+}
+
+export async function loadPublicInvoice(token: string): Promise<PublicInvoiceLoad> {
+  const opened = await openLink("/api/v1/public/pay/invoice", token);
+  return typeof opened === "string" ? { state: opened } : { state: "ready", invoice: opened.data as PublicInvoice };
+}
+
+export async function loadPublicQuotation(token: string): Promise<{ state: LinkFailure } | { state: "ready"; quote: PublicQuotation }> {
+  const opened = await openLink("/api/v1/public/quotation", token);
+  return typeof opened === "string" ? { state: opened } : { state: "ready", quote: opened.data as PublicQuotation };
 }
 
 export async function forwardPublicClaim(token: string, body: ClaimBody): Promise<Response> {
