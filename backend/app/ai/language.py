@@ -2,7 +2,8 @@
 
 import re
 
-BANGLA_SCRIPT = re.compile(r"[ঀ-৿]")
+# The taka sign (৳) is in the Bangla block but is used in English and Banglish too.
+BANGLA_SCRIPT = re.compile(r"[ঀ-৲৴-৿]")
 
 # Union of the prototype and November-demo word lists. Keep words that are
 # unlikely to appear in plain English business questions.
@@ -11,7 +12,7 @@ BANGLISH_WORDS = frozenset({
     "dekhao", "dhore", "din", "dorkar", "eder", "egular", "ekta", "emon",
     "gula", "gulo", "hobe", "jonno", "kara", "kemon", "kine", "koto", "kokhon",
     "kon", "koro", "korba", "korte", "koyta", "lagbe", "nai", "nei", "niche",
-    "shoho", "soman", "vai", "bhai", "kal", "kalke",
+    "shoho", "soman", "vai", "bhai", "kal", "kalke", "aaj", "dao", "diye", "kake", "korbo",
 })
 
 LANGUAGES = ("English", "Bangla", "Banglish")

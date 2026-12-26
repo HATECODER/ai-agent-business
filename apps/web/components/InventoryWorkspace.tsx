@@ -30,6 +30,9 @@ const INVENTORY_SORT: Record<InventorySortKey, (item: InventoryItem) => string |
   location: item => item.location_name, quantity: item => item.quantity, threshold: item => item.low_stock_threshold,
 };
 
+/** Rows drawn at once; search and the counts above the table still cover everything loaded. */
+const MAX_TABLE_ROWS = 500;
+
 type ConnectionState = "configuration" | "signed_out" | "denied" | "unavailable" | "ready";
 
 interface InventoryWorkspaceProps {
@@ -37,6 +40,8 @@ interface InventoryWorkspaceProps {
   roleLabel: string;
   permissions: string[];
   items: InventoryItem[];
+  /** True when the workspace has more stock rows than one load can hold. */
+  incomplete: boolean;
   connectionState: ConnectionState;
   previewAvailable: boolean;
 }
@@ -80,7 +85,7 @@ const connectionMessages: Record<ConnectionState, string> = {
   ready: "",
 };
 
-export function InventoryWorkspace({ workspaceName, roleLabel, permissions, items, connectionState, previewAvailable }: InventoryWorkspaceProps) {
+export function InventoryWorkspace({ workspaceName, roleLabel, permissions, items, incomplete, connectionState, previewAvailable }: InventoryWorkspaceProps) {
   const [query, setQuery] = useState("");
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -154,6 +159,8 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
 
         {!connectionReady && <Notice tone="warning" title="Secure merchant session required" role="status">{connectionMessages[connectionState]}</Notice>}
 
+        {incomplete && <Notice tone="warning" title="Only part of your stock is shown" role="status">This workspace has more stock rows than one page can load, so the counts below are too low.</Notice>}
+
         <section className="source-banner" aria-label="Inventory source information">
           <div><span className="source-dot" aria-hidden="true" /><strong>CSV snapshot</strong></div>
           <p>{latestObservation ? `Manual source · observed ${formatObservedAt(latestObservation)}` : "Manual source · no observation time available"}</p>
@@ -185,11 +192,12 @@ export function InventoryWorkspace({ workspaceName, roleLabel, permissions, item
                 <SortHeader label="Low-stock level" column="threshold" sort={sort} onSort={sortBy} numeric />
                 <th>Status</th><th>Last updated</th>
               </tr></thead>
-              <tbody>{sortedItems.map((item) => {
+              <tbody>{sortedItems.slice(0, MAX_TABLE_ROWS).map((item) => {
                 const status = inventoryStatus(item);
                 return <tr key={`${item.sku}:${item.location_code}`}><td><strong>{item.product_name}</strong></td><td>{item.variant_name}</td><td><code>{item.sku}</code></td><td>{item.location_name}</td><td className="number">{item.quantity}</td><td className="number">{item.low_stock_threshold}</td><td><span className={`status ${status}`}>{statusLabel[status]}</span></td><td>{formatObservedAt(item.observed_at)}</td></tr>;
               })}</tbody>
             </table>
+            {sortedItems.length > MAX_TABLE_ROWS && <p className="muted-small" role="status">Showing {MAX_TABLE_ROWS} of {sortedItems.length} rows. Search to narrow the list.</p>}
             {visibleItems.length === 0 && <EmptyState icon={PackageSearch} title={items.length ? "No matching stock" : "No inventory loaded"}>{items.length ? "Try a different search or remove the filter." : connectionReady ? "This workspace has no inventory rows." : "Sign in to load this workspace."}</EmptyState>}
           </div>
         </section>

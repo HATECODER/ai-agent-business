@@ -16,6 +16,7 @@ export default async function InventoryPage() {
       roleLabel={ready ? result.workspace.role : result.state === "signed_out" ? "Signed out" : "Session unavailable"}
       permissions={ready ? result.workspace.permissions : []}
       items={ready ? result.inventory.items : []}
+      incomplete={ready && result.inventory.next_cursor !== null}
       connectionState={result.state}
       previewAvailable={csvImportEnabled(process.env)}
     />

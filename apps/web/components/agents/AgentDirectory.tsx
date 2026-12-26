@@ -8,7 +8,7 @@ import { GROUP_LABELS, STATUS_LABELS } from "@/lib/agent-types";
 import { EmptyState } from "../ui/EmptyState";
 import { agentIcon } from "./agentIcons";
 
-const GROUPS: AgentGroup[] = ["growth", "operations", "finance_people"];
+const GROUPS: AgentGroup[] = ["growth", "revenue", "operations", "finance_people"];
 type Filter = "all" | AgentGroup;
 
 function matches(agent: AgentCard, query: string): boolean {

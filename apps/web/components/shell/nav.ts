@@ -1,11 +1,11 @@
 import {
-  Bot, CalendarDays, FileText, LayoutDashboard, Package, Receipt, ShieldCheck, ShoppingCart, Sparkles, Store, Users, Workflow,
+  Bot, CalendarDays, FileCheck2, FileText, History, Inbox, LayoutDashboard, MessageSquareText, Package, Receipt, ShieldCheck, ShoppingCart, Sparkles, Store, Target, Users, Workflow,
   type LucideIcon,
 } from "lucide-react";
 
 export type Section =
   | "dashboard" | "approvals" | "inventory" | "agents" | "drafts" | "workflows" | "purchases" | "invoices"
-  | "appointments" | "profile" | "copilot" | "members";
+  | "appointments" | "leads" | "quotations" | "inbox" | "widget" | "profile" | "copilot" | "members" | "audit";
 
 export interface NavItem { id: Section; href: string; label: string; icon: LucideIcon; }
 export interface NavGroup { label: string; items: NavItem[]; }
@@ -22,6 +22,11 @@ export const NAV_GROUPS: NavGroup[] = [
     { id: "drafts", href: "/drafts", label: "Drafts", icon: FileText },
     { id: "workflows", href: "/workflows", label: "Workflows", icon: Workflow },
   ] },
+  { label: "Revenue", items: [
+    { id: "inbox", href: "/inbox", label: "Inbox", icon: Inbox },
+    { id: "leads", href: "/leads", label: "Leads", icon: Target },
+    { id: "quotations", href: "/quotations", label: "Quotations", icon: FileCheck2 },
+  ] },
   { label: "Business", items: [
     { id: "inventory", href: "/inventory", label: "Inventory", icon: Package },
     { id: "invoices", href: "/invoices", label: "Invoices", icon: Receipt },
@@ -30,7 +35,9 @@ export const NAV_GROUPS: NavGroup[] = [
   ] },
   { label: "Settings", items: [
     { id: "profile", href: "/profile", label: "Business profile", icon: Store },
+    { id: "widget", href: "/settings/widget", label: "Website chat", icon: MessageSquareText },
     { id: "members", href: "/members", label: "Members", icon: Users },
+    { id: "audit", href: "/audit", label: "Activity", icon: History },
   ] },
 ];
 

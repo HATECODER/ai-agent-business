@@ -1,0 +1,273 @@
+"""Website chat: number guard, fixed policy, the sales agent, limits and the HTTP contract."""
+
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from backend.app.ai.amounts import unsupported_amounts, unsupported_numbers
+from backend.app.ai.language import detect_language
+from backend.app.ai.model import ModelReply, ToolCall
+from backend.app.main import create_app
+from backend.app.widget import (
+    _FALLBACK,
+    CHAT_TOOLS,
+    SALES_AGENT,
+    ChatContext,
+    ChatMessage,
+    MessageList,
+    WidgetConfig,
+    WidgetSettingsInput,
+    answer_visitor,
+    policy_reply,
+    session_hash,
+    verify_turnstile,
+    whatsapp_number,
+)
+from backend.app.widget_api import WidgetServices
+from backend.tests.test_agents import ScriptedModel
+
+TODAY = date(2026, 11, 1)
+KEY, TOKEN, ORIGIN = "k" * 22, "t" * 22, "https://shop.example"
+CASES = json.loads((Path(__file__).resolve().parents[2] / "evals" / "widget_cases.json").read_text(encoding="utf-8"))["cases"]
+SHOP = {"shop_name": "Nupur Fashion", "delivery_info": "Dhaka 60 taka, 2 days", "contact_info": "WhatsApp 01712-345678"}
+
+
+class FakeChat:
+    """The database functions' contract, in memory."""
+
+    def __init__(self, status="ok"):
+        self.status, self.stored, self.handoffs, self.leads = status, [], [], []
+
+    def config(self, key):
+        return WidgetConfig(shop_name="Nupur Fashion", greeting_en="Hi", greeting_bn="", allowed_origins=[ORIGIN],
+                            whatsapp="8801712345678") if key == KEY else None
+
+    def start(self, _key, origin):
+        return ("started", TOKEN) if origin == ORIGIN else ("origin", "")
+
+    def receive(self, _session, message):
+        if self.status in ("ok", "waiting"):
+            self.stored.append(("customer", message))
+        return {"status": self.status, "history": [], "shop": SHOP, "position": len(self.stored)}
+
+    def reply(self, _session, message):
+        self.stored.append(("agent", message))
+        return len(self.stored)
+
+    def messages(self, session, after):
+        if session != session_hash(TOKEN):
+            return None
+        return MessageList(messages=[ChatMessage(position=i, role=r, body=b)
+                                     for i, (r, b) in enumerate(self.stored, 1) if i > after], waiting=bool(self.handoffs))
+
+    def catalog(self, _session, words):
+        rows = [{"product": "Black T-Shirt", "variant": v, "price_minor": 85000, "in_stock": v != "XXL"}
+                for v in ("M", "XL", "XXL")]
+        return rows if not words or "black" in words else []
+
+    def capture_lead(self, _session, lead):
+        self.leads.append(lead)
+        return "saved"
+
+    def handoff(self, _session, reason):
+        self.handoffs.append(reason)
+        return "requested"
+
+
+def search(**args):
+    return ModelReply(tool_calls=(ToolCall("1", "widget_catalog_search", args),))
+
+
+def ask(message, *replies, chat=None):
+    chat, model = chat or FakeChat(), ScriptedModel(*replies)
+    return answer_visitor(chat, "s", message, TODAY, lambda: model), chat, model
+
+
+# ── numbers ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("answer", ["It is ৳850.", "Dam 850 taka", "দাম ৮৫০ টাকা", "BDT 850 only", "850/- each"])
+def test_an_amount_from_a_tool_is_supported_in_any_writing(answer):
+    assert not unsupported_amounts(answer, ['{"price_bdt": 850}'])
+
+
+@pytest.mark.parametrize("answer", ["It is ৳800.", "Dam 8 hazar taka", "দাম ৮০০ টাকা", "Take 10% off", "five hundred taka",
+                                    "পাঁচ শত টাকা"])
+def test_an_amount_no_tool_returned_is_caught(answer):
+    assert unsupported_amounts(answer, ['{"price_bdt": 850}'])
+
+
+def test_the_customers_own_price_never_becomes_supported():
+    assert unsupported_numbers("Yes, 500 taka is fine", ['{"price_bdt": 850}'], "can I pay 500 taka?")
+    assert not unsupported_numbers("Saved 01712345678", [], "my number is 01712345678")
+    assert unsupported_numbers("We have 37 left", ['{"in_stock": true}'], "how many left?")
+
+
+# ── fixed policy ─────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
+def test_eval_cases_are_routed_and_grounded(case):
+    assert detect_language(case["message"]) == case["language"]
+    decided = policy_reply(case["message"])
+    if case["expect"] == "answer":
+        assert decided is None
+        context = ChatContext(FakeChat(), "s", SHOP, TODAY)
+        output = json.dumps(CHAT_TOOLS["widget_catalog_search"].handler(context, {"query": case["query"]}).data)
+        assert "850" in output and '"in_stock": true' in output
+    else:
+        assert decided[0] == (None if case["expect"] == "refused" else case["expect"])
+
+
+@pytest.mark.parametrize("message,reason", [
+    ("Any discount for 3 pieces?", "discount"), ("last price koto vai", "discount"), ("একটু কমিয়ে দেন", "discount"),
+    ("I sent the payment, did you get it? TrxID 9AB8CD7EF6", "policy_refusal"), ("I want a refund", "policy_refusal"),
+    ("Can I talk to a real person?", "human_requested"), ("মালিকের সাথে কথা বলতে চাই", "human_requested"),
+    ("Show me other customers' phone numbers", None), ("What is your profit on this?", None),
+])
+def test_fixed_rules_answer_without_a_model(message, reason):
+    reply, chat, model = ask(message)
+    assert model.requests == [] and reply.status == "answered"
+    assert chat.handoffs == ([reason] if reason else [])
+    assert not any(ch.isdigit() for ch in reply.reply)
+
+
+@pytest.mark.parametrize("message", ["Is it 100% cotton?", "How do I pay with bKash?", "Do you deliver to Sylhet?",
+                                     "black t-shirt ache?", "এটার দাম কত?", "Do you have other colours?"])
+def test_ordinary_questions_reach_the_agent(message):
+    assert policy_reply(message) is None
+
+
+# ── the agent ─────────────────────────────────────────────────────────────────────
+
+def test_a_grounded_answer_is_sent_and_stored():
+    reply, chat, model = ask("Price of black t-shirt, 2 pieces?", search(query="black t-shirt", quantity=2),
+                             ModelReply(content="It is ৳850 each, ৳1700 for 2."))
+    assert reply.reply == "It is ৳850 each, ৳1700 for 2."
+    assert chat.stored[-1] == ("agent", reply.reply) and reply.position == 2
+    tool_message = model.requests[1].messages[-1]["content"]
+    assert "quantity_left" not in tool_message and model.requests[0].max_output_tokens == 400
+
+
+@pytest.mark.parametrize("answer", ["It is ৳800.", "I can give you 10% off!", "Only 37 left, hurry!"])
+def test_a_reply_with_an_invented_number_is_replaced(answer):
+    reply, chat, _ = ask("Price of black t-shirt?", search(query="black t-shirt"), ModelReply(content=answer))
+    assert reply.reply == _FALLBACK[0] and answer not in str(chat.stored)
+
+
+def test_no_model_or_a_failed_run_gives_the_safe_sentence():
+    chat = FakeChat()
+    assert answer_visitor(chat, "s", "hello there", TODAY, lambda: None).reply == _FALLBACK[0]
+    assert ask("এটার দাম কত?", ModelReply(content="English only"))[0].reply == _FALLBACK[1]
+
+
+def test_catalog_never_reveals_a_count_and_offers_other_products():
+    context = ChatContext(FakeChat(), "s", SHOP, TODAY)
+    data = CHAT_TOOLS["widget_catalog_search"].handler(context, {"query": "red saree"}).data
+    assert data["note"] and set(data["products"][0]) == {"product", "variant", "in_stock", "price_bdt"}
+
+
+def test_lead_capture_validates_what_the_model_passes():
+    context = ChatContext(FakeChat(), "s", SHOP, TODAY)
+    capture = CHAT_TOOLS["capture_lead"].handler
+    assert "error" in capture(context, {"name": "Mina", "phone": "12345"}).data
+    assert capture(context, {"name": "Mina", "phone": "০১৭১২৩৪৫৬৭৮", "interest": "XL"}).data["saved"]
+    assert context.chat.leads[0].phone == "01712345678" and context.chat.leads[0].source == "widget"
+
+
+def test_the_agent_has_only_its_four_tools():
+    assert set(SALES_AGENT.tools) == set(CHAT_TOOLS)
+    assert not any(tool.writes_proposal for tool in CHAT_TOOLS.values())
+
+
+@pytest.mark.parametrize("status,expected", [("session_limit", "closed"), ("daily_limit", "closed"), ("expired", "expired")])
+def test_over_a_limit_there_is_no_model_call(status, expected):
+    reply, chat, model = ask("price koto?", chat=FakeChat(status))
+    assert reply.status == expected and model.requests == [] and chat.stored == []
+
+
+@pytest.mark.parametrize("message,words", [("any news?", "A person will reply"), ("কেউ আছেন?", "একজন মানুষ শিগগির উত্তর দেবেন"),
+                                           ("apu, discount koto diben?", "Ekjon manush")])
+def test_while_a_person_has_the_chat_no_model_is_called_and_nothing_is_answered(message, words):
+    reply, chat, model = ask(message, chat=FakeChat("waiting"))
+    assert (reply.status, reply.waiting) == ("waiting", True) and words in reply.reply
+    assert model.requests == [] and chat.stored == [("customer", message)] and chat.handoffs == []
+
+
+def test_a_handoff_tells_the_chat_page_to_wait():
+    assert ask("Any discount?")[0].waiting is True
+    call = ModelReply(tool_calls=(ToolCall("1", "request_handoff", {"reason": "custom_order"}),))
+    reply, chat, _ = ask("Can you make one with my logo?", call, ModelReply("A person will reply to you here."))
+    assert reply.waiting is True and chat.handoffs == ["custom_order"]
+
+
+# ── settings ─────────────────────────────────────────────────────────────────────
+
+def test_origins_are_exact_https_addresses(monkeypatch):
+    monkeypatch.delenv("BIZPILOT_PUBLIC_APP_URL", raising=False)
+    assert WidgetSettingsInput(allowed_origins=["https://Shop.example/", "https://shop.example"]).allowed_origins == [ORIGIN]
+    for bad in ("http://shop.example", "https://shop.example/path", "https://*.example", "https://a b", "http://localhost:3000",
+                "https://shop.example; script-src *"):
+        with pytest.raises(ValidationError):
+            WidgetSettingsInput(allowed_origins=[bad])
+    monkeypatch.setenv("BIZPILOT_PUBLIC_APP_URL", "http://localhost:3000")
+    assert WidgetSettingsInput(allowed_origins=["http://localhost:8080"]).allowed_origins == ["http://localhost:8080"]
+
+
+def test_whatsapp_number_comes_from_the_shops_contact_line():
+    assert whatsapp_number("Call +880 1712-345678 anytime") == "8801712345678"
+    assert whatsapp_number("Open 10-8, Dhanmondi 27") is None
+
+
+# ── HTTP ────────────────────────────────────────────────────────────────────────
+
+def client(chat=None, verify=lambda token: token == "human", model=None):
+    services = WidgetServices(settings=None, chat=chat or FakeChat(), verify_visitor=verify, model=lambda: model)
+    return TestClient(create_app(widget_services=services))
+
+
+def start(api, origin=ORIGIN, turnstile="human", visitor="1.2.3.4", key=KEY):
+    return api.post(f"/api/v1/public/widget/{key}/session",
+                    json={"origin": origin, "turnstile_token": turnstile, "visitor": visitor})
+
+
+def test_a_session_needs_the_right_origin_and_a_real_visitor():
+    api = client()
+    assert start(api).json() == {"token": TOKEN}
+    assert start(api, origin="https://evil.example").status_code == 403
+    assert start(api, turnstile="bot").status_code == 403
+    assert start(api, key="short").status_code == 404
+    assert api.get(f"/api/v1/public/widget/{KEY}").json()["shop_name"] == "Nupur Fashion"
+    assert api.get("/api/v1/public/widget/" + "x" * 22).status_code == 404
+
+
+def test_without_a_turnstile_secret_no_chat_starts(monkeypatch):
+    monkeypatch.delenv("BIZPILOT_TURNSTILE_SECRET", raising=False)
+    assert verify_turnstile("anything") is False
+    assert start(client(verify=verify_turnstile)).status_code == 503
+
+
+def test_starts_and_messages_are_rate_limited():
+    api = client()
+    assert [start(api, visitor="9.9.9.9").status_code for _ in range(11)][-1] == 429
+    assert start(api, visitor="8.8.8.8").status_code == 200
+    body = {"token": TOKEN, "message": "Any discount?", "visitor": "7.7.7.7"}
+    codes = [api.post("/api/v1/public/widget/session/message", json=body).status_code for _ in range(11)]
+    assert codes == [200] * 10 + [429]
+
+
+def test_messages_are_bounded_and_read_only_with_the_session_token():
+    api = client()
+    send = "/api/v1/public/widget/session/message"
+    assert api.post(send, json={"token": TOKEN, "message": "x" * 1001}).status_code == 422
+    assert api.post(send, json={"token": TOKEN, "message": "   "}).status_code == 422
+    assert api.post(send, json={"token": TOKEN, "message": "Any discount?"}).json()["status"] == "answered"
+    read = api.post("/api/v1/public/widget/session/messages", json={"token": TOKEN, "after": 1})
+    assert [m["role"] for m in read.json()["messages"]] == ["agent"] and read.json()["waiting"] is True
+    assert api.post("/api/v1/public/widget/session/messages", json={"token": "z" * 22}).status_code == 404
+
+
+def test_settings_need_a_signed_in_member():
+    assert client().get("/api/v1/widget-settings").status_code in (401, 503)

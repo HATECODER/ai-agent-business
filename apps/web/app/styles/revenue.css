@@ -1,0 +1,60 @@
+/* Revenue pages: leads, quotations, inbox and follow-ups. */
+
+.lead-filters { margin-bottom: 16px; }
+.lead-filters label:not(.search-field) { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-sm); font-weight: 550; color: var(--ink-2); }
+.lead-filters select { width: auto; }
+.lead-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; margin-top: 12px; }
+.lead-board section { display: grid; gap: 10px; align-content: start; padding: 12px; border-radius: var(--radius-lg); background: var(--surface-3); }
+.lead-board h2 { display: flex; align-items: center; justify-content: space-between; margin: 0; font-size: var(--text-sm); }
+.lead-card { display: grid; gap: 6px; justify-items: start; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); text-decoration: none; font-size: var(--text-sm); }
+.lead-card:hover { border-color: var(--success-line); box-shadow: var(--shadow-sm); }
+.lead-card span:not(.status-pill) { color: var(--ink-2); }
+.lead-card small { color: var(--muted); font-size: var(--text-xs); }
+
+.status-pill.band-hot { color: var(--danger); background: var(--danger-soft); border-color: var(--danger-line); }
+.status-pill.band-warm { color: var(--warning); background: var(--warning-soft); border-color: var(--warning-line); }
+.status-pill.band-cold { color: var(--info); background: var(--info-soft); border-color: var(--info-line); }
+
+.lead-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 18px; align-items: start; margin-bottom: 18px; }
+.lead-columns > * { margin: 0; }
+.lead-columns h2 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fact-list { margin: 0; display: grid; gap: 8px; }
+.fact-list div { display: flex; justify-content: space-between; gap: 16px; font-size: var(--text-sm); }
+.fact-list dt { color: var(--muted); }
+.fact-list dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+.fact-list a { color: var(--brand-ink); }
+
+.score-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.score-list li { display: flex; justify-content: space-between; gap: 16px; color: var(--muted); font-size: var(--text-sm); }
+.score-list li.applied { color: var(--ink); }
+.score-list strong { font-variant-numeric: tabular-nums; }
+
+.history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.history-list li { display: grid; grid-template-columns: 100px 150px minmax(0, 1fr); gap: 4px 14px; font-size: var(--text-sm); }
+.history-list time { color: var(--muted); font-size: var(--text-xs); line-height: 1.8; }
+.history-list span { color: var(--ink-2); overflow-wrap: anywhere; }
+@media (max-width: 767px) { .history-list li { grid-template-columns: 1fr; padding-bottom: 10px; border-bottom: 1px solid var(--line); } }
+
+.quote-line { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 12px; align-items: end; }
+@media (max-width: 767px) { .quote-line { grid-template-columns: 1fr; } }
+.quote-table tfoot th:first-child { text-align: right; }
+.quote-table small { color: var(--muted); }
+.quote-discount { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
+.quote-discount label { display: grid; gap: 6px; font-size: var(--text-sm); font-weight: 600; }
+.quote-discount input { width: 140px; }
+.quote-summary small { display: block; color: var(--muted); }
+
+.ticket-thread { display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow-y: auto; margin-bottom: 14px; }
+.ticket-thread .bubble { margin: 0; max-width: 85%; padding: 9px 13px; font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ticket-thread .bubble.user { align-self: flex-end; }
+.ticket-thread .bubble.agent { align-self: flex-start; }
+.ticket-thread small { display: block; font-size: var(--text-xs); }
+.ticket-reply { display: grid; gap: 10px; justify-items: end; }
+.ticket-reply textarea { width: 100%; }
+
+.follow-ups { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.follow-ups > li { display: grid; gap: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.follow-ups > li:last-child { padding-bottom: 0; border-bottom: 0; }
+.follow-up-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.follow-up-head .row-main small { white-space: normal; }
+.follow-ups .page-actions { flex-wrap: wrap; justify-content: flex-start; margin: 0; }

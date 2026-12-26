@@ -13,7 +13,7 @@ from backend.app.authorization import Permission, TenantAuthority, require_permi
 from backend.app.database import tenant_transaction
 
 DRAFT_KINDS = ("campaign", "content", "social_post", "seo", "ad", "workflow", "message",
-               "job_post")
+               "job_post", "follow_up")
 
 
 class DraftsUnavailable(RuntimeError):

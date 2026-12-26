@@ -121,15 +121,18 @@ class OpenAICompatibleModel:
         )
 
 
-def model_from_environment() -> ChatModel | None:
-    """Return the configured model, or None when AI mode is off or unconfigured."""
+def model_from_environment(gemini_model: str | None = None) -> ChatModel | None:
+    """Return the configured model, or None when AI mode is off or unconfigured.
+
+    ``gemini_model`` picks another Gemini model than ``GEMINI_MODEL`` for one feature.
+    """
     mode = os.getenv("BIZPILOT_AI_MODE", "offline").strip().casefold()
     if mode == "gemini":
         key = os.getenv("GEMINI_API_KEY", "").strip()
         if not key:
             return None
         return OpenAICompatibleModel(
-            key, os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(), GEMINI_BASE_URL
+            key, gemini_model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(), GEMINI_BASE_URL
         )
     if mode == "openai":
         key = os.getenv("OPENAI_API_KEY", "").strip()

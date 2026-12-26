@@ -143,8 +143,8 @@ def run(agent_id, message, model, svc=None, role=MerchantRole.OWNER):
 # ── registry ────────────────────────────────────────────────────────────────
 
 def test_registry_has_eighteen_agents_with_known_tools():
-    assert len(AGENTS) == 18
-    assert len({a.id for a in AGENTS}) == 18
+    assert len(AGENTS) == 21
+    assert len({a.id for a in AGENTS}) == 21
     for agent in AGENTS:
         assert set(agent.tools) <= set(TOOLS), agent.id
         if agent.status is AgentStatus.PLANNED:
@@ -167,6 +167,7 @@ def test_visible_agents_respect_role_permissions():
     ("Which products are low on stock?", "English"),
     ("কোন পণ্যের স্টক কম?", "Bangla"),
     ("Kon product er stock kom ache?", "Banglish"),
+    ("Is it ৳850?", "English"),
     ("vai 20 ta nile kom porbe?", "Banglish"),
 ])
 def test_language_detection(message, expected):
@@ -331,7 +332,7 @@ def test_agents_list_and_planned_agent_is_locked(monkeypatch):
     response = client(ScriptedModel()).get("/api/v1/agents", headers=HEADERS)
     assert response.status_code == 200
     cards = {c["id"]: c for c in response.json()}
-    assert len(cards) == 18 and cards["inventory"]["available"]
+    assert len(cards) == 21 and cards["inventory"]["available"]
     assert not any(c["status"] == "planned" for c in cards.values())
     planned = client(ScriptedModel()).post(
         "/api/v1/agents/employee_performance/chat", headers=HEADERS, json={"message": "hello"})

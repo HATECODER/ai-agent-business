@@ -24,12 +24,14 @@ from backend.app.authorization import (
     require_permission,
 )
 from backend.app.database import tenant_transaction
+from backend.app.inventory import read_all_inventory
+from backend.app.next_actions import follow_up_message, follow_up_payload
 
 if TYPE_CHECKING:  # pragma: no cover
     from backend.app.actions import Proposal
     from backend.app.agents.tools import AgentServices
 
-RuleType = Literal["low_stock_task", "unpaid_reminder", "inactive_winback"]
+RuleType = Literal["low_stock_task", "unpaid_reminder", "inactive_winback", "daily_follow_ups"]
 WORKFLOW_AGENT_ID = "workflow"
 MAX_REMINDERS_PER_RUN = 10
 RESTOCK_TITLE_PREFIX = "Restock review"
@@ -73,6 +75,12 @@ RULES: dict[str, RuleTemplate] = {
         "naming them, with an [offer] placeholder. Nothing is sent.",
         "Save draft proposal (campaign)",
         RuleParam("days", "Inactive for (days)", 30, 7, 180),
+    ),
+    "daily_follow_ups": RuleTemplate(
+        "daily_follow_ups", "Today's follow-ups → message drafts",
+        "For each person on today's follow-up list, propose one short message draft. Someone who "
+        "already has a draft today is skipped. Nothing is sent.",
+        "Save draft proposals (follow-up)",
     ),
 }
 
@@ -254,7 +262,7 @@ def _shop(services: AgentServices, authority: TenantAuthority):
 def _low_stock(services, authority, today: date, _params: dict) -> tuple[str, list[tuple[str, dict]]]:
     if services.inventory is None:
         raise LookupError("inventory")
-    items = sorted(services.inventory(authority, 100, None, True).items,
+    items = sorted(read_all_inventory(services.inventory, authority, low_stock_only=True),
                    key=lambda i: (i.quantity, i.sku))
     if not items:
         return "No variants are at or below their low-stock threshold.", []
@@ -324,7 +332,21 @@ def _inactive(services, authority, today: date, params: dict) -> tuple[str, list
                              "body": body})])
 
 
-_RUNNERS = {"low_stock_task": _low_stock, "unpaid_reminder": _unpaid, "inactive_winback": _inactive}
+def _follow_ups(services, authority, today: date, _params: dict) -> tuple[str, list[tuple[str, dict]]]:
+    if services.next_actions is None:
+        raise LookupError("next_actions")
+    actions = services.next_actions.list(authority, today).actions
+    if not actions:
+        return "Nobody needs a follow-up today.", []
+    # Website chats are answered in the Inbox.
+    due = [a for a in actions if a.rule != "open_handoff" and not a.drafted_today]
+    profile = _shop(services, authority)
+    shop = profile.shop_name if profile else "[shop name]"
+    return (f"{len(actions)} people to follow up with; {len(due)} new message drafts proposed.",
+            [("save_draft", follow_up_payload(a.subject_key, a.name, follow_up_message(a, shop))) for a in due])
+
+
+_RUNNERS = {"daily_follow_ups": _follow_ups, "low_stock_task": _low_stock, "unpaid_reminder": _unpaid, "inactive_winback": _inactive}
 
 
 def run_workflows(authority: TenantAuthority, services: AgentServices, today: date,

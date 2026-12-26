@@ -36,18 +36,19 @@ function secureContext(): boolean {
   return typeof window !== "undefined" && window.location.protocol === "https:";
 }
 
-function NavLinks({ active, onNavigate, pending }: { active?: Section; onNavigate?: () => void; pending: number | null }) {
+function NavLinks({ active, onNavigate, pending }: { active?: Section; onNavigate?: () => void; pending: Partial<Record<Section, number | null>> }) {
   return <nav className="nav" aria-label="Main">
     {NAV_GROUPS.map(group => <div key={group.label} className="nav-group">
       <span className="nav-group-label">{group.label}</span>
       {group.items.map(item => {
         const Icon = item.icon;
         const current = item.id === active;
+        const waiting = pending[item.id] ?? 0;
         return <Link key={item.id} href={item.href} prefetch={false} onClick={onNavigate}
           className={`nav-link${current ? " active" : ""}`} aria-current={current ? "page" : undefined} title={item.label}>
           <Icon className="nav-icon" size={18} aria-hidden="true" />
           <span className="nav-label">{item.label}</span>
-          {item.id === "approvals" && pending !== null && pending > 0 && <span className="nav-badge"><span aria-hidden="true">{pending > 99 ? "99+" : pending}</span><span className="sr-only">({pending} waiting)</span></span>}
+          {waiting > 0 && <span className="nav-badge"><span aria-hidden="true">{waiting > 99 ? "99+" : waiting}</span><span className="sr-only">({waiting} waiting)</span></span>}
         </Link>;
       })}
     </div>)}
@@ -91,7 +92,8 @@ export function AppShell({ active, workspaceName, roleLabel, account, loading, c
   const [ask, setAsk] = useState(false);
   const askRef = useRef<HTMLButtonElement>(null);
   const canAsk = account === "signed_in" && active !== "copilot";
-  const pending = usePendingCount(account === "signed_in");
+  const approvals = usePendingCount("approvals", account === "signed_in");
+  const inbox = usePendingCount("inbox", account === "signed_in");
   const [palette, setPalette] = useState(false);
   const pathname = usePathname();
   const current = navItem(active);
@@ -120,7 +122,7 @@ export function AppShell({ active, workspaceName, roleLabel, account, loading, c
         </a>
         <button type="button" className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setDrawer(false)}><X size={18} aria-hidden="true" /></button>
       </div>
-      <NavLinks active={active} onNavigate={() => setDrawer(false)} pending={pending} />
+      <NavLinks active={active} onNavigate={() => setDrawer(false)} pending={{ approvals, inbox }} />
       <div className="sidebar-footer">
         {account === "signed_in" && workspaceName && <div className="workspace-card">
           <span className="avatar" aria-hidden="true">{initials(workspaceName)}</span>

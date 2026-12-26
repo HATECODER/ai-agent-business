@@ -5,10 +5,15 @@ import { getAuth0Client } from "./auth0";
 import { hasCompleteBffConfiguration, readBffConfig, type BffConfig } from "./bff-config";
 import type { SessionData } from "@auth0/nextjs-auth0/types";
 import type { ClaimBody, PaymentClaim, PaymentSettings, PublicInvoice } from "./pay";
+import type { PublicQuotation } from "./quotations";
 import type { MembersView, Role, WorkspaceChoice } from "./workspaces";
 import type { Section } from "./dashboard";
+import type { NextActionList } from "./follow-ups";
+import type { InboxView } from "./inbox";
 import type { AgentCard, AgentProposal, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, InvoiceList, InvoiceView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
 import { approvableActions } from "./agent-types";
+import type { AuditPage } from "./audit";
+import { fetchAllInventory, relayJson } from "./bff-relay";
 
 export interface WorkspaceSession {
   workspace_id: string;
@@ -88,7 +93,7 @@ export function apiHeaders(token: string, workspaceId: string): HeadersInit {
   };
 }
 
-async function apiFetch(path: string, token: string, workspaceId: string, init?: RequestInit): Promise<Response> {
+export async function apiFetch(path: string, token: string, workspaceId: string, init?: RequestInit): Promise<Response> {
   const config = readBffConfig();
   return fetch(new URL(path, config.apiBaseUrl), {
     ...init,
@@ -132,7 +137,7 @@ export async function loadInventoryWorkspace(): Promise<WorkspaceLoad> {
     const { token } = await auth0.getAccessToken();
     const [workspaceResponse, inventoryResponse] = await Promise.all([
       apiFetch("/api/v1/workspace", token, ws.id),
-      apiFetch("/api/v1/inventory?limit=100", token, ws.id),
+      fetchAllInventory(path => apiFetch(path, token, ws.id)),
     ]);
     if ([401, 403].includes(workspaceResponse.status) || [401, 403].includes(inventoryResponse.status)) {
       return { state: "denied", workspaceName: ws.name };
@@ -204,6 +209,71 @@ export type AgentsLoad =
   | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
   | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; agents: AgentCard[] };
 
+/** One page's data: the signed-in member's workspace plus one API read. */
+export type PageLoad<T> =
+  | { state: "configuration" | "signed_out" | "denied" | "unavailable" | "not_found"; workspaceName: string }
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; view: T };
+
+export async function loadPage<T>(path: string): Promise<PageLoad<T>> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration", workspaceName: "Merchant workspace" };
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration", workspaceName: config.workspaceName };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
+    const { token } = await auth0.getAccessToken();
+    const [workspaceResponse, viewResponse] = await Promise.all([
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch(path, token, ws.id),
+    ]);
+    if ([workspaceResponse, viewResponse].some(r => r.status === 401 || r.status === 403)) return { state: "denied", workspaceName: ws.name };
+    if (viewResponse.status === 404) return { state: "not_found", workspaceName: ws.name };
+    if (!workspaceResponse.ok || !viewResponse.ok) return { state: "unavailable", workspaceName: ws.name };
+    return {
+      state: "ready", workspaceName: ws.name,
+      workspace: (await workspaceResponse.json()) as WorkspaceSession,
+      view: (await viewResponse.json()) as T,
+    };
+  } catch {
+    return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}
+
+/** One generated file from the API, as a download. Errors stay JSON. */
+export async function forwardDownload(path: string, filename: string, type: string): Promise<Response> {
+  const auth0 = getAuth0Client();
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) return Response.json({ detail: "Authentication required." }, { status: 401 });
+  try {
+    const { token } = await auth0.getAccessToken();
+    const upstream = await apiFetch(path, token, activeWorkspace(session, readBffConfig()).id);
+    if (!upstream.ok) return await relayJson(upstream);
+    return new Response(await upstream.arrayBuffer(), {
+      headers: { "Content-Type": type, "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "no-store" },
+    });
+  } catch {
+    return Response.json({ detail: "The file is unavailable right now." }, { status: 503 });
+  }
+}
+
+/** Pass one uploaded file to the API unchanged. */
+export async function forwardFile(path: string, file: File, unavailable: string): Promise<Response> {
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) return Response.json({ detail: "Authentication required." }, { status: 401 });
+  try {
+    const { token } = await auth0.getAccessToken();
+    const body = new FormData();
+    body.set("file", file, file.name);
+    return await relayJson(await apiFetch(path, token, activeWorkspace(session, config).id, { method: "POST", body }));
+  } catch {
+    return Response.json({ detail: unavailable }, { status: 503 });
+  }
+}
+
 export async function loadAgentsWorkspace(): Promise<AgentsLoad> {
   if (!hasCompleteBffConfiguration()) {
     return { state: "configuration", workspaceName: "Merchant workspace" };
@@ -237,7 +307,7 @@ export async function loadAgentsWorkspace(): Promise<AgentsLoad> {
   }
 }
 
-async function forwardJson(path: string, body: unknown, unavailable: string, method: "POST" | "PUT" = "POST"): Promise<Response> {
+export async function forwardJson(path: string, body: unknown, unavailable: string, method: "POST" | "PUT" = "POST"): Promise<Response> {
   const config = readBffConfig();
   const auth0 = getAuth0Client();
   const session = auth0 ? await auth0.getSession() : null;
@@ -251,11 +321,7 @@ async function forwardJson(path: string, body: unknown, unavailable: string, met
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const payload = await upstream.arrayBuffer();
-    return new Response(payload, {
-      status: upstream.status,
-      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
-    });
+    return await relayJson(upstream);
   } catch {
     return Response.json({ detail: unavailable }, { status: 503 });
   }
@@ -549,7 +615,7 @@ export function forwardClaimDecision(claimId: string, decision: "propose" | "dis
 }
 
 /** Public pay page calls: no login and no workspace header; the link token is the only key. */
-async function publicApiPost(path: string, body: unknown): Promise<Response> {
+export async function publicApiPost(path: string, body: unknown): Promise<Response> {
   const config = readBffConfig();
   return fetch(new URL(path, config.apiBaseUrl), {
     method: "POST",
@@ -560,19 +626,35 @@ async function publicApiPost(path: string, body: unknown): Promise<Response> {
   });
 }
 
+/** Public reads by a key that is not secret (the website chat's settings). */
+export async function publicApiGet(path: string): Promise<Response> {
+  return fetch(new URL(path, readBffConfig().apiBaseUrl), { cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+}
+
 export type PublicInvoiceLoad = { state: "ready"; invoice: PublicInvoice } | { state: "not_found" | "busy" | "unavailable" };
 
-export async function loadPublicInvoice(token: string): Promise<PublicInvoiceLoad> {
-  if (!hasCompleteBffConfiguration()) return { state: "unavailable" };
+type LinkFailure = "not_found" | "busy" | "unavailable";
+
+/** What a secret link's token opens, or why it does not. */
+async function openLink(path: string, token: string): Promise<LinkFailure | { data: unknown }> {
+  if (!hasCompleteBffConfiguration()) return "unavailable";
   try {
-    const response = await publicApiPost("/api/v1/public/pay/invoice", { token });
-    if (response.status === 404) return { state: "not_found" };
-    if (response.status === 429) return { state: "busy" };
-    if (!response.ok) return { state: "unavailable" };
-    return { state: "ready", invoice: (await response.json()) as PublicInvoice };
+    const response = await publicApiPost(path, { token });
+    if (response.ok) return { data: await response.json() };
+    return response.status === 404 ? "not_found" : response.status === 429 ? "busy" : "unavailable";
   } catch {
-    return { state: "unavailable" };
+    return "unavailable";
   }
+}
+
+export async function loadPublicInvoice(token: string): Promise<PublicInvoiceLoad> {
+  const opened = await openLink("/api/v1/public/pay/invoice", token);
+  return typeof opened === "string" ? { state: opened } : { state: "ready", invoice: opened.data as PublicInvoice };
+}
+
+export async function loadPublicQuotation(token: string): Promise<{ state: LinkFailure } | { state: "ready"; quote: PublicQuotation }> {
+  const opened = await openLink("/api/v1/public/quotation", token);
+  return typeof opened === "string" ? { state: opened } : { state: "ready", quote: opened.data as PublicQuotation };
 }
 
 export async function forwardPublicClaim(token: string, body: ClaimBody): Promise<Response> {
@@ -739,6 +821,8 @@ export interface DashboardData {
   appointments: Section<AppointmentsView>;
   drafts: Section<Draft[]>;
   workflows: Section<WorkflowList>;
+  inbox: Section<InboxView>;
+  followUps: Section<NextActionList>;
 }
 
 export type DashboardLoad =
@@ -768,14 +852,20 @@ export async function loadDashboard(): Promise<DashboardLoad> {
     const ws = activeWorkspace(session, config);
     const { token } = await auth0.getAccessToken();
     const get = (path: string) => apiFetch(path, token, ws.id);
-    const [workspaceResponse, inventory, invoices, proposals, appointments, drafts, workflows] = await Promise.all([
+    const [workspaceResponse, inventory, invoices, proposals, appointments, drafts, workflows, inbox, followUps] = await Promise.all([
       get("/api/v1/workspace"),
-      section(get("/api/v1/inventory?limit=100"), body => (body as ApiInventoryPage).items.map(merchantInventoryItem)),
+      section(fetchAllInventory(get), body => {
+        const page = body as ApiInventoryPage;
+        if (page.next_cursor) throw new Error("Inventory is incomplete"); // no card is better than wrong counts
+        return page.items.map(merchantInventoryItem);
+      }),
       section(get("/api/v1/invoices"), body => body as InvoiceList),
       section(get("/api/v1/proposals"), body => (body as { proposals: AgentProposal[] }).proposals),
       section(get("/api/v1/appointments?days=14"), body => body as AppointmentsView),
       section(get("/api/v1/drafts"), body => (body as { drafts: Draft[] }).drafts),
       section(get("/api/v1/workflows"), body => body as WorkflowList),
+      section(get("/api/v1/inbox"), body => body as InboxView),
+      section(get("/api/v1/next-actions"), body => body as NextActionList),
     ]);
     if ([401, 403].includes(workspaceResponse.status)) return { state: "denied", workspaceName: ws.name };
     if (!workspaceResponse.ok) return { state: "unavailable", workspaceName: ws.name };
@@ -783,11 +873,18 @@ export async function loadDashboard(): Promise<DashboardLoad> {
       state: "ready",
       workspaceName: ws.name,
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
-      data: { inventory, invoices, proposals, appointments, drafts, workflows },
+      data: { inventory, invoices, proposals, appointments, drafts, workflows, inbox, followUps },
     };
   } catch {
     return { state: "unavailable", workspaceName: config.workspaceName };
   }
+}
+
+/** Only the number, for the sidebar badge; a role without the inbox gets the API's refusal. */
+export async function forwardInboxCount(): Promise<Response> {
+  const view = await getJson<InboxView>("/api/v1/inbox");
+  const init = { headers: { "Cache-Control": "no-store" } };
+  return view ? Response.json({ open_count: view.open_count }, init) : Response.json({ detail: "Inbox unavailable." }, { ...init, status: 503 });
 }
 
 /** Pending proposals plus the action types this member may approve, for the drawer and the approvals badge. */
@@ -842,6 +939,38 @@ export async function loadApprovals(): Promise<ApprovalsLoad> {
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
       proposals: proposals.filter(item => item.status === "pending"),
       visible: proposalsResponse.ok,
+    };
+  } catch {
+    return { state: "unavailable", workspaceName: config.workspaceName };
+  }
+}
+
+export type AuditLoad =
+  | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
+  | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; page: AuditPage | null };
+
+/** One page of the activity timeline. A role without audit access still gets the page, with a note. */
+export async function loadAudit(before: string | null): Promise<AuditLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration", workspaceName: "Merchant workspace" };
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration", workspaceName: config.workspaceName };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out", workspaceName: config.workspaceName };
+    const ws = activeWorkspace(session, config);
+    const { token } = await auth0.getAccessToken();
+    const [workspaceResponse, auditResponse] = await Promise.all([
+      apiFetch("/api/v1/workspace", token, ws.id),
+      apiFetch(`/api/v1/audit${before ? `?before=${encodeURIComponent(before)}` : ""}`, token, ws.id),
+    ]);
+    if ([401, 403].includes(workspaceResponse.status)) return { state: "denied", workspaceName: ws.name };
+    if (!workspaceResponse.ok || (!auditResponse.ok && auditResponse.status !== 403)) return { state: "unavailable", workspaceName: ws.name };
+    return {
+      state: "ready",
+      workspaceName: ws.name,
+      workspace: (await workspaceResponse.json()) as WorkspaceSession,
+      page: auditResponse.ok ? ((await auditResponse.json()) as AuditPage) : null,
     };
   } catch {
     return { state: "unavailable", workspaceName: config.workspaceName };

@@ -4,6 +4,7 @@ import { ShieldCheck } from "lucide-react";
 import { FormEvent, useState } from "react";
 
 import { LAST3_PATTERN, TRX_ID_PATTERN, type ClaimResult, type PayMethod, type PublicInvoice } from "@/lib/pay";
+import { orderDiscount } from "@/lib/quotations";
 import { PublicFrame } from "./ui/PublicFrame";
 
 const taka = (value: number) => `BDT ${value.toLocaleString("en-US")}`;
@@ -46,6 +47,7 @@ export function PayPage({ token, invoice }: { token: string; invoice: PublicInvo
   const [result, setResult] = useState<ClaimResult | null>(null);
   const [error, setError] = useState("");
   const paid = invoice.outstanding_bdt <= 0;
+  const discount = orderDiscount(invoice.lines, invoice.total_bdt);
   const valid = method === "cod" || (TRX_ID_PATTERN.test(trx.trim()) && LAST3_PATTERN.test(last3.trim()));
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -70,7 +72,7 @@ export function PayPage({ token, invoice }: { token: string; invoice: PublicInvo
       <p>Invoice {invoice.invoice_number} · {invoice.order_date}</p>
       {invoice.lines.length > 0 && <table className="supplier-table">
         <tbody>{invoice.lines.map((line, index) => <tr key={`${index}-${line.product}`}><td>{line.product} × {line.quantity}</td><td>{taka(line.line_total_bdt)}</td></tr>)}</tbody>
-        <tfoot><tr><th>Total</th><th>{taka(invoice.total_bdt)}</th></tr>{invoice.received_bdt > 0 && <tr><th>Paid</th><th>{taka(invoice.received_bdt)}</th></tr>}</tfoot>
+        <tfoot>{discount > 0 && <tr><th>Discount · ছাড়</th><th>−{taka(discount)}</th></tr>}<tr><th>Total</th><th>{taka(invoice.total_bdt)}</th></tr>{invoice.received_bdt > 0 && <tr><th>Paid</th><th>{taka(invoice.received_bdt)}</th></tr>}</tfoot>
       </table>}
     </section>
 

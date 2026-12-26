@@ -72,6 +72,13 @@ class Permission(StrEnum):
     APPROVE_CAMPAIGN_DRAFT = "approvals.campaign_draft.approve"
     AUDIT_READ = "audit.read"
     AUDIT_EXPORT = "audit.export"
+    LEADS_READ = "leads.read"
+    LEADS_LOG = "leads.log"
+    LEADS_MANAGE = "leads.manage"
+    QUOTES_APPROVE = "quotes.approve"
+    WIDGET_MANAGE = "widget.manage"
+    INBOX_READ = "inbox.read"
+    INBOX_REPLY = "inbox.reply"
     COPILOT_USE = "copilot.use"
     AI_SETTINGS_MANAGE = "ai.settings.manage"
 
@@ -129,6 +136,13 @@ _ADMIN_GRANTS = _grants(
     Permission.APPROVE_OPERATIONS,
     Permission.APPROVE_CAMPAIGN_DRAFT,
     Permission.AUDIT_READ,
+    Permission.LEADS_READ,
+    Permission.LEADS_LOG,
+    Permission.LEADS_MANAGE,
+    Permission.QUOTES_APPROVE,
+    Permission.WIDGET_MANAGE,
+    Permission.INBOX_READ,
+    Permission.INBOX_REPLY,
     Permission.COPILOT_USE,
     Permission.AI_SETTINGS_MANAGE,
 )
@@ -142,6 +156,10 @@ _OPERATIONS_GRANTS = _grants(
     Permission.INVENTORY_EXPORT,
     Permission.TASKS_READ,
     Permission.TASKS_MANAGE,
+    Permission.LEADS_READ,
+    Permission.LEADS_LOG,
+    Permission.INBOX_READ,
+    Permission.INBOX_REPLY,
 )
 _OPERATIONS_GRANTS.update({
     Permission.CONNECTIONS_READ: GrantScope.DOMAIN,
@@ -157,6 +175,10 @@ _GROWTH_GRANTS = _grants(
     Permission.CUSTOMER_SEGMENTS_READ,
     Permission.CAMPAIGNS_READ,
     Permission.CAMPAIGNS_DRAFT,
+    Permission.LEADS_READ,
+    Permission.LEADS_LOG,
+    Permission.INBOX_READ,
+    Permission.INBOX_REPLY,
 )
 _GROWTH_GRANTS.update({
     Permission.CONNECTIONS_READ: GrantScope.DOMAIN,
@@ -180,6 +202,7 @@ _VIEWER_GRANTS = _grants(
     Permission.INVENTORY_READ,
     Permission.TASKS_READ,
     Permission.CAMPAIGNS_READ,
+    Permission.LEADS_READ,
 )
 _VIEWER_GRANTS[Permission.COPILOT_USE] = GrantScope.DOMAIN
 

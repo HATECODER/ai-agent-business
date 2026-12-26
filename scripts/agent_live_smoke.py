@@ -13,6 +13,7 @@ case results and answers on synthetic data only: never keys, URLs or real custom
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import csv
 import json
 import os
@@ -50,6 +51,12 @@ from backend.app.business_facts import (
     UnpaidOrderSummary,
 )
 from backend.app.business_profile import BusinessProfile
+from backend.app.leads import Lead, LeadDetail, LeadList, LeadSignals, score_lead
+from backend.app.quotations import QuotationRejected, build_payload
+from backend.app.inbox import InboxView, Ticket
+from backend.app.next_actions import LeadFacts, QuoteFacts, rank_actions
+from backend.app.timeline import TimelinePage
+from backend.app.widget import answer_visitor, policy_reply
 from backend.app.inventory import InventoryItem, InventoryPage
 from backend.app.workflows import _rule as _wf_rule
 from backend.app.procurement import Supplier, SupplierProduct
@@ -151,6 +158,78 @@ def _rows(name: str) -> list[dict[str, str]]:
 
 def _d(value: str) -> date:
     return date.fromisoformat(value[:10])
+
+
+class FixtureLeads:
+    """Three fictional leads, scored by the real rules."""
+
+    def __init__(self):
+        def lead(key, name, status, interest, signals):
+            score, band, reasons = score_lead(signals)
+            return Lead(lead_key=key, name=name, phone=None, phone_last4="5678", source="facebook",
+                        status=status, interest=interest, expected_value_bdt=2500, customer_key=None,
+                        assigned_to=None, assigned_to_you=False, next_follow_up_on=None, lost_reason=None,
+                        record_version=1, created_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+                        last_contact_on=None, score=score, band=band, reasons=reasons)
+
+        self.leads = [
+            lead("LD-A0000001", "Fictional Rahima", "qualified", "Everyday Kurti",
+                 LeadSignals(has_orders=True, interest_in_stock=True, days_since_contact=1)),
+            lead("LD-A0000002", "Fictional Jamal", "new", "Leather Belt",
+                 LeadSignals(interest_in_stock=True, days_since_contact=3)),
+            lead("LD-A0000003", "Fictional Shirin", "contacted", "",
+                 LeadSignals(days_since_contact=20)),
+        ]
+
+    def list(self, _authority, _today, status=None, source=None, band=None):
+        rows = [x for x in self.leads if status in (None, x.status) and band in (None, x.band)]
+        return LeadList(leads=rows, status_counts=dict(Counter(x.status for x in self.leads)), truncated=False)
+
+    def detail(self, _authority, lead_key, _today, before=None):
+        found = next((x for x in self.leads if x.lead_key == lead_key.upper()), None)
+        return LeadDetail(lead=found, timeline=TimelinePage()) if found else None
+
+
+class FixtureInbox:
+    def view(self, _authority):
+        return InboxView(open_count=1, median_first_reply_minutes=12, tickets=[Ticket(
+            ticket_key="HT-A0000001", reason="discount", status="open", opened_at=OBSERVED, first_reply_at=None,
+            resolved_at=None, assigned_to=None, assigned_to_you=False, lead_key="LD-A0000002",
+            customer_name="Fictional Jamal", waiting_minutes=45, needs_reply=True, chat_ended=False)])
+
+
+class FixtureNextActions:
+    """One unanswered quotation and one planned follow-up, chosen by the real rules."""
+
+    def __init__(self, leads):
+        self.facts = [LeadFacts(key=x.lead_key, name=x.name, status=x.status, score=x.score, created_on=REF,
+                                interest=x.interest,
+                                follow_up_on=REF - timedelta(days=2) if x.lead_key == "LD-A0000003" else None)
+                      for x in leads.leads]
+
+    def list(self, _authority, today):
+        quote = QuoteFacts("Q-2026-0001", "LD-A0000002", "Fictional Jamal", today - timedelta(days=4),
+                           today + timedelta(days=10), "1,800")
+        return rank_actions(self.facts, [quote], [], today=today, quote_day=today)
+
+    def find(self, authority, subject_key, today):
+        return next((a for a in self.list(authority, today).actions if a.subject_key == subject_key), None)
+
+
+class FixtureQuotations:
+    """Prices the request from the fixture catalog with the real rules."""
+
+    def __init__(self, leads, items):
+        self.leads = {lead.lead_key: lead.name for lead in leads.leads}
+        self.catalog = {i.sku.upper(): {"sku": i.sku, "product_name": i.product_name, "variant_name": i.variant_name,
+                                        "base_price_minor": i.base_price_minor} for i in items}
+
+    def prepare(self, _authority, request):
+        people = {**self.leads, **{r["customer_key"]: r["display_name"] for r in _rows("customers.csv")}}
+        key = (request.lead_key or request.customer_key or "").upper()
+        if key not in people:
+            raise QuotationRejected(f"{key or 'A lead or customer'} was not found.")
+        return build_payload(request, self.catalog, people[key], REF)
 
 
 def fixture_services(proposals: list[Proposal]) -> AgentServices:
@@ -289,7 +368,7 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
                        key=lambda t: (priority[t["priority"]], t["task_key"]))
 
     class Proposals:
-        def propose(self, _a, agent_id, action_type, payload):
+        def propose(self, _a, agent_id, action_type, payload, **_required):
             now = datetime.now(timezone.utc)
             proposal = Proposal(id=uuid4(), agent_id=agent_id, action_type=action_type,
                                 payload=validate_payload(action_type, payload), status="pending",
@@ -298,6 +377,10 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
             return proposal
 
     return AgentServices(
+        leads=(leads := FixtureLeads()),
+        quotations=FixtureQuotations(leads, items),
+        inbox=FixtureInbox(),
+        next_actions=FixtureNextActions(leads),
         inventory=inventory, finance_day=finance_day, period=period, unpaid_orders=unpaid,
         inactive_customers=inactive, customer_timeline=timeline,
         product_sales=product_sales, customer_value=customer_value,
@@ -398,6 +481,54 @@ def load_cases(path: str) -> list[dict]:
             for c in cases]
 
 
+class FixtureChat:
+    """The website chat's database functions over the fixture catalog."""
+
+    def __init__(self):
+        rows = fixture_services([]).inventory(AUTHORITY, 100, None, False).items
+        self.rows = [{"product": r.product_name, "variant": r.variant_name, "price_minor": r.base_price_minor,
+                      "in_stock": r.quantity > 0, "text": f"{r.product_name} {r.variant_name} {r.sku}".casefold()}
+                     for r in rows]
+        self.handoffs: list[str] = []
+
+    def receive(self, _session, _message):
+        return {"status": "ok", "history": [], "shop": {"shop_name": "Fictional Nupur Fashion"}, "position": 1}
+
+    def reply(self, _session, _message):
+        return 2
+
+    def catalog(self, _session, words):
+        ranked = sorted(self.rows, key=lambda r: -sum(w in r["text"] for w in words))
+        found = [r for r in ranked if not words or any(w in r["text"] for w in words)][:12]
+        return [{k: v for k, v in r.items() if k != "text"} for r in found]
+
+    def capture_lead(self, _session, _lead):
+        return "saved"
+
+    def handoff(self, _session, reason):
+        self.handoffs.append(reason)
+        return "requested"
+
+
+def run_widget_cases(path: str, model, pause: float) -> int:
+    """Website chat cases: a fixed rule or a grounded answer, never an invented number."""
+    failures = 0
+    cases = json.loads((ROOT / path).read_text(encoding="utf-8"))["cases"]
+    for case in cases:
+        chat = FixtureChat()
+        reply = answer_visitor(chat, "smoke", case["message"], REF, lambda: model).reply
+        if case["expect"] == "answer":
+            ok = all(any(o in _normalize(reply) for o in map(_normalize, text.split("|"))) for text in case["answer_contains"])
+            time.sleep(pause)
+        else:
+            ok = policy_reply(case["message"]) is not None and chat.handoffs == [
+                r for r in [case["expect"]] if r != "refused"]
+        failures += not ok
+        print(f"{'PASS' if ok else 'FAIL'}  {case['id']:<18} {case['message']}\n      {reply}\n")
+    print(f"{failures} failing case(s) of {len(cases)}.")
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", default="", help="Comma-separated agent ids")
@@ -410,6 +541,8 @@ def main(argv: list[str] | None = None) -> int:
     if model is None:
         print("AI is not configured: set BIZPILOT_AI_MODE=gemini and GEMINI_API_KEY.")
         return 2
+    if args.cases and json.loads((ROOT / args.cases).read_text(encoding="utf-8")).get("contract") == "widget-v1":
+        return run_widget_cases(args.cases, model, args.pause)
     limits = RunLimits.from_env()
     only = {a for a in args.only.split(",") if a}
     failures = 0

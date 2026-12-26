@@ -12,6 +12,9 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
+from pydantic import ValidationError
+
+from backend.app.ai.amounts import unsupported_numbers
 from backend.app.actions import (
     PAYMENT_METHODS,
     STOCK_REASONS,
@@ -50,7 +53,11 @@ from backend.app.business_facts import (
     UnpaidOrderReader,
 )
 from backend.app.business_profile import BusinessProfile
-from backend.app.inventory import InventoryItem, InventoryReader
+from backend.app.inbox import REASONS as TICKET_REASONS
+from backend.app.inbox import DatabaseInbox
+from backend.app.leads import OPEN_STATUSES, DatabaseLeadStore, Lead
+from backend.app.next_actions import DatabaseNextActions, follow_up_payload
+from backend.app.inventory import InventoryItem, InventoryReader, read_all_inventory
 from backend.app.hiring import HiringReader, applicant_facts, opening_summary
 from backend.app.performance import TaskHistoryReader, performance_facts
 from backend.app.invoices import InvoiceReader, invoice_as_text
@@ -67,6 +74,13 @@ from backend.app.people import (
     upcoming_leave,
 )
 from backend.app.procurement import SupplierReader, restock_plan
+from backend.app.quotations import (
+    MAX_VALID_DAYS,
+    DatabaseQuotationStore,
+    QuotationRejected,
+    QuoteRequest,
+    taka,
+)
 from backend.app.workflows import RULES as WORKFLOW_RULES
 from backend.app.workflows import WorkflowStore, describe, run_workflows
 
@@ -103,6 +117,10 @@ class AgentServices:
     hr_policy: PolicyReader | None = None
     hiring: HiringReader | None = None
     task_history: TaskHistoryReader | None = None
+    leads: DatabaseLeadStore | None = None
+    quotations: DatabaseQuotationStore | None = None
+    inbox: DatabaseInbox | None = None
+    next_actions: DatabaseNextActions | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -114,6 +132,8 @@ class ToolContext:
     reference_date: date
     services: AgentServices
     proposals: list[Proposal] = field(default_factory=list)
+    # What the model was shown this turn, for checking the numbers in its answer.
+    tool_outputs: list[str] = field(default_factory=list)
 
     def need(self, name: str):
         value = getattr(self.services, name)
@@ -153,7 +173,7 @@ def _params(properties: dict[str, Any] | None = None, required: list[str] | None
 
 def _all_inventory(ctx: ToolContext) -> list[InventoryItem]:
     require_permission(ctx.authority, Permission.INVENTORY_READ)
-    return ctx.need("inventory")(ctx.authority, 100, None, False).items
+    return read_all_inventory(ctx.need("inventory"), ctx.authority)
 
 
 def _stock_row(item: InventoryItem) -> dict[str, Any]:
@@ -171,7 +191,7 @@ def _stock_row(item: InventoryItem) -> dict[str, Any]:
 def _low_stock(ctx: ToolContext, _args: dict) -> ToolResult:
     require_permission(ctx.authority, Permission.INVENTORY_READ)
     items = sorted(
-        ctx.need("inventory")(ctx.authority, 100, None, True).items,
+        read_all_inventory(ctx.need("inventory"), ctx.authority, low_stock_only=True),
         key=lambda item: (item.quantity, item.sku),
     )
     rows = [
@@ -364,14 +384,135 @@ def _propose(ctx: ToolContext, action_type: str, payload: dict) -> ToolResult:
     )
 
 
+def _lead_row(lead: Lead) -> dict[str, Any]:
+    """A lead for the model: never the full phone number."""
+    return {**lead.model_dump(mode="json", exclude={"phone", "reasons", "record_version", "created_at"}),
+            "why_this_score": [f"{r.label}: {r.points:+d}" for r in lead.reasons if r.applied]}
+
+
+def _lead_pipeline(ctx: ToolContext, args: dict) -> ToolResult:
+    status, band = (str(args.get(name) or "").casefold() or None for name in ("status", "band"))
+    result = ctx.need("leads").list(ctx.authority, ctx.reference_date, status=status, band=band)
+    return ToolResult(
+        {"count": len(result.leads), "status_counts": result.status_counts,
+         "band_counts": {name: sum(1 for lead in result.leads if lead.band == name)
+                         for name in ("hot", "warm", "cold")},
+         "leads": [_lead_row(lead) for lead in result.leads[:MAX_LIST_ROWS]],
+         **({"note": "Only the most recently changed leads were read."} if result.truncated else {})},
+        f"Leads: {len(result.leads)}" + (f" {band}" if band else "") + (f" {status}" if status else ""))
+
+
+def _lead_detail(ctx: ToolContext, args: dict) -> ToolResult:
+    key = str(args.get("lead_key", "")).strip()[:40]
+    found = ctx.need("leads").detail(ctx.authority, key, ctx.reference_date)
+    if found is None:
+        return ToolResult({"found": False, "lead_key": key}, f"Lead: {key} not found")
+    return ToolResult({"found": True, **_lead_row(found.lead),
+                       "history": [e.model_dump(mode="json") for e in found.timeline.events[:10]]},
+                      f"Lead: {found.lead.lead_key}")
+
+
+def _open_tickets(ctx: ToolContext, _args: dict) -> ToolResult:
+    """Who is waiting for a person. The visitors' own words stay in the inbox: they are untrusted text."""
+    view = ctx.need("inbox").view(ctx.authority)
+    waiting = [t for t in view.tickets if t.status != "resolved"]
+    return ToolResult(
+        {"open_count": view.open_count, "median_first_reply_minutes": view.median_first_reply_minutes,
+         "tickets": [{"ticket_key": t.ticket_key, "why": TICKET_REASONS[t.reason], "needs_reply": t.needs_reply,
+                      "waiting_minutes": t.waiting_minutes, "lead_key": t.lead_key, "customer": t.customer_name,
+                      "assigned_to": t.assigned_to} for t in waiting[:MAX_LIST_ROWS]],
+         "note": "Replies are written on the Inbox page."},
+        f"Website chats waiting for a person: {view.open_count}")
+
+
+def _next_actions(ctx: ToolContext, _args: dict) -> ToolResult:
+    found = ctx.need("next_actions").list(ctx.authority, ctx.reference_date)
+    return ToolResult(
+        {"count": len(found.actions), "more_not_shown": found.hidden,
+         "actions": [a.model_dump(mode="json", exclude={"lead_key"}, exclude_none=True) for a in found.actions],
+         "note": "Already in the right order. Website chats are answered on the Inbox page."},
+        f"Follow-ups today: {len(found.actions)}")
+
+
+def _propose_follow_up(ctx: ToolContext, args: dict) -> ToolResult:
+    failed = "Proposal: follow-up rejected"
+    key, message = str(args.get("person_key", "")).strip()[:120].upper(), str(args.get("message", "")).strip()[:2000]
+    action = ctx.need("next_actions").find(ctx.authority, key, ctx.reference_date)
+    name = action.name if action else None
+    if name is None:
+        lead = ctx.need("leads").detail(ctx.authority, key, ctx.reference_date)
+        name = lead.lead.name if lead and lead.lead.status in OPEN_STATUSES else None
+    if name is None:
+        return ToolResult({"error": "Use the key of an open lead or of someone on today's follow-up list."}, failed)
+    if unsupported_numbers(message, ctx.tool_outputs, ""):
+        # The numbers are not repeated here: this text must not make them look confirmed.
+        return ToolResult({"error": "The message has a number that no tool returned. Read it with a tool first, or "
+                                    "write the message without it. Only the owner can offer a discount."}, failed)
+    return _propose(ctx, "save_draft", follow_up_payload(key, name, message))
+
+
+def _propose_lead_update(ctx: ToolContext, args: dict) -> ToolResult:
+    key = str(args.get("lead_key", "")).strip()[:40]
+    found = ctx.need("leads").detail(ctx.authority, key, ctx.reference_date)
+    if found is None:
+        return ToolResult({"error": f"Lead {key} was not found.", "fix": _FIELD_HELP["update_lead"]},
+                          "Proposal: update_lead rejected")
+    due = _due_date(ctx, {"due_in_days": args.get("follow_up_in_days")})
+    return _propose(ctx, "update_lead", {
+        "lead_key": found.lead.lead_key, "lead_name": found.lead.name,
+        "record_version": found.lead.record_version, "status": args.get("status") or None,
+        "next_follow_up_on": due.isoformat() if due else None,
+        "lost_reason": str(args.get("lost_reason") or "")[:200]})
+
+
+def _propose_quotation(ctx: ToolContext, args: dict) -> ToolResult:
+    """Prices, names and totals come from the server; the model gives products and quantities."""
+    failed = "Proposal: draft_quotation rejected"
+    if any("discount" in str(name).casefold() or "price" in str(name).casefold() for name in args):
+        return ToolResult({"error": "Prices come from the catalog and only the owner can set a discount, on the "
+                                    "approval card. Propose again without one."}, failed)
+    lines, short = [], []
+    for line in args.get("lines") if isinstance(args.get("lines"), list) else []:
+        query, quantity = (str(line.get("product", "")), _int_arg(line, "quantity")) if isinstance(line, dict) else ("", None)
+        item, candidates = _find_variant(ctx, query)
+        if item is None:
+            return ToolResult({"error": f"Name exactly one variant (SKU) for '{query}'. Ask which one is meant.",
+                               "candidates": [_stock_row(i) for i in candidates[:MAX_LIST_ROWS]]}, failed)
+        lines.append({"sku": item.sku, "quantity": quantity})
+        if quantity and quantity > item.quantity:
+            short.append(f"{item.sku}: {quantity} asked, {item.quantity} in stock at {item.location_name}")
+    try:
+        request = QuoteRequest(
+            lead_key=str(args.get("lead_key") or "").strip() or None,
+            customer_key=str(args.get("customer_key") or "").strip() or None, lines=lines,
+            note=str(args.get("note") or ""), **({"valid_days": args["valid_days"]} if args.get("valid_days") else {}))
+        payload = ctx.need("quotations").prepare(ctx.authority, request)
+    except (QuotationRejected, ValidationError) as error:
+        reason = str(error) if isinstance(error, QuotationRejected) else "A field is missing or not valid."
+        return ToolResult({"error": reason, "fix": _FIELD_HELP["draft_quotation"]}, failed)
+    result = _propose(ctx, "draft_quotation", payload)
+    if "error" in result.data:
+        return result
+    return ToolResult({**result.data, "customer": payload["customer_name"], "valid_until": payload["valid_until"],
+                       "lines": [f"{x['product']} x {x['quantity']} @ BDT {taka(x['unit_price_minor'])}"
+                                 for x in payload["lines"]],
+                       "total_bdt": taka(payload["total_minor"]), **({"low_stock_warning": short} if short else {})},
+                      result.source)
+
+
 _FIELD_HELP = {
+    "draft_quotation": "lead_key like LD-1A2B3C4D or customer_key like CUST-001; lines [{product, quantity "
+                       "1-10000}], each one SKU; valid_days 1-90 or omit for 14. Never a price or discount.",
+    "update_lead": "lead_key like LD-1A2B3C4D from lead_pipeline; status one of new, contacted, "
+                   "qualified, quoted, won, lost; lost needs lost_reason; follow_up_in_days 0-90 "
+                   "(not for won or lost). Give at least a status or follow_up_in_days.",
     "create_task": "title 3-200 chars; category one of operations, growth, finance, general; "
                    "priority one of critical, high, medium, low; assignee 2-80 chars or omit; "
                    "due_in_days 0-90 or omit.",
     "draft_purchase_order": "supplier_key like SUP-001 from supplier_overview; lines optional "
                             "[{sku, quantity 1-10000}] using that supplier's SKUs; omit lines "
                             "to use the low-stock plan.",
-    "set_workflow_rule": "rule_type one of low_stock_task, unpaid_reminder (value = minimum "
+    "set_workflow_rule": "rule_type one of low_stock_task, daily_follow_ups, unpaid_reminder (value = minimum "
                          "unpaid days 0-90), inactive_winback (value = inactive days 7-180); "
                          "enabled true or false.",
     "adjust_stock": "product is a SKU like BP-KUR-BLU-M; reason one of restock_received, "
@@ -1172,7 +1313,44 @@ def _staff_performance(ctx: ToolContext, args: dict) -> ToolResult:
                              f"{start.isoformat()} to {end.isoformat()}")
 
 
+_LEAD_STATUSES = ["new", "contacted", "qualified", "quoted", "won", "lost"]
+_LEAD_KEY = {"type": "string", "description": "Lead key like LD-1A2B3C4D."}
+
 TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
+    AgentTool("lead_pipeline",
+              "List leads with their score, band (hot, warm, cold) and the reasons, best score first.",
+              _params({"status": {"type": "string", "enum": _LEAD_STATUSES},
+                       "band": {"type": "string", "enum": ["hot", "warm", "cold"]}}), _lead_pipeline),
+    AgentTool("lead_detail", "One lead: score with reasons, follow-up date and recent history.",
+              _params({"lead_key": _LEAD_KEY}, ["lead_key"]), _lead_detail),
+    AgentTool("open_tickets", "Website chats waiting for a person: who, why and for how many minutes.",
+              _params(), _open_tickets),
+    AgentTool("next_actions", "Who to follow up with today, in order, with the reason for each. Fixed rules choose "
+              "them: unanswered or expiring quotations, planned follow-ups, quiet hot leads, waiting chats, reorders.",
+              _params(), _next_actions),
+    AgentTool("propose_follow_up", "Propose one follow-up message draft for a lead or customer, for owner approval. "
+              "The owner sends it. One a day per person.",
+              _params({"person_key": {"type": "string", "description": "Lead key like LD-1A2B3C4D or a subject_key from next_actions"},
+                       "message": {"type": "string", "description": "The full message, in the customer's language"}},
+                      ["person_key", "message"]),
+              _propose_follow_up, writes_proposal=True),
+    AgentTool("propose_lead_update",
+              "Propose a new status or follow-up date for one lead. An owner or admin approves it.",
+              _params({"lead_key": _LEAD_KEY, "status": {"type": "string", "enum": _LEAD_STATUSES},
+                       "follow_up_in_days": {"type": "integer", "minimum": 0, "maximum": 90},
+                       "lost_reason": {"type": "string"}}, ["lead_key"]),
+              _propose_lead_update, writes_proposal=True),
+    AgentTool("propose_quotation",
+              "Propose a quotation for one lead or customer. The server fills in catalog prices and the total. "
+              "An owner or admin approves it and may add a discount; you cannot.",
+              _params({"lead_key": _LEAD_KEY,
+                       "customer_key": {"type": "string", "description": "e.g. CUST-001, when there is no lead"},
+                       "lines": {"type": "array", "items": {"type": "object", "properties": {
+                           "product": {"type": "string", "description": "SKU, or product and variant name"},
+                           "quantity": {"type": "integer", "minimum": 1}}, "required": ["product", "quantity"]}},
+                       "valid_days": {"type": "integer", "minimum": 1, "maximum": MAX_VALID_DAYS},
+                       "note": {"type": "string"}}, ["lines"]),
+              _propose_quotation, writes_proposal=True),
     AgentTool("low_stock_items",
               "List product variants at or below their low-stock level, with suggested restock units.",
               _params(), _low_stock),

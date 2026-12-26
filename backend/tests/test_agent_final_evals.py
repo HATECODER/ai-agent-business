@@ -33,7 +33,8 @@ def test_every_agent_has_one_case_per_language():
     assert len({c["id"] for c in CASES}) == len(CASES)
     coverage = Counter((c["agent"], c["language"]) for c in ANSWERED)
     assert set(coverage) == {(a.id, lang) for a in AGENTS for lang in LANGUAGES}
-    assert set(coverage.values()) == {1}
+    # The plan asks for four follow-up cases: one more, for writing a message.
+    assert {key for key, count in coverage.items() if count > 1} == {("follow_up", "Banglish")}
     assert {c["language"] for c in REFUSED} == set(LANGUAGES)
 
 

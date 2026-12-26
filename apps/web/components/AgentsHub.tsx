@@ -16,7 +16,7 @@ interface Props {
   agents: AgentCard[];
 }
 
-const GROUPS: AgentGroup[] = ["growth", "operations", "finance_people"];
+const GROUPS: AgentGroup[] = ["growth", "revenue", "operations", "finance_people"];
 
 export function AgentsHub({ workspaceName, roleLabel, state, agents }: Props) {
   const live = agents.filter(agent => agent.status !== "planned").length;

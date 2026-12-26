@@ -25,6 +25,7 @@ export default async function DashboardPage() {
     state={result.state}
     data={ready ? result.data : null}
     approvable={ready ? approvableActions(result.workspace.permissions) : []}
+    canLogLeads={ready && result.workspace.permissions.includes("leads.log")}
     greeting={greeting(hour)}
     dateLabel={label}
   />;

@@ -9,7 +9,9 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.authorization import Permission, TenantAuthority, require_permission
+from backend.app.business_date import BUSINESS_TIMEZONE
 from backend.app.database import tenant_transaction
+from backend.app.timeline import read_timeline
 
 
 class BusinessFactsUnavailable(RuntimeError):
@@ -334,9 +336,10 @@ def database_customer_timeline_reader(engine: Engine) -> CustomerTimelineReader:
                 if customer is None:
                     return None
                 params["customer_id"] = customer["id"]
+                history = read_timeline(connection, authority, customer_id=customer["id"], limit=30)
                 orders = connection.execute(
                     text("""
-                        SELECT order_key, order_date, status, total_amount_minor
+                        SELECT order_date, status, total_amount_minor
                         FROM orders
                         WHERE tenant_id = :tenant_id AND customer_id = :customer_id
                         ORDER BY order_date DESC, order_key LIMIT 50
@@ -345,8 +348,7 @@ def database_customer_timeline_reader(engine: Engine) -> CustomerTimelineReader:
                 ).mappings().all()
                 interactions = connection.execute(
                     text("""
-                        SELECT occurred_at::date AS occurred_on, kind, channel, summary
-                        FROM customer_interactions
+                        SELECT kind FROM customer_interactions
                         WHERE tenant_id = :tenant_id AND customer_id = :customer_id
                         ORDER BY occurred_at DESC LIMIT 50
                     """),
@@ -356,21 +358,10 @@ def database_customer_timeline_reader(engine: Engine) -> CustomerTimelineReader:
             raise BusinessFactsUnavailable("Customer timeline unavailable.") from error
         counted = [o for o in orders if o["status"] in ("confirmed", "delivered")]
         events = [
-            CustomerEvent(
-                occurred_on=o["order_date"],
-                kind=f"order_{o['status']}",
-                channel="order",
-                summary=f"{o['order_key']}: BDT {int(o['total_amount_minor']) // 100:,}",
-            )
-            for o in orders
-        ] + [
-            CustomerEvent(
-                occurred_on=i["occurred_on"], kind=str(i["kind"]),
-                channel=str(i["channel"]), summary=str(i["summary"]),
-            )
-            for i in interactions
+            CustomerEvent(occurred_on=event.at.astimezone(BUSINESS_TIMEZONE).date(), kind=event.kind,
+                          channel=event.channel, summary=event.summary)
+            for event in history.events
         ]
-        events.sort(key=lambda event: event.occurred_on, reverse=True)
         return CustomerTimeline(
             customer_key=str(customer["customer_key"]),
             display_name=str(customer["display_name"]),
@@ -380,7 +371,7 @@ def database_customer_timeline_reader(engine: Engine) -> CustomerTimelineReader:
             last_order_date=orders[0]["order_date"] if orders else None,
             interaction_count=len(interactions),
             complaint_count=sum(1 for i in interactions if i["kind"] == "complaint"),
-            events=events[:30],
+            events=events,
         )
 
     return read

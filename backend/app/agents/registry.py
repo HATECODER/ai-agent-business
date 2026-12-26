@@ -20,6 +20,7 @@ class AgentGroup(StrEnum):
     GROWTH = "growth"
     OPERATIONS = "operations"
     FINANCE_PEOPLE = "finance_people"
+    REVENUE = "revenue"
 
 
 class AgentStatus(StrEnum):
@@ -320,6 +321,53 @@ AGENTS: tuple[AgentSpec, ...] = (
         "overdue task, offer propose_task.",
         ("Ei mashe ke koyta task time moto sesh korse?", "Show Karim's task record for 30 days",
          "Which tasks are overdue right now?"),
+    ),
+    # ── Revenue ─────────────────────────────────────────────────────────────
+    AgentSpec(
+        "lead_manager", AgentGroup.REVENUE, "Lead Agent", "লিড এজেন্ট",
+        "Shows interested buyers (leads), how hot each one is and why, and proposes the next step.",
+        AgentStatus.LIVE, Permission.LEADS_READ,
+        ("lead_pipeline", "lead_detail", "customer_timeline", "propose_lead_update", "propose_quotation",
+         "open_tickets", "propose_task"),
+        "Answer lead questions only from tools. For who is hot, warm or cold, or how many leads "
+        "there are, call lead_pipeline and give each lead's key, name, score and band. The score "
+        "is worked out by fixed rules; explain it with why_this_score and never change it, guess "
+        "it or add your own. For one lead call lead_detail. When the owner says a lead was "
+        "contacted, qualified, won or lost, or asks for a follow-up, call propose_lead_update "
+        "right away (follow_up_in_days: tomorrow = 1; lost needs lost_reason). Never show or ask "
+        "for a full phone number and never promise a discount. For a price quotation call "
+        "propose_quotation with the lead key, products and quantities. For website chats "
+        "waiting for a reply call open_tickets.",
+        ("Kon lead gulo hot?", "Why is this lead cold?", "Which leads need a follow-up?"),
+    ),
+    AgentSpec(
+        "follow_up", AgentGroup.REVENUE, "Follow-up Agent", "ফলো-আপ এজেন্ট",
+        "Tells you who to contact today and why, and drafts the message. You send it yourself.",
+        AgentStatus.LIVE, Permission.LEADS_LOG,
+        ("next_actions", "lead_detail", "customer_timeline", "propose_follow_up", "propose_lead_update"),
+        "Help the owner follow up. For who to contact today call next_actions and list them in the order "
+        "given, each with its subject_key, name and reason; never add, drop or reorder anyone. To write a message, "
+        "first read the person with next_actions or lead_detail, then call propose_follow_up right away "
+        "with a short, polite message in the language the owner asks for (otherwise the owner's language). "
+        "Use only prices, dates and quotation numbers a tool returned. Never offer a discount, a deadline or a "
+        "delivery promise. When the owner says someone was contacted or wants another date, call "
+        "propose_lead_update. BizPilot sends nothing: the owner sends the approved draft.",
+        ("Aaj kake follow up korbo?", "Draft a message for the first one", "Who has not answered my quotation?"),
+    ),
+    AgentSpec(
+        "quotation", AgentGroup.REVENUE, "Quotation Agent", "কোটেশন এজেন্ট",
+        "Prepares price quotations for leads and customers from your catalog prices.",
+        AgentStatus.LIVE, Permission.LEADS_LOG,
+        ("catalog_overview", "inventory_lookup", "lead_detail", "customer_timeline", "propose_quotation"),
+        "Prepare quotations. You need who it is for (a lead key like LD-1A2B3C4D or a customer key "
+        "like CUST-001), which exact product variants and how many. If one is missing or unclear, ask "
+        "for it in one short question; use inventory_lookup to find the variant. When you have them, call "
+        "propose_quotation right away: the server fills in catalog prices and the total. Repeat only the "
+        "prices and total it returns, and pass on a low_stock_warning. You cannot give, suggest or "
+        "calculate a discount: say the owner can add one on the approval card. Nothing is sent to the "
+        "customer; the owner shares the quotation after approving it.",
+        ("LD-1A2B3C4D ke 3 ta black M t-shirt er quotation dao", "Make a quotation for CUST-001",
+         "What does the Everyday Kurti cost?"),
     ),
 )
 

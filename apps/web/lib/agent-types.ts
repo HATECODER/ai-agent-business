@@ -1,4 +1,4 @@
-export type AgentGroup = "growth" | "operations" | "finance_people";
+export type AgentGroup = "growth" | "revenue" | "operations" | "finance_people";
 export type AgentStatus = "live" | "drafting" | "planned";
 
 export interface AgentCard {
@@ -13,7 +13,7 @@ export interface AgentCard {
   data_needed: string;
 }
 
-export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order" | "book_appointment" | "change_appointment" | "record_payment" | "request_leave" | "apply_inventory_import";
+export type ProposalAction = "create_task" | "save_draft" | "update_task" | "adjust_stock" | "set_workflow_rule" | "draft_purchase_order" | "book_appointment" | "change_appointment" | "record_payment" | "request_leave" | "apply_inventory_import" | "update_lead" | "draft_quotation" | "convert_quotation";
 
 /** The permission the API requires to approve each action (mirrors backend actions.py). */
 export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
@@ -28,6 +28,26 @@ export const APPROVAL_PERMISSION: Record<ProposalAction, string> = {
   record_payment: "finance.payment.record",
   request_leave: "people.manage",
   apply_inventory_import: "inventory.adjust",
+  update_lead: "leads.manage",
+  draft_quotation: "quotes.approve",
+  convert_quotation: "quotes.approve",
+};
+
+export const ACTION_LABELS: Record<ProposalAction, string> = {
+  create_task: "Create task",
+  save_draft: "Save draft",
+  update_task: "Update task",
+  adjust_stock: "Adjust stock",
+  set_workflow_rule: "Workflow rule",
+  draft_purchase_order: "Purchase order draft",
+  book_appointment: "Book appointment",
+  change_appointment: "Change appointment",
+  record_payment: "Record payment",
+  request_leave: "Leave request",
+  apply_inventory_import: "Apply CSV import",
+  update_lead: "Update lead",
+  draft_quotation: "Quotation",
+  convert_quotation: "Quotation to order",
 };
 
 export function approvableActions(permissions: string[]): ProposalAction[] {
@@ -82,7 +102,7 @@ export interface ConversationDetail extends ConversationSummary {
   messages: StoredMessage[];
 }
 
-export type DraftKind = "campaign" | "content" | "social_post" | "seo" | "ad" | "workflow" | "message" | "job_post";
+export type DraftKind = "campaign" | "content" | "social_post" | "seo" | "ad" | "workflow" | "message" | "job_post" | "follow_up";
 
 export interface Draft {
   id: string;
@@ -96,6 +116,7 @@ export interface Draft {
 }
 
 export const DRAFT_KIND_LABELS: Record<DraftKind, string> = {
+  follow_up: "Follow-up message",
   campaign: "Campaign",
   content: "Content",
   social_post: "Social post",
@@ -113,6 +134,7 @@ export interface ChatTurn {
 
 export const GROUP_LABELS: Record<AgentGroup, { en: string; bn: string }> = {
   growth: { en: "Growth", bn: "গ্রোথ" },
+  revenue: { en: "Revenue", bn: "রেভিনিউ" },
   operations: { en: "Operations", bn: "অপারেশনস" },
   finance_people: { en: "Finance & People", bn: "ফাইন্যান্স ও পিপল" },
 };
@@ -215,7 +237,7 @@ export function parseProfileBody(payload: unknown): BusinessProfileInput | null 
 
 // ── workflows ────────────────────────────────────────────────────────────────
 
-export const WORKFLOW_RULE_TYPES = ["low_stock_task", "unpaid_reminder", "inactive_winback"] as const;
+export const WORKFLOW_RULE_TYPES = ["low_stock_task", "unpaid_reminder", "inactive_winback", "daily_follow_ups"] as const;
 export type WorkflowRuleType = (typeof WORKFLOW_RULE_TYPES)[number];
 
 export interface WorkflowRule {

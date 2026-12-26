@@ -1,3 +1,4 @@
+from dataclasses import replace
 import os
 from pathlib import Path
 from datetime import date, datetime, timedelta, timezone
@@ -10,7 +11,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 
-from backend.app.authorization import AuthorizationDenied, MerchantRole, TenantAuthority
+from backend.app.authorization import AuthorizationDenied, MerchantRole, Permission, TenantAuthority
 from backend.app.database import tenant_transaction
 from backend.app.identity import VerifiedIdentity
 from backend.app.inventory import database_inventory_reader
@@ -569,6 +570,105 @@ def test_agent_proposals_are_tenant_isolated_and_execute_once(migrated_database)
         assert connection.execute(text("SELECT COUNT(*) FROM action_proposals")).scalar_one() == 0
 
 
+def test_an_expired_proposal_is_saved_as_expired_with_its_audit_event(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+
+    start = datetime.now(timezone.utc)
+    clock = {"now": start}
+    store = DatabaseProposalStore(migrated_database, clock=lambda: clock["now"])
+    proposal = store.propose(authority_a(), "task_manager", "create_task",
+                             {"title": "Too late to approve", "category": "operations"})
+    clock["now"] = start + timedelta(hours=2)
+    for expected in ("Proposal expired", "status 'expired'"):
+        with pytest.raises(ProposalRejected, match=expected):
+            store.approve(authority_a(), proposal.id, "test-correlation")
+
+    with tenant_transaction(migrated_database, authority_a()) as connection:
+        status = connection.execute(
+            text("SELECT status FROM action_proposals WHERE id = :id"), {"id": proposal.id}).scalar_one()
+        events = connection.execute(
+            text("SELECT event_type FROM audit_events WHERE target_id = :id ORDER BY occurred_at"),
+            {"id": str(proposal.id)}).scalars().all()
+        created = connection.execute(
+            text("SELECT COUNT(*) FROM tasks WHERE title = 'Too late to approve'")).scalar_one()
+    assert (status, created) == ("expired", 0)
+    assert events == ["action.proposed", "action.expired"]
+
+
+def test_approvals_and_activity_stay_in_the_members_own_domain(migrated_database):
+    from backend.app.actions import DatabaseProposalStore
+    from backend.app.audit import database_audit_reader
+
+    store = DatabaseProposalStore(migrated_database)
+    read = database_audit_reader(migrated_database)
+    task = store.propose(authority_a(), "task_manager", "create_task",
+                         {"title": "Domain check task", "category": "operations"})
+    draft = store.propose(authority_a(), "marketing_content", "save_draft",
+                          {"kind": "content", "title": "Domain check draft", "body": "Eid offer text"})
+    leave = store.propose(authority_a(), "hr", "request_leave",
+                          {"employee_key": "EMP-001", "leave_type": "sick", "start_date": "2026-11-10",
+                           "end_date": "2026-11-10", "days": 1})
+    ids = {str(p.id) for p in (task, draft, leave)}
+    # RLS checks the membership, not the role, so the same login can stand in for each role.
+    seen = {
+        role: replace(authority_a(), role=role)
+        for role in (MerchantRole.OWNER, MerchantRole.ADMIN, MerchantRole.OPERATIONS, MerchantRole.GROWTH)
+    }
+    expected = {MerchantRole.OWNER: ids, MerchantRole.ADMIN: ids,
+                MerchantRole.OPERATIONS: {str(task.id)}, MerchantRole.GROWTH: {str(draft.id)}}
+    for role, authority in seen.items():
+        assert {str(p.id) for p in store.list_pending(authority)} & ids == expected[role], role
+        events = read(authority, 100, None).events
+        assert {e.target_id for e in events} & ids == expected[role], role
+        assert all(e.is_you for e in events)
+    for role in (MerchantRole.FINANCE_VIEWER, MerchantRole.VIEWER):
+        for call in (store.list_pending, lambda who: read(who, 10, None)):
+            with pytest.raises(AuthorizationDenied):
+                call(replace(authority_a(), role=role))
+
+    # A domain role sees nothing about people, money settings or members.
+    with tenant_transaction(migrated_database, authority_a()) as connection:
+        for event in ("payment_settings.updated", "member.revoked", "workflow_rule.updated", "future.event"):
+            connection.execute(text("""
+                INSERT INTO audit_events (id, tenant_id, membership_id, identity_id, event_type,
+                    target_type, target_id, outcome, correlation_id)
+                VALUES (gen_random_uuid(), :t, :m, :i, :e, 'test', 'not-a-uuid', 'succeeded', 'test')
+            """), {"t": TENANT_A, "m": MEMBERSHIP_A, "i": IDENTITY_A, "e": event})
+    other = {e.event_type for e in read(seen[MerchantRole.OPERATIONS], 100, None).events
+             if not e.event_type.startswith("action.")}
+    assert other == {"workflow_rule.updated"}
+    assert all(e.event_type.startswith("action.") for e in read(seen[MerchantRole.GROWTH], 100, None).events)
+    assert "future.event" in {e.event_type for e in read(seen[MerchantRole.ADMIN], 100, None).events}
+
+    # Emails are only for members who may see the member list.
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE memberships SET email = 'owner@shop.example' WHERE id = :m"),
+                           {"m": MEMBERSHIP_A})
+    assert read(seen[MerchantRole.OWNER], 1, None).events[0].actor_email == "owner@shop.example"
+    assert read(seen[MerchantRole.OPERATIONS], 1, None).events[0].actor_email is None
+    with migrated_database.begin() as connection:  # later tests expect no email on this member
+        connection.execute(text("UPDATE memberships SET email = NULL WHERE id = :m"), {"m": MEMBERSHIP_A})
+
+    # Paging returns every event once, newest first, even when many share one timestamp.
+    everything = read(authority_a(), 100, None).events
+    paged, cursor = [], None
+    while True:
+        page = read(authority_a(), 2, cursor)
+        paged += page.events
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    assert [e.id for e in paged] == [e.id for e in everything]
+    assert [e.occurred_at for e in paged] == sorted((e.occurred_at for e in paged), reverse=True)
+
+    # Tenant B sees none of it, including when it guesses one of tenant A's cursors.
+    assert not {e.id for e in read(authority_b(), 100, None).events} & {e.id for e in everything}
+    assert read(authority_b(), 100, everything[0].id).events == []
+
+    for proposal in (task, draft, leave):
+        store.reject(authority_a(), proposal.id, "test-correlation")
+
+
 def test_runtime_cannot_delete_proposals_or_write_memory(migrated_database):
     for statement in (
         "DELETE FROM action_proposals",
@@ -852,12 +952,12 @@ def test_workflow_rules_are_tenant_isolated_and_change_by_settings_or_approval(m
     from backend.app.workflows import DatabaseWorkflowStore, WorkflowRuleInvalid
 
     rules = DatabaseWorkflowStore(migrated_database)
-    assert [r.enabled for r in rules.list(authority_a())] == [False, False, False]
+    assert [r.enabled for r in rules.list(authority_a())] == [False, False, False, False]
     saved = rules.save(authority_a(), "inactive_winback", True, {"days": 45}, "corr-1")
     assert saved.enabled and saved.params == {"days": 45}
     with pytest.raises(WorkflowRuleInvalid):
         rules.save(authority_a(), "inactive_winback", True, {"days": 2}, "corr-2")
-    assert [r.enabled for r in rules.list(authority_b())] == [False, False, False]
+    assert [r.enabled for r in rules.list(authority_b())] == [False, False, False, False]
 
     store = DatabaseProposalStore(migrated_database)
     proposal = store.propose(authority_a(), "workflow", "set_workflow_rule",
@@ -1698,4 +1798,465 @@ def test_signup_invites_and_member_changes_are_safe_and_isolated(migrated_databa
     ):
         with pytest.raises(DBAPIError):
             with tenant_transaction(engine, owner) as connection:
+                connection.execute(text(statement))
+
+
+def test_leads_are_scored_versioned_and_tenant_isolated(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.business_facts import database_customer_timeline_reader
+    from backend.app.leads import DatabaseLeadStore, LeadInput, LeadRejected
+
+    today = datetime.now(timezone.utc).date()
+    leads, proposals = DatabaseLeadStore(migrated_database), DatabaseProposalStore(migrated_database)
+    with migrated_database.begin() as connection:
+        customer = connection.execute(text("""
+            INSERT INTO customers (id, tenant_id, customer_key, display_name, source_reference, source_version,
+                observed_at)
+            VALUES (gen_random_uuid(), :t, 'CUST-LEAD', 'Repeat Buyer', 'test', 'v1', CURRENT_TIMESTAMP)
+            RETURNING id"""), {"t": TENANT_A}).scalar_one()
+        connection.execute(text("""
+            INSERT INTO orders (id, tenant_id, customer_id, order_key, order_date, status, total_amount_minor,
+                amount_received_minor, source_reference, source_version, observed_at)
+            SELECT gen_random_uuid(), :t, :c, 'ORD-LEAD-' || n, CURRENT_DATE, 'delivered', 100000, 0, 'test',
+                'v1', CURRENT_TIMESTAMP FROM generate_series(1, 60) AS n"""), {"t": TENANT_A, "c": customer})
+    key = leads.create(authority_a(), LeadInput(
+        name="Repeat Buyer", phone="+880 1712-345678", source="phone", interest="Tenant A shirt in blue",
+        expected_value_bdt=5_000_000, customer_key="cust-lead"), "test")
+    leads.create(authority_b(), LeadInput(name="Other Shop Lead", phone="01712345678"), "test")
+    with pytest.raises(LeadRejected, match="already open"):
+        leads.create(authority_a(), LeadInput(name="Same Phone", phone="01712345678"), "test")
+
+    def applied(lead):
+        return {r.rule for r in lead.reasons if r.applied}
+
+    lead = leads.detail(authority_a(), key, today).lead
+    assert applied(lead) == {"repeat_customer", "interest_in_stock", "high_value"}
+    assert (lead.score, lead.band, lead.phone) == (50, "warm", "01712345678")
+    viewer = replace(authority_a(), role=MerchantRole.VIEWER)
+    seen = leads.detail(viewer, key, today)
+    assert seen.lead.phone is None and seen.lead.phone_last4 == "5678"
+    # A viewer's history has no orders or amounts.
+    assert {e.channel for e in seen.timeline.events} == {"lead"}
+
+    # A contact is logged by staff and moves the score; a viewer cannot log or approve.
+    operations = replace(authority_a(), role=MerchantRole.OPERATIONS)
+    assert leads.log_contact(operations, key, "call", "Asked about sizes")
+    assert leads.detail(operations, key, today).lead.band == "hot"
+    for role in (MerchantRole.VIEWER, MerchantRole.FINANCE_VIEWER):
+        with pytest.raises(AuthorizationDenied):
+            leads.log_contact(replace(authority_a(), role=role), key, "call", "no")
+    payload = {"lead_key": key, "record_version": 1, "status": "qualified",
+               "next_follow_up_on": (today + timedelta(days=2)).isoformat()}
+    first = proposals.propose(operations, "lead_manager", "update_lead", payload)
+    stale = proposals.propose(authority_a(), "lead_manager", "update_lead", {**payload, "status": "contacted"})
+    for role in (MerchantRole.VIEWER, MerchantRole.OPERATIONS, MerchantRole.GROWTH):
+        with pytest.raises(AuthorizationDenied):
+            proposals.approve(replace(authority_a(), role=role), first.id, "test")
+    with pytest.raises(ProposalRejected, match="not found"):
+        proposals.approve(authority_b(), first.id, "test")
+    assert proposals.approve(authority_a(), first.id, "test").result["status"] == "qualified"
+    with pytest.raises(ProposalRejected, match="changed since"):
+        proposals.approve(authority_a(), stale.id, "test")
+    proposals.reject(authority_a(), stale.id, "test")
+
+    # The history pages through every row once, newest first, and matches the agent's view.
+    collected, cursor = [], None
+    while True:
+        page = leads.customer_timeline(authority_a(), "CUST-LEAD", cursor)[1]
+        collected += page.events
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    assert len({(e.kind, e.summary) for e in collected}) == len(collected) == 60 + 3  # orders + lead events
+    assert [e.at for e in collected] == sorted((e.at for e in collected), reverse=True)
+    assert database_customer_timeline_reader(migrated_database)(authority_a(), "CUST-LEAD").order_count == 50
+    with pytest.raises(ValueError):
+        leads.customer_timeline(authority_a(), "CUST-LEAD", "not-a-cursor")
+
+    # Import is one transaction; a phone with an open lead is skipped and reported.
+    result = leads.import_rows(authority_a(), [LeadInput(name="New One", phone="01812345678", source="import"),
+                                               LeadInput(name="Repeat", phone="01712345678", source="import")], "test")
+    assert (result.created, result.skipped) == (1, 1) and "Row 3" in result.errors[0]
+
+    assert leads.detail(authority_b(), key, today) is None
+    assert [x.name for x in leads.list(authority_b(), today).leads] == ["Other Shop Lead"]
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM leads WHERE tenant_id = :a"), {"a": TENANT_A}).scalar_one() == 0
+        assert connection.execute(text("SELECT COUNT(*) FROM lead_events WHERE tenant_id = :a"),
+                                  {"a": TENANT_A}).scalar_one() == 0
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_b()) as connection:
+            connection.execute(text("INSERT INTO leads (id, tenant_id, lead_key, display_name, source) "
+                                    "VALUES (gen_random_uuid(), :a, 'LD-X', 'Forged', 'phone')"), {"a": TENANT_A})
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_a()) as connection:
+            connection.execute(text("UPDATE leads SET phone = NULL, phone_last4 = NULL"))
+
+
+def test_chat_widget_is_capped_idempotent_and_tenant_isolated(migrated_database, monkeypatch):
+    import json
+
+    from backend.app.leads import DatabaseLeadStore, LeadInput
+    from backend.app.widget import (
+        DatabaseWidgetChat,
+        DatabaseWidgetSettings,
+        WidgetRejected,
+        WidgetSettingsInput,
+        session_hash,
+    )
+
+    monkeypatch.setenv("BIZPILOT_TURNSTILE_SECRET", "x")
+    settings, chat = DatabaseWidgetSettings(migrated_database), DatabaseWidgetChat(migrated_database)
+    shop = WidgetSettingsInput(enabled=True, allowed_origins=["https://shop-a.example"], daily_message_cap=3)
+    with pytest.raises(AuthorizationDenied):
+        settings.save(replace(authority_a(), role=MerchantRole.OPERATIONS), shop, "test")
+    saved = settings.save(authority_a(), shop, "test")
+    with pytest.raises(WidgetRejected, match="Someone else"):
+        settings.save(authority_a(), shop, "test")  # still says "nothing saved yet"
+    other = settings.save(authority_b(), shop.model_copy(update={"allowed_origins": ["https://shop-b.example"]}), "test")
+    assert saved.public_key != other.public_key and saved.record_version == 1
+
+    # Only the shop's own origin can start a chat, and switching off ends every chat.
+    assert chat.start(saved.public_key, "https://shop-b.example") == ("origin", "")
+    assert chat.start("A" * 22, "https://shop-a.example")[0] == "not_found"
+    status, token = chat.start(saved.public_key, "https://shop-a.example")
+    a = session_hash(token)
+    b = session_hash(chat.start(other.public_key, "https://shop-b.example")[1])
+    assert status == "started" and token not in json.dumps(chat.config(saved.public_key).model_dump())
+
+    # Each chat sees its own shop's catalog, with no count, cost or SKU.
+    ours, theirs = chat.catalog(a, ["tenant"]), chat.catalog(b, ["tenant"])
+    assert {r["product"] for r in ours} == {"Tenant A Shirt"} and {r["product"] for r in theirs} == {"Tenant B Shoe"}
+    assert set(ours[0]) == {"product", "variant", "price_minor", "in_stock"}
+    assert ours[0]["in_stock"] is True and chat.catalog(a, ["shoe"]) == []
+
+    first = chat.receive(a, "hello")
+    assert (first["status"], first["position"], first["history"]) == ("ok", 1, [])
+    assert set(first["shop"]) == {"shop_name", "tagline", "delivery_info", "payment_methods", "return_policy",
+                                  "contact_info"}
+    assert chat.reply(a, "Hi!") == 2
+    assert [h["role"] for h in chat.receive(a, "again")["history"]] == ["customer", "agent"]
+    assert [m.body for m in chat.messages(a, 1).messages] == ["Hi!", "again"] and chat.messages(b, 0).messages == []
+    assert chat.messages(session_hash("unknown"), 0) is None
+
+    # The daily cap is per shop, across sessions.
+    a2 = session_hash(chat.start(saved.public_key, "https://shop-a.example")[1])
+    assert chat.receive(a2, "third")["status"] == "ok"
+    assert chat.receive(a, "fourth")["status"] == "daily_limit" and chat.receive(b, "hi")["status"] == "ok"
+    assert settings.get(authority_a()).messages_today == 3
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE widget_sessions SET message_count = 30 WHERE session_token_hash = :h"), {"h": b})
+    assert chat.receive(b, "hi")["status"] == "session_limit"
+
+    # One lead per session; a known phone is linked, not duplicated; a missing phone is filled in later.
+    leads, today = DatabaseLeadStore(migrated_database), datetime.now(timezone.utc).date()
+
+    def widget_leads(authority):
+        return [x for x in leads.list(authority, today).leads if x.source == "widget"]
+
+    assert chat.capture_lead(a, LeadInput(name="Web Visitor", source="widget", interest="black shirt")) == "saved"
+    assert chat.capture_lead(a, LeadInput(name="Web Visitor", phone="01912345678", source="widget")) == "saved"
+    assert [(x.name, x.phone) for x in widget_leads(authority_a())] == [("Web Visitor", "01912345678")]
+    assert chat.capture_lead(a2, LeadInput(name="Same Person", phone="01912345678", source="widget")) == "saved"
+    assert len(widget_leads(authority_a())) == 1 and widget_leads(authority_b()) == []
+    assert chat.handoff(a, "discount") == chat.handoff(a, "discount") == "requested"
+    timeline = leads.detail(authority_a(), widget_leads(authority_a())[0].lead_key, today).timeline.events
+    assert sum("Asked for a person" in e.summary for e in timeline) == 1
+
+    # An expired chat and a switched-off widget both stop at once.
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE widget_sessions SET expires_at = CURRENT_TIMESTAMP WHERE session_token_hash = :h"),
+                           {"h": a2})
+    assert chat.receive(a2, "hi")["status"] == "expired" and chat.reply(a2, "x") is None
+    assert chat.capture_lead(a2, LeadInput(name="Late", source="widget")) == "expired"
+    settings.save(authority_a(), shop.model_copy(update={"enabled": False, "record_version": 1}), "test")
+    assert chat.config(saved.public_key) is None and chat.receive(a, "hi")["status"] == "expired"
+
+    # Members cannot read sessions or forge messages, and never see the other shop's.
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM widget_messages WHERE tenant_id = :a"),
+                                  {"a": TENANT_A}).scalar_one() == 0
+    for statement in ("SELECT * FROM widget_sessions", "SELECT bizpilot_widget_config('x')",
+                      "INSERT INTO widget_messages SELECT * FROM widget_messages"):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))
+
+
+def test_a_handoff_silences_the_ai_until_a_person_resolves_it(migrated_database, monkeypatch):
+    from backend.app.inbox import DatabaseInbox, InboxRejected
+    from backend.app.leads import DatabaseLeadStore, LeadInput
+    from backend.app.widget import DatabaseWidgetChat, DatabaseWidgetSettings, WidgetSettingsInput, session_hash
+
+    monkeypatch.setenv("BIZPILOT_TURNSTILE_SECRET", "x")
+    settings, chat = DatabaseWidgetSettings(migrated_database), DatabaseWidgetChat(migrated_database)
+    inbox, today = DatabaseInbox(migrated_database), datetime.now(timezone.utc).date()
+
+    def open_shop(authority, origin):
+        now = settings.get(authority)
+        saved = settings.save(authority, WidgetSettingsInput(enabled=True, allowed_origins=[origin], daily_message_cap=300,
+                                                             record_version=now.record_version), "test")
+        return session_hash(chat.start(saved.public_key, origin)[1])
+
+    a, b = open_shop(authority_a(), "https://shop-a.example"), open_shop(authority_b(), "https://shop-b.example")
+    before = {t.ticket_key for t in inbox.view(authority_a()).tickets}
+    # A lead of the visitor's own, so the inbox can show who it is.
+    assert chat.capture_lead(a, LeadInput(name="Chat Visitor", phone="01655555501", source="widget")) == "saved"
+    assert chat.receive(a, "any discount?")["status"] == "ok"
+    # Asking twice opens one ticket.
+    assert chat.handoff(a, "discount") == chat.handoff(a, "complaint") == "requested"
+    ticket, = [t for t in inbox.view(authority_a()).tickets if t.ticket_key not in before]
+    assert (ticket.reason, ticket.status, ticket.needs_reply, ticket.customer_name) == ("discount", "open", True, "Chat Visitor")
+    key = ticket.ticket_key
+
+    # While it is open the message is stored and nothing is given to a model.
+    waiting = chat.receive(a, "are you there?")
+    assert waiting["status"] == "waiting" and "history" not in waiting
+    assert chat.messages(a, 0).waiting is True
+
+    # The other shop cannot see or answer it, and a viewer cannot open the inbox at all.
+    assert inbox.detail(authority_b(), key, today) is None and key not in {t.ticket_key for t in inbox.view(authority_b()).tickets}
+    for forbidden in (lambda: inbox.reply(authority_b(), key, "x"), lambda: inbox.resolve(authority_b(), key, "test")):
+        with pytest.raises(LookupError):
+            forbidden()
+    viewer = replace(authority_a(), role=MerchantRole.VIEWER)
+    for denied in (lambda: inbox.view(viewer), lambda: inbox.reply(viewer, key, "x")):
+        with pytest.raises(AuthorizationDenied):
+            denied()
+
+    inbox.reply(authority_a(), key, "Yes, how can I help?")
+    detail = inbox.detail(authority_a(), key, today)
+    assert [m.role for m in detail.messages] == ["customer", "customer", "owner"]
+    assert (detail.ticket.status, detail.ticket.assigned_to_you, detail.ticket.needs_reply) == ("assigned", True, False)
+    assert detail.ticket.first_reply_at is not None and inbox.view(authority_a()).median_first_reply_minutes == 0
+    assert {"Asked for a person in the website chat: discount", f"Replied in the website chat ({key})"} <= {
+        e.summary for e in detail.timeline.events}
+    assert DatabaseLeadStore(migrated_database).detail(authority_a(), detail.lead.lead_key, today).lead.last_contact_on is not None
+    assert [m.role for m in chat.messages(a, 2).messages] == ["owner"]
+    assert chat.receive(a, "thanks")["status"] == "waiting"
+    assert inbox.detail(authority_a(), key, today).ticket.needs_reply is True
+
+    # Resolved: the AI is back with the whole conversation, and a later request opens a new ticket.
+    inbox.assign_to_me(authority_a(), key, "test")
+    inbox.resolve(authority_a(), key, "test")
+    with pytest.raises(InboxRejected, match="already resolved"):
+        inbox.reply(authority_a(), key, "late")
+    back = chat.receive(a, "price koto?")
+    assert back["status"] == "ok" and [h["role"] for h in back["history"]] == ["customer", "customer", "owner", "customer"]
+    assert chat.handoff(a, "human_requested") == "requested"
+    assert len({t.ticket_key for t in inbox.view(authority_a()).tickets} - before) == 2
+
+    # An ended chat takes no reply; members cannot open tickets, read token hashes or speak as someone else.
+    newest = next(t.ticket_key for t in inbox.view(authority_a()).tickets if t.status == "open")
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE widget_sessions SET expires_at = CURRENT_TIMESTAMP WHERE session_token_hash = :h"), {"h": a})
+    with pytest.raises(InboxRejected, match="has ended"):
+        inbox.reply(authority_a(), newest, "hello?")
+    assert chat.handoff(b, "complaint") == "requested"
+    forge = ("INSERT INTO widget_messages (tenant_id, session_id, position, role, body, membership_id) "
+             "SELECT tenant_id, id, 99, {role}, 'forged', {member} FROM widget_sessions LIMIT 1")
+    member = "NULLIF(current_setting('app.membership_id', true), '')::uuid"
+    for statement in ("SELECT session_token_hash FROM widget_sessions",
+                      "INSERT INTO handoff_tickets (id, tenant_id, ticket_key, session_id, reason) "
+                      "SELECT gen_random_uuid(), tenant_id, 'HT-00000000', id, 'discount' FROM widget_sessions LIMIT 1",
+                      forge.format(role="'agent'", member=member), forge.format(role="'customer'", member=member),
+                      forge.format(role="'owner'", member="NULL")):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))
+
+
+def test_follow_ups_are_drafted_once_a_day_and_put_off_for_three(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.leads import DatabaseLeadStore, LeadInput
+    from backend.app.next_actions import DatabaseNextActions, follow_up_payload
+    from backend.app.quotations import shop_today
+
+    leads, actions = DatabaseLeadStore(migrated_database), DatabaseNextActions(migrated_database)
+    proposals, today = DatabaseProposalStore(migrated_database), shop_today()
+    key = leads.create(authority_a(), LeadInput(name="Follow Me", phone="01655555502", interest="shirt"), "test")
+
+    def plan(day):
+        with migrated_database.begin() as connection:
+            connection.execute(text("UPDATE leads SET next_follow_up_on = :d WHERE lead_key = :k"), {"d": day, "k": key})
+
+    def mine(authority=None):
+        return actions.find(authority or authority_a(), key, today)
+
+    assert mine() is None
+    plan(today)
+    assert (mine().rule, mine().name, mine().drafted_today) == ("follow_up_due", "Follow Me", False)
+    assert mine(authority_b()) is None
+
+    # One waiting draft per person per day, whoever asks and whatever it says.
+    first = proposals.propose(authority_a(), "follow_up", "save_draft", follow_up_payload(key, "Follow Me", "Hello, are you free?"))
+    again = proposals.propose(authority_a(), "workflow", "save_draft", follow_up_payload(key, "Follow Me", "Another text here"))
+    assert again.id == first.id and mine().drafted_today
+    proposals.reject(authority_a(), first.id, "test")
+    assert not mine().drafted_today
+    second = proposals.propose(authority_a(), "follow_up", "save_draft", follow_up_payload(key, "Follow Me", "Hello, are you free?"))
+    assert second.id != first.id
+    draft_id = proposals.approve(authority_a(), second.id, "test").result["draft_id"]
+    with pytest.raises(ProposalRejected, match="already drafted today"):
+        proposals.propose(authority_a(), "follow_up", "save_draft", follow_up_payload(key, "Follow Me", "One more, please"))
+    assert "Message drafted: Follow-up: Follow Me" in {
+        e.summary for e in leads.detail(authority_a(), key, today).timeline.events}
+    # The same key in another shop is another person, and never links to this shop's lead.
+    other = proposals.propose(authority_b(), "follow_up", "save_draft", follow_up_payload(key, "X", "Hello from shop B"))
+    proposals.approve(authority_b(), other.id, "test")
+    with migrated_database.begin() as connection:
+        linked = connection.execute(text("SELECT tenant_id, lead_id IS NOT NULL AS linked FROM drafts WHERE kind = 'follow_up'"))
+        assert {(row.tenant_id, row.linked) for row in linked} == {(TENANT_A, True), (TENANT_B, False)}
+    assert draft_id
+
+    # "Not today" lasts three days.
+    viewer = replace(authority_a(), role=MerchantRole.VIEWER)
+    with pytest.raises(AuthorizationDenied):
+        actions.dismiss(viewer, mine(), "", "test")
+    assert actions.dismiss(authority_a(), mine(), "busy", "test") == today + timedelta(days=3)
+    assert mine() is None
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM follow_up_dismissals")).scalar_one() == 0
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_b()) as connection:
+            connection.execute(text("INSERT INTO follow_up_dismissals (tenant_id, subject_key, priority, dismissed_until, "
+                                    "membership_id) VALUES (:t, 'LD-X', 1, CURRENT_DATE, :m)"),
+                               {"t": TENANT_A, "m": MEMBERSHIP_A})
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE follow_up_dismissals SET dismissed_until = :d"), {"d": today})
+    assert mine() is not None
+
+    # Marking the person as contacted settles today's follow-up.
+    assert leads.log_contact(authority_a(), key, "message", "Contacted from the follow-up list")
+    assert mine() is None
+
+
+def test_quotations_price_accept_and_convert_once(migrated_database, monkeypatch):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.leads import DatabaseLeadStore, LeadInput
+    from backend.app.quotations import (
+        DatabaseQuotationStore,
+        QuotationRejected,
+        QuoteRequest,
+        QuoteRequestLine,
+        database_public_quotations,
+        with_discount,
+    )
+
+    monkeypatch.setenv("BIZPILOT_PUBLIC_APP_URL", "https://app.example")
+    today = datetime.now(timezone.utc).date()
+    store, leads = DatabaseQuotationStore(migrated_database), DatabaseLeadStore(migrated_database)
+    proposals = DatabaseProposalStore(migrated_database)
+    read, accept = database_public_quotations(migrated_database)
+    item = next(i for i in store.catalog(authority_a()) if "Tenant A" in i.product)
+    lead = leads.create(authority_a(), LeadInput(name="Quote Buyer", phone="01512345678"), "test")
+    request = QuoteRequest(lead_key=lead.lower(), lines=[QuoteRequestLine(sku=item.sku.lower(), quantity=3)])
+    staff = replace(authority_a(), role=MerchantRole.OPERATIONS)
+    payload = store.prepare(staff, request)
+    assert payload["lead_key"] == lead and payload["total_minor"] == 3 * item.price_minor
+    for bad in (request.model_copy(update={"lead_key": "LD-NOPE"}), request.model_copy(update={"lead_key": None}),
+                request.model_copy(update={"lines": [QuoteRequestLine(sku="NOPE", quantity=1)]})):
+        with pytest.raises(QuotationRejected):
+            store.prepare(staff, bad)
+    with pytest.raises(QuotationRejected):  # another shop's lead and product
+        store.prepare(authority_b(), request)
+
+    # Only a member who may approve quotations can put a discount in one.
+    discounted = with_discount(payload, 5000)
+    with pytest.raises(ProposalRejected, match="Only an owner"):
+        proposals.propose(staff, "quotation", "draft_quotation", discounted)
+    asked = proposals.propose(staff, "quotation", "draft_quotation", payload)
+    with pytest.raises(AuthorizationDenied):
+        proposals.approve(staff, asked.id, "test")
+    with pytest.raises(AuthorizationDenied):
+        store.pending_payload(staff, asked.id)
+    assert store.pending_payload(authority_a(), asked.id) == payload
+
+    def reprice(minor):
+        with migrated_database.begin() as connection:
+            connection.execute(text("UPDATE product_variants SET base_price_minor = :p WHERE tenant_id = :t AND sku = :s"),
+                               {"p": minor, "t": TENANT_A, "s": item.sku})
+
+    reprice(item.price_minor + 100)
+    with pytest.raises(ProposalRejected, match="price changed"):
+        proposals.approve(authority_a(), asked.id, "test")
+    assert store.list(authority_a()) == []
+    reprice(item.price_minor)
+
+    owned = proposals.propose(authority_a(), "quotation", "draft_quotation", discounted,
+                              required=Permission.QUOTES_APPROVE)
+    key = proposals.approve(authority_a(), owned.id, "test").result["quote_key"]
+    second = proposals.approve(authority_a(), asked.id, "test").result["quote_key"]
+    assert key.endswith("-0001") and second.endswith("-0002")
+    quote = store.get(authority_a(), key)
+    assert (quote.status, quote.total_minor, quote.phone_last4) == ("approved", 3 * item.price_minor - 5000, "5678")
+    assert leads.detail(authority_a(), lead, today).lead.status == "quoted"
+
+    # Sharing marks it sent and moves the score. The link shows no customer data, and accepting is idempotent.
+    with pytest.raises(QuotationRejected, match="not been shared"):
+        store.conversion_payload(authority_a(), key)
+    with pytest.raises(AuthorizationDenied):
+        store.share(staff, key, "test")
+    link = store.share(authority_a(), key, "test")
+    assert link.url.startswith("https://app.example/q/")
+    assert "quote_sent" in {r.rule for r in leads.detail(authority_a(), lead, today).lead.reasons if r.applied}
+    token = link.url.rsplit("/", 1)[1]
+    page = read(token)
+    assert page.quote_key == key and "Quote Buyer" not in page.model_dump_json() and "5678" not in page.model_dump_json()
+    assert read("A" * 22) is None and accept("A" * 22) == accept("not-a-token") == "not_found"
+    assert accept(token) == accept(token) == "accepted"
+    events = [e.summary for e in leads.detail(authority_a(), lead, today).timeline.events]
+    assert sum("Accepted quotation" in e for e in events) == 1
+
+    # Two people asking to convert still make one order, one customer and a won lead.
+    conversion = store.conversion_payload(authority_a(), key)
+    first = proposals.propose(authority_a(), "quotation", "convert_quotation", conversion)
+    again = proposals.propose(authority_a(), "quotation", "convert_quotation", {**conversion, "customer_name": "x"})
+    order_key = proposals.approve(authority_a(), first.id, "test").result["order_key"]
+    with pytest.raises(ProposalRejected, match="already an order"):
+        proposals.approve(authority_a(), again.id, "test")
+    with migrated_database.connect() as connection:
+        order = connection.execute(text("""
+            SELECT o.total_amount_minor, o.status, o.source_version, SUM(i.quantity) AS units, COUNT(*) AS lines
+            FROM orders o JOIN order_items i ON i.tenant_id = o.tenant_id AND i.order_id = o.id
+            WHERE o.tenant_id = :t AND o.order_key LIKE 'ORD-Q-%' GROUP BY o.id"""), {"t": TENANT_A}).mappings().one()
+        assert connection.execute(text("SELECT SUM(quantity) FROM inventory_balances WHERE tenant_id = :t"),
+                                  {"t": TENANT_A}).scalar_one() is not None
+    assert (order["total_amount_minor"], order["status"], order["units"]) == (quote.total_minor, "confirmed", 3)
+    assert order["source_version"].startswith("quote:")
+    done = store.get(authority_a(), key)
+    won = leads.detail(authority_a(), lead, today).lead
+    assert (done.status, done.order_key) == ("converted", order_key)
+    assert won.status == "won" and won.customer_key == done.customer_key
+
+    # An expired quotation cannot be accepted or converted, and a cancelled one's link stops working.
+    late = store.share(authority_a(), second, "test").url.rsplit("/", 1)[1]
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE quotations SET valid_until = CURRENT_DATE - 2 WHERE tenant_id = :t AND quote_key = :k"),
+                           {"t": TENANT_A, "k": second})
+    assert read(late).status == accept(late) == "expired" == store.get(authority_a(), second).status
+    with pytest.raises(QuotationRejected, match="expired"):
+        store.conversion_payload(authority_a(), second)
+    forced = proposals.propose(authority_a(), "quotation", "convert_quotation", {"quote_key": second})
+    with pytest.raises(ProposalRejected, match="expired"):
+        proposals.approve(authority_a(), forced.id, "test")
+    store.cancel(authority_a(), second, "test")
+    assert read(late) is None and accept(late) == "not_found"
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE quotation_links SET expires_at = CURRENT_TIMESTAMP"))
+    assert read(token) is None and accept(token) == "not_found"
+
+    # The other shop sees and changes nothing; members cannot rewrite amounts or call the public functions.
+    assert store.list(authority_b()) == [] and store.get(authority_b(), key) is None
+    with pytest.raises(QuotationRejected, match="not found"):
+        store.cancel(authority_b(), key, "test")
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        for table in ("quotations", "quotation_items", "quotation_links"):
+            assert connection.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar_one() == 0
+    for statement in ("UPDATE quotations SET discount_minor = 0", "UPDATE quotation_items SET quantity = 1",
+                      "SELECT bizpilot_accept_quotation('x')", "DELETE FROM quotations",
+                      f"INSERT INTO customers (id, tenant_id, customer_key, display_name, source_reference, "
+                      f"source_version, observed_at) VALUES (gen_random_uuid(), '{TENANT_B}', 'X', 'X', 'x', 'x', now())"):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))

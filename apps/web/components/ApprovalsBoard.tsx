@@ -50,7 +50,7 @@ export function ApprovalsBoard({ workspaceName, roleLabel, state, proposals, vis
               </div>
             </section>;
           })}
-      <p className="muted-small approvals-footnote">Decided items leave this list. Approved changes show up where they belong (Inventory, Invoices, Drafts and so on), and each one is recorded in the audit log.</p>
+      <p className="muted-small approvals-footnote">Decided items leave this list. Approved changes show up where they belong (Inventory, Invoices, Drafts and so on), and each one is recorded in <a href="/audit">Activity</a>.</p>
     </>}
   </AppShell>;
 }

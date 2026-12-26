@@ -183,6 +183,22 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     assert "GRANT SELECT ON payment_claims TO bizpilot_runtime" in sql
     assert "GRANT UPDATE (revoked_at) ON invoice_links TO bizpilot_runtime" in sql
     assert "token_hash ~ '^[0-9a-f]{64}$'" in sql
+    # Leads: history is insert-only and only pipeline fields can change.
+    for table in ("leads", "lead_events"):
+        assert f"CREATE TABLE {table}" in sql
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+    assert "CREATE POLICY lead_events_runtime_update" not in sql
+    assert ("GRANT UPDATE (status, owner_membership_id, next_follow_up_on, lost_reason, record_version, "
+            "updated_at) ON leads TO bizpilot_runtime") in sql
+    # Quotations: lines and amounts are fixed at approval; the public side is two functions.
+    for table in ("quotations", "quotation_items", "quotation_links"):
+        assert f"CREATE TABLE {table}" in sql
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+    assert ("GRANT UPDATE (status, customer_id, order_id, sent_at, record_version, updated_at) "
+            "ON quotations TO bizpilot_runtime") in sql
+    assert "CREATE POLICY quotation_items_runtime_update" not in sql
+    for signature in ("bizpilot_public_quotation(text)", "bizpilot_accept_quotation(text)"):
+        assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in sql
     for function in ("bizpilot_public_invoice(text)", "bizpilot_submit_payment_claim(text, text, text, text)"):
         assert f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC" in sql
         assert f"GRANT EXECUTE ON FUNCTION {function} TO bizpilot_authenticator" in sql
@@ -204,6 +220,23 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
                      "bizpilot_accept_invitation(text, text, text, text)"):
         assert f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC" in sql
         assert f"GRANT EXECUTE ON FUNCTION {function} TO bizpilot_authenticator" in sql
+    # Chat widget: the public side is definer functions only. Members never see a session's token hash
+    # and can add only their own replies; a handoff ticket is opened only by the definer function.
+    for table in ("widget_settings", "widget_sessions", "widget_messages", "handoff_tickets"):
+        assert f"CREATE TABLE {table}" in sql
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+    assert re.findall(r"GRANT ([^;]*) ON widget_sessions TO bizpilot_runtime", sql) == [
+        "SELECT (id, tenant_id, lead_id, last_position, created_at, expires_at)", "UPDATE (last_position, expires_at)"]
+    assert not re.search(r"GRANT [A-Z, ]*INSERT[A-Z, ]* ON handoff_tickets", sql)
+    assert "GRANT SELECT ON widget_messages TO bizpilot_runtime" in sql
+    assert 'ALTER TABLE "follow_up_dismissals" FORCE ROW LEVEL SECURITY' in sql
+    assert "GRANT SELECT, INSERT, UPDATE ON follow_up_dismissals TO bizpilot_runtime" in sql
+    for signature in ("bizpilot_widget_config(text)", "bizpilot_widget_start(text, text, text)",
+                      "bizpilot_widget_receive(text, text, integer)", "bizpilot_widget_reply(text, text)",
+                      "bizpilot_widget_messages(text, integer)", "bizpilot_widget_catalog(text, text[])",
+                      "bizpilot_widget_capture_lead(text, text, text, text)", "bizpilot_widget_handoff(text, text)"):
+        assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in sql
+        assert f"GRANT EXECUTE ON FUNCTION {signature} TO bizpilot_authenticator" in sql
     assert "GRANT DELETE" not in sql
 
 

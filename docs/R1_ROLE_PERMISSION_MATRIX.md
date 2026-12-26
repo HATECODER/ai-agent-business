@@ -39,6 +39,12 @@ Legend: `âœ“` allowed, `Own` assigned/created records only, `Scoped` only th
 | `inventory.export` | âœ“ | âœ“ | âœ“ | â€” | â€” | â€” |
 | `tasks.read` | âœ“ | âœ“ | âœ“ | Own | â€” | âœ“ |
 | `tasks.manage` | âœ“ | âœ“ | âœ“ | Own | â€” | â€” |
+| `leads.read` | âœ“ | âœ“ | âœ“ | âœ“ | â€” | âœ“ |
+| `leads.log` (note a call, ask for a change) | âœ“ | âœ“ | âœ“ | âœ“ | â€” | â€” |
+| `leads.manage` (add, import, approve; full phone number) | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
+| `quotes.approve` (quotations, discounts, make an order) | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
+| `widget.manage` (website chat settings) | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
+| `inbox.read`, `inbox.reply` (website chats that need a person) | âœ“ | âœ“ | âœ“ | âœ“ | â€” | â€” |
 | `customers.segment.read` | âœ“ | âœ“ | â€” | âœ“ | â€” | â€” |
 | `customers.detail.read` | âœ“ | âœ“ | â€” | Scoped | â€” | â€” |
 | `customers.export` | âœ“ | â€” | â€” | â€” | â€” | â€” |
@@ -116,7 +122,7 @@ If any condition fails, execution stops and a new proposal is required.
 - hidden buttons cannot be invoked directly through the API;
 - active-tenant switching changes scope and cannot reuse Tenant A IDs in Tenant B;
 - removed/suspended membership loses read, write, export, job, and approval access;
-- Operations/Growth scoped approvals cannot cross domains;
+- Operations/Growth scoped approvals and activity (`audit.read`) cannot cross domains: lists contain only actions the role may decide;
 - Finance Viewer cannot reach customer detail, campaign, inventory write, refund, or payment paths;
 - Platform Support sees no merchant records without an approved support session;
 - support-session expiry and revocation take effect immediately for new requests;

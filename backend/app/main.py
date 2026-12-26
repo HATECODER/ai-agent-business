@@ -33,6 +33,7 @@ from backend.app.ai.runtime import (
     run_agent,
 )
 from backend.app.api_auth import AuthServices, deny_request, require_tenant_authority
+from backend.app.audit import AuditPage, AuditReader, AuditUnavailable, database_audit_reader
 from backend.app.authorization import (
     AuthorizationDenied,
     Permission,
@@ -81,6 +82,18 @@ from backend.app.invoices import (
     database_invoice_list_reader,
     database_invoice_reader,
     invoice_as_text,
+)
+from backend.app.inbox import DatabaseInbox
+from backend.app.inbox_api import inbox_router
+from backend.app.leads import DatabaseLeadStore
+from backend.app.next_actions import DatabaseNextActions
+from backend.app.next_actions_api import next_actions_router
+from backend.app.leads_api import leads_router
+from backend.app.quotations import DatabaseQuotationStore
+from backend.app.quotations_api import (
+    QuotationServices,
+    quotation_services_from_env,
+    quotations_router,
 )
 from backend.app.money import database_cash_flow_reader, database_profit_reader
 from backend.app.people import (
@@ -149,6 +162,7 @@ from backend.app.inventory_import import (
 )
 from backend.app.import_policy import import_checker_from_environment
 from backend.app.pay_api import PayServices, pay_router, pay_services_from_env
+from backend.app.widget_api import WidgetServices, widget_router, widget_services_from_env
 from backend.app.workspaces_api import WorkspaceServices, workspace_services_from_env, workspaces_router
 
 
@@ -283,6 +297,10 @@ def _database_agent_services() -> AgentServices:
         hr_policy=database_policy_reader(engine),
         hiring=database_hiring_reader(engine),
         task_history=database_task_history_reader(engine),
+        leads=DatabaseLeadStore(engine),
+        quotations=DatabaseQuotationStore(engine),
+        inbox=DatabaseInbox(engine),
+        next_actions=DatabaseNextActions(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )
@@ -319,6 +337,9 @@ def create_app(
     import_apply_planner: ImportApplyPlanner | None = None,
     pay_services: PayServices | None = None,
     workspace_services: WorkspaceServices | None = None,
+    audit_reader: AuditReader | None = None,
+    widget_services: WidgetServices | None = None,
+    quotation_services: QuotationServices | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="BizPilot API",
@@ -334,6 +355,9 @@ def create_app(
     app.state.import_apply_planner = import_apply_planner
     app.state.pay_services = pay_services
     app.state.workspace_services = workspace_services
+    app.state.audit_reader = audit_reader
+    app.state.widget_services = widget_services
+    app.state.quotation_services = quotation_services
 
     def _import_service(request: Request, name: str):
         """One of the import services, configured on first use; 503 when imports are off."""
@@ -754,6 +778,28 @@ def create_app(
         except ActionUnavailable:
             deny_request(request, "approvals_unavailable", 503, "Approvals unavailable.")
 
+    @app.get("/api/v1/audit", response_model=AuditPage)
+    def list_audit_events(
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=100),
+        before: UUID | None = Query(default=None),
+        authority: TenantAuthority = Depends(require_tenant_authority),
+    ) -> AuditPage:
+        try:
+            require_permission(authority, Permission.AUDIT_READ)
+        except AuthorizationDenied:
+            deny_request(request, "audit_permission_denied", 403, "Permission denied.")
+        reader = request.app.state.audit_reader
+        if reader is None:
+            try:
+                reader = database_audit_reader(create_database_engine())
+            except RuntimeError:
+                deny_request(request, "audit_configuration", 503, "Activity unavailable.")
+            request.app.state.audit_reader = reader
+        try:
+            return reader(authority, limit, before)
+        except AuditUnavailable:
+            deny_request(request, "audit_unavailable", 503, "Activity unavailable.")
 
     @app.get("/api/v1/agents/{agent_id}/conversations", response_model=ConversationList)
     def list_conversations(
@@ -1079,6 +1125,37 @@ def create_app(
         return request.app.state.workspace_services
 
     app.include_router(workspaces_router(_workspaces))
+
+    def _leads(request: Request) -> DatabaseLeadStore:
+        store = _services(request).leads
+        if store is None:
+            deny_request(request, "leads_configuration", 503, "Leads unavailable.")
+        return store
+
+    app.include_router(leads_router(_leads, _proposals))
+
+    def _inbox(request: Request) -> DatabaseInbox:
+        inbox = _services(request).inbox
+        if inbox is None:
+            deny_request(request, "inbox_configuration", 503, "Inbox unavailable.")
+        return inbox
+
+    app.include_router(inbox_router(_inbox))
+    app.include_router(next_actions_router(_services))
+
+    def _widget(request: Request) -> WidgetServices:
+        if request.app.state.widget_services is None:
+            request.app.state.widget_services = widget_services_from_env()
+        return request.app.state.widget_services
+
+    app.include_router(widget_router(_widget))
+
+    def _quotations(request: Request) -> QuotationServices:
+        if request.app.state.quotation_services is None:
+            request.app.state.quotation_services = quotation_services_from_env()
+        return request.app.state.quotation_services
+
+    app.include_router(quotations_router(_quotations, _proposals))
     return app
 
 

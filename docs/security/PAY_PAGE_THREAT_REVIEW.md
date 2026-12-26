@@ -40,6 +40,15 @@ BizPilot never moves money, never calls a payment provider, and never marks an i
 | P10 | **The pay link becomes a sending channel** | BizPilot never sends messages. **Open in WhatsApp** opens `wa.me/?text=` with no recipient. The owner picks the chat and taps send. | None. |
 | P11 | **Misconfiguration** | With no or invalid `BIZPILOT_PUBLIC_APP_URL`, no links are created (409). Reminder drafts get a note instead of a broken link. Without settings, the page shows only "contact the shop". | None. |
 
+## Quotation page (`/q/{token}`, migration 0024)
+
+The customer's quotation page reuses these controls: a 128-bit token stored only as its hash, sent in the request body, 14 days of life, an origin check, no cookies, `noindex`, no referrer and per-token rate limits (30 reads a minute, 5 accepts in 10 minutes). Two definer functions read the quotation and accept it.
+
+- The page shows the shop, products and prices, never the customer's name or phone.
+- Anyone holding the link can accept, so Accept only marks the quotation. An owner or admin still approves the order.
+- Accepting twice changes nothing. Expired and cancelled quotations cannot be accepted, and cancelling stops every link at once.
+- Tests: `backend/tests/test_quotations.py` and `test_postgres_rls.py::test_quotations_price_accept_and_convert_once`.
+
 ## Honest limits
 
 - **No app deep link.** There is no official deep link that opens the bKash or Nagad app with the amount filled in, so the page shows the number, the amount and the reference with copy buttons and short steps.
