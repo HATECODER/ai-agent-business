@@ -173,6 +173,11 @@ class ChatMessage(BaseModel):
     body: str
 
 
+class MessageList(BaseModel):
+    messages: list[ChatMessage]
+    waiting: bool = False
+
+
 def session_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -216,9 +221,9 @@ class DatabaseWidgetChat:
     def reply(self, session: str, message: str) -> int | None:
         return self._call("bizpilot_widget_reply", hash=session, message=message[:MAX_MESSAGE_CHARS])
 
-    def messages(self, session: str, after: int) -> list[ChatMessage] | None:
-        rows = self._call("bizpilot_widget_messages", hash=session, after=after)
-        return None if rows is None else [ChatMessage(**row) for row in rows]
+    def messages(self, session: str, after: int) -> MessageList | None:
+        data = self._call("bizpilot_widget_messages", hash=session, after=after)
+        return None if data is None else MessageList(**data)
 
     def catalog(self, session: str, words: list[str]) -> list[dict[str, Any]]:
         return self._call("bizpilot_widget_catalog", hash=session, words=words)
@@ -292,6 +297,7 @@ class ChatContext:
     proposals: list = field(default_factory=list)
     tool_outputs: list[str] = field(default_factory=list)
     captured: bool = False
+    handed_off: bool = False
 
 
 def search_words(query: object) -> list[str]:
@@ -339,6 +345,7 @@ def _request_handoff(ctx: ChatContext, args: dict) -> ToolResult:
     if reason not in ("complaint", "custom_order", "human_requested", "discount"):
         reason = "human_requested"
     ctx.chat.handoff(ctx.session, reason)
+    ctx.handed_off = True
     return ToolResult({"requested": True, "say": "A person from the shop will reply."}, "Handoff")
 
 
@@ -407,6 +414,7 @@ _POLICY: tuple[tuple[re.Pattern[str], HandoffReason | None, tuple[str, str, str]
 _FALLBACK = ("The shop will confirm that for you. Leave your name and number and they will call back.",
              "দামটা owner confirm করে জানাবেন। আপনার নাম আর নম্বর দিন, দোকান থেকে যোগাযোগ করা হবে।",
              "Eta owner confirm kore janaben. Apnar nam ar number din, dokan theke jogajog korbe.")
+_WAITING = ("A person will reply here soon.", "একজন মানুষ শিগগির উত্তর দেবেন।", "Ekjon manush shiggir uttor diben.")
 _CLOSED = ("The chat is closed for now. Please contact the shop on WhatsApp.",
            "এখন chat বন্ধ, WhatsApp করুন।",
            "Ekhon chat bondho, WhatsApp korun.")
@@ -422,10 +430,12 @@ def policy_reply(message: str) -> tuple[HandoffReason | None, str] | None:
 
 
 class ChatReply(BaseModel):
+    # waiting: a person has this chat, so no model was called.
     # closed: a limit was reached or the shop switched the chat off. expired: start again.
-    status: Literal["answered", "closed", "expired"]
+    status: Literal["answered", "waiting", "closed", "expired"]
     reply: str
     position: int | None = None
+    waiting: bool = False  # a person will answer from now on
 
 
 def answer_visitor(chat: DatabaseWidgetChat, session: str, message: str, today: date,
@@ -435,17 +445,21 @@ def answer_visitor(chat: DatabaseWidgetChat, session: str, message: str, today: 
     received = chat.receive(session, message)
     if received["status"] == "expired":
         return ChatReply(status="expired", reply="")
+    if received["status"] == "waiting":
+        return ChatReply(status="waiting", reply=localized(language, *_WAITING), position=received["position"], waiting=True)
     if received["status"] != "ok":
         return ChatReply(status="closed", reply=localized(language, *_CLOSED))
     decided = policy_reply(message)
     if decided:
         reason, answer = decided
+        waiting = reason is not None
         if reason:
             chat.handoff(session, reason)
     else:
         context = ChatContext(chat, session, received["shop"], today)
         answer = _model_answer(context, received["history"], message, get_model()) or localized(language, *_FALLBACK)
-    return ChatReply(status="answered", reply=answer, position=chat.reply(session, answer))
+        waiting = context.handed_off
+    return ChatReply(status="answered", reply=answer, position=chat.reply(session, answer), waiting=waiting)
 
 
 def _model_answer(context: ChatContext, history: list[dict], message: str, model: ChatModel | None) -> str | None:

@@ -16,7 +16,7 @@ from backend.app.pay_api import SlidingWindowLimiter
 from backend.app.widget import (
     KEY_PATTERN,
     MAX_MESSAGE_CHARS,
-    ChatMessage,
+    MessageList,
     ChatReply,
     DatabaseWidgetChat,
     DatabaseWidgetSettings,
@@ -70,10 +70,6 @@ class VisitorMessage(BaseModel):
 class MessagesQuery(BaseModel):
     token: str = Field(min_length=22, max_length=22)
     after: int = Field(default=0, ge=0, le=100_000)
-
-
-class MessageList(BaseModel):
-    messages: list[ChatMessage]
 
 
 def widget_router(get_services: Callable[[Request], WidgetServices]) -> APIRouter:
@@ -168,6 +164,6 @@ def widget_router(get_services: Callable[[Request], WidgetServices]) -> APIRoute
             deny_request(request, "widget_unavailable", 503, "The chat is unavailable.")
         if messages is None:
             deny_request(request, "widget_session_expired", 404, "This chat has ended. Start a new one.")
-        return MessageList(messages=messages)
+        return messages
 
     return router

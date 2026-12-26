@@ -18,6 +18,7 @@ from backend.app.widget import (
     SALES_AGENT,
     ChatContext,
     ChatMessage,
+    MessageList,
     WidgetConfig,
     WidgetSettingsInput,
     answer_visitor,
@@ -49,7 +50,7 @@ class FakeChat:
         return ("started", TOKEN) if origin == ORIGIN else ("origin", "")
 
     def receive(self, _session, message):
-        if self.status == "ok":
+        if self.status in ("ok", "waiting"):
             self.stored.append(("customer", message))
         return {"status": self.status, "history": [], "shop": SHOP, "position": len(self.stored)}
 
@@ -60,7 +61,8 @@ class FakeChat:
     def messages(self, session, after):
         if session != session_hash(TOKEN):
             return None
-        return [ChatMessage(position=i, role=r, body=b) for i, (r, b) in enumerate(self.stored, 1) if i > after]
+        return MessageList(messages=[ChatMessage(position=i, role=r, body=b)
+                                     for i, (r, b) in enumerate(self.stored, 1) if i > after], waiting=bool(self.handoffs))
 
     def catalog(self, _session, words):
         rows = [{"product": "Black T-Shirt", "variant": v, "price_minor": 85000, "in_stock": v != "XXL"}
@@ -186,6 +188,21 @@ def test_over_a_limit_there_is_no_model_call(status, expected):
     assert reply.status == expected and model.requests == [] and chat.stored == []
 
 
+@pytest.mark.parametrize("message,words", [("any news?", "A person will reply"), ("কেউ আছেন?", "একজন মানুষ শিগগির উত্তর দেবেন"),
+                                           ("apu, discount koto diben?", "Ekjon manush")])
+def test_while_a_person_has_the_chat_no_model_is_called_and_nothing_is_answered(message, words):
+    reply, chat, model = ask(message, chat=FakeChat("waiting"))
+    assert (reply.status, reply.waiting) == ("waiting", True) and words in reply.reply
+    assert model.requests == [] and chat.stored == [("customer", message)] and chat.handoffs == []
+
+
+def test_a_handoff_tells_the_chat_page_to_wait():
+    assert ask("Any discount?")[0].waiting is True
+    call = ModelReply(tool_calls=(ToolCall("1", "request_handoff", {"reason": "custom_order"}),))
+    reply, chat, _ = ask("Can you make one with my logo?", call, ModelReply("A person will reply to you here."))
+    assert reply.waiting is True and chat.handoffs == ["custom_order"]
+
+
 # ── settings ─────────────────────────────────────────────────────────────────────
 
 def test_origins_are_exact_https_addresses(monkeypatch):
@@ -248,7 +265,7 @@ def test_messages_are_bounded_and_read_only_with_the_session_token():
     assert api.post(send, json={"token": TOKEN, "message": "   "}).status_code == 422
     assert api.post(send, json={"token": TOKEN, "message": "Any discount?"}).json()["status"] == "answered"
     read = api.post("/api/v1/public/widget/session/messages", json={"token": TOKEN, "after": 1})
-    assert [m["role"] for m in read.json()["messages"]] == ["agent"]
+    assert [m["role"] for m in read.json()["messages"]] == ["agent"] and read.json()["waiting"] is True
     assert api.post("/api/v1/public/widget/session/messages", json={"token": "z" * 22}).status_code == 404
 
 

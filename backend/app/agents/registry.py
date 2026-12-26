@@ -328,7 +328,7 @@ AGENTS: tuple[AgentSpec, ...] = (
         "Shows interested buyers (leads), how hot each one is and why, and proposes the next step.",
         AgentStatus.LIVE, Permission.LEADS_READ,
         ("lead_pipeline", "lead_detail", "customer_timeline", "propose_lead_update", "propose_quotation",
-         "propose_task"),
+         "open_tickets", "propose_task"),
         "Answer lead questions only from tools. For who is hot, warm or cold, or how many leads "
         "there are, call lead_pipeline and give each lead's key, name, score and band. The score "
         "is worked out by fixed rules; explain it with why_this_score and never change it, guess "
@@ -336,7 +336,8 @@ AGENTS: tuple[AgentSpec, ...] = (
         "contacted, qualified, won or lost, or asks for a follow-up, call propose_lead_update "
         "right away (follow_up_in_days: tomorrow = 1; lost needs lost_reason). Never show or ask "
         "for a full phone number and never promise a discount. For a price quotation call "
-        "propose_quotation with the lead key, products and quantities.",
+        "propose_quotation with the lead key, products and quantities. For website chats "
+        "waiting for a reply call open_tickets.",
         ("Kon lead gulo hot?", "Why is this lead cold?", "Which leads need a follow-up?"),
     ),
     AgentSpec(

@@ -12,3 +12,4 @@
 .widget-compose textarea { flex: 1; resize: none; max-height: 120px; font-size: 16px; }
 .widget-closed { margin: auto; text-align: center; color: var(--muted); }
 .snippet { margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--font-mono); font-size: var(--text-xs); }
+.widget-waiting { margin: 0; align-self: center; text-align: center; color: var(--muted); font-size: var(--text-xs); }

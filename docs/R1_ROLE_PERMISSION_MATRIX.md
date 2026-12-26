@@ -44,6 +44,7 @@ Legend: `âœ“` allowed, `Own` assigned/created records only, `Scoped` only th
 | `leads.manage` (add, import, approve; full phone number) | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
 | `quotes.approve` (quotations, discounts, make an order) | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
 | `widget.manage` (website chat settings) | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
+| `inbox.read`, `inbox.reply` (website chats that need a person) | âœ“ | âœ“ | âœ“ | âœ“ | â€” | â€” |
 | `customers.segment.read` | âœ“ | âœ“ | â€” | âœ“ | â€” | â€” |
 | `customers.detail.read` | âœ“ | âœ“ | â€” | Scoped | â€” | â€” |
 | `customers.export` | âœ“ | â€” | â€” | â€” | â€” | â€” |

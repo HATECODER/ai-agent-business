@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import test from "node:test";
 
-import { embedSnippet, frameAncestors, hostOrigin, parseWidgetSettings, visitorAddress, widgetCall, widgetKeyFromPath } from "./widget.ts";
+import { embedSnippet, frameAncestors, hostOrigin, mergeLines, parseWidgetSettings, visitorAddress, widgetCall, widgetKeyFromPath } from "./widget.ts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const KEY = "k".repeat(22);
@@ -37,6 +37,13 @@ test("chat calls are checked and only known fields go on", () => {
   const route = read("../app/api/widget/[action]/route.ts");
   assert.match(route, /guardedJson/);
   assert.doesNotMatch(route, /getAccessToken|getSession/);
+});
+
+test("messages read twice or out of order show once, in order", () => {
+  const line = (position: number | null, body: string) => ({ position, role: "customer" as const, body });
+  const one = [line(1, "a"), line(2, "b")];
+  assert.equal(mergeLines(one, [{ position: 2, role: "agent", body: "b" }]), one);
+  assert.deepEqual(mergeLines([line(1, "a"), line(4, "d"), line(null, "local copy")], [{ position: 3, role: "owner", body: "c" }]).map(l => l.position), [1, 3, 4]);
 });
 
 test("the chat sends no cookies and renders text only", () => {

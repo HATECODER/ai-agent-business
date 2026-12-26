@@ -74,6 +74,8 @@ def test_domain_roles_only_cover_their_own_actions():
     assert not actions(MerchantRole.OPERATIONS) & {"save_draft", "record_payment", "request_leave"}
     assert actions(MerchantRole.VIEWER) == set()
     assert events(MerchantRole.OPERATIONS) == ["workflow_rule.updated", "lead.created", "lead.imported",
-                                                  "quotation.shared", "quotation.cancelled"]
+                                                  "quotation.shared", "quotation.cancelled",
+                                                  "handoff.assigned", "handoff.resolved"]
     assert events(MerchantRole.GROWTH) == ["lead.created", "lead.imported",
-                                                  "quotation.shared", "quotation.cancelled"]
+                                                  "quotation.shared", "quotation.cancelled",
+                                                  "handoff.assigned", "handoff.resolved"]

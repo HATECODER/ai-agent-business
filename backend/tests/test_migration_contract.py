@@ -220,11 +220,14 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
                      "bizpilot_accept_invitation(text, text, text, text)"):
         assert f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC" in sql
         assert f"GRANT EXECUTE ON FUNCTION {function} TO bizpilot_authenticator" in sql
-    # Chat widget: the public side is definer functions only, and members cannot touch sessions.
-    for table in ("widget_settings", "widget_sessions", "widget_messages"):
+    # Chat widget: the public side is definer functions only. Members never see a session's token hash
+    # and can add only their own replies; a handoff ticket is opened only by the definer function.
+    for table in ("widget_settings", "widget_sessions", "widget_messages", "handoff_tickets"):
         assert f"CREATE TABLE {table}" in sql
         assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
-    assert "ON widget_sessions TO bizpilot_runtime" not in sql
+    assert re.findall(r"GRANT ([^;]*) ON widget_sessions TO bizpilot_runtime", sql) == [
+        "SELECT (id, tenant_id, lead_id, last_position, created_at, expires_at)", "UPDATE (last_position, expires_at)"]
+    assert not re.search(r"GRANT [A-Z, ]*INSERT[A-Z, ]* ON handoff_tickets", sql)
     assert "GRANT SELECT ON widget_messages TO bizpilot_runtime" in sql
     for signature in ("bizpilot_widget_config(text)", "bizpilot_widget_start(text, text, text)",
                       "bizpilot_widget_receive(text, text, integer)", "bizpilot_widget_reply(text, text)",

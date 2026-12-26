@@ -8,6 +8,7 @@ import type { ClaimBody, PaymentClaim, PaymentSettings, PublicInvoice } from "./
 import type { PublicQuotation } from "./quotations";
 import type { MembersView, Role, WorkspaceChoice } from "./workspaces";
 import type { Section } from "./dashboard";
+import type { InboxView } from "./inbox";
 import type { AgentCard, AgentProposal, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, InvoiceList, InvoiceView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
 import { approvableActions } from "./agent-types";
 import type { AuditPage } from "./audit";
@@ -819,6 +820,7 @@ export interface DashboardData {
   appointments: Section<AppointmentsView>;
   drafts: Section<Draft[]>;
   workflows: Section<WorkflowList>;
+  inbox: Section<InboxView>;
 }
 
 export type DashboardLoad =
@@ -848,7 +850,7 @@ export async function loadDashboard(): Promise<DashboardLoad> {
     const ws = activeWorkspace(session, config);
     const { token } = await auth0.getAccessToken();
     const get = (path: string) => apiFetch(path, token, ws.id);
-    const [workspaceResponse, inventory, invoices, proposals, appointments, drafts, workflows] = await Promise.all([
+    const [workspaceResponse, inventory, invoices, proposals, appointments, drafts, workflows, inbox] = await Promise.all([
       get("/api/v1/workspace"),
       section(fetchAllInventory(get), body => {
         const page = body as ApiInventoryPage;
@@ -860,6 +862,7 @@ export async function loadDashboard(): Promise<DashboardLoad> {
       section(get("/api/v1/appointments?days=14"), body => body as AppointmentsView),
       section(get("/api/v1/drafts"), body => (body as { drafts: Draft[] }).drafts),
       section(get("/api/v1/workflows"), body => body as WorkflowList),
+      section(get("/api/v1/inbox"), body => body as InboxView),
     ]);
     if ([401, 403].includes(workspaceResponse.status)) return { state: "denied", workspaceName: ws.name };
     if (!workspaceResponse.ok) return { state: "unavailable", workspaceName: ws.name };
@@ -867,11 +870,18 @@ export async function loadDashboard(): Promise<DashboardLoad> {
       state: "ready",
       workspaceName: ws.name,
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
-      data: { inventory, invoices, proposals, appointments, drafts, workflows },
+      data: { inventory, invoices, proposals, appointments, drafts, workflows, inbox },
     };
   } catch {
     return { state: "unavailable", workspaceName: config.workspaceName };
   }
+}
+
+/** Only the number, for the sidebar badge; a role without the inbox gets the API's refusal. */
+export async function forwardInboxCount(): Promise<Response> {
+  const view = await getJson<InboxView>("/api/v1/inbox");
+  const init = { headers: { "Cache-Control": "no-store" } };
+  return view ? Response.json({ open_count: view.open_count }, init) : Response.json({ detail: "Inbox unavailable." }, { ...init, status: 503 });
 }
 
 /** Pending proposals plus the action types this member may approve, for the drawer and the approvals badge. */

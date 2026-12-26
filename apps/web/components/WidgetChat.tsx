@@ -3,10 +3,11 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { MessageCircle, Send } from "lucide-react";
 
-import { MAX_CHAT_CHARS, TURNSTILE_ORIGIN, hostOrigin, type ChatMessage, type ChatReply, type WidgetConfig } from "@/lib/widget";
+import { MAX_CHAT_CHARS, TURNSTILE_ORIGIN, hostOrigin, mergeLines, type ChatLine, type ChatReply, type MessageList, type WidgetConfig } from "@/lib/widget";
 
 interface Turnstile { render: (element: HTMLElement, options: Record<string, unknown>) => string; reset: (id: string) => void; }
-type Line = Pick<ChatMessage, "role" | "body"> & { position: number | null };
+
+const POLL_MS = 5000;
 
 async function call<T>(action: string, body: unknown): Promise<{ status: number; payload: T & { detail?: string } }> {
   try {
@@ -27,29 +28,50 @@ const store = {
 
 /** The visitor's side of the shop's chat. Every message is plain text in both directions. */
 export function WidgetChat({ widgetKey, config, siteKey, passedOrigin }: { widgetKey: string; config: WidgetConfig; siteKey: string; passedOrigin: string | null }) {
-  const [lines, setLines] = useState<Line[]>([]);
+  const [lines, setLines] = useState<ChatLine[]>([]);
   const [text, setText] = useState("");
   const [human, setHuman] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [closed, setClosed] = useState(false);
+  const [waiting, setWaiting] = useState(false); // a person has this chat
   const [error, setError] = useState("");
   const check = useRef<HTMLDivElement>(null);
   const checkId = useRef<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const last = useRef(0); // the newest message read from the server
   const storageKey = `bp_chat_${widgetKey}`;
 
   const keep = useCallback((value: string | null) => { setToken(value); store.write(storageKey, value); }, [storageKey]);
+
+  /** Read messages newer than the last one shown. Returns the response status. */
+  const catchUp = useCallback(async (session: string): Promise<number> => {
+    const { status, payload } = await call<Partial<MessageList>>("messages", { token: session, after: last.current });
+    if (status === 200 && payload.messages) {
+      const fresh = payload.messages;
+      last.current = Math.max(last.current, ...fresh.map(message => message.position));
+      setLines(list => mergeLines(list, fresh));
+      setWaiting(payload.waiting === true);
+    }
+    return status;
+  }, []);
 
   // Pick an earlier chat up again when the visitor moves to another page of the shop.
   useEffect(() => {
     const earlier = store.read(storageKey);
     if (!earlier) return;
-    void call<{ messages?: ChatMessage[] }>("messages", { token: earlier, after: 0 }).then(({ status, payload }) => {
-      if (status === 200 && payload.messages) { setToken(earlier); setLines(payload.messages); }
+    void catchUp(earlier).then(status => {
+      if (status === 200) setToken(earlier);
       else if (status === 404) store.write(storageKey, null);
     });
-  }, [storageKey]);
+  }, [storageKey, catchUp]);
+
+  // While a person has the chat, look for their replies.
+  useEffect(() => {
+    if (!token || !waiting) return;
+    const timer = setInterval(() => { if (!document.hidden) void catchUp(token).then(status => { if (status === 404) setWaiting(false); }); }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [token, waiting, catchUp]);
 
   // The visitor check, only until a session exists.
   useEffect(() => {
@@ -91,11 +113,16 @@ export function WidgetChat({ widgetKey, config, siteKey, passedOrigin }: { widge
     if (session) {
       const { status, payload } = await call<ChatReply>("message", { token: session, message });
       if (status === 200 && payload.status === "expired") {
-        keep(null); setHuman(""); setLines([]);
+        keep(null); setHuman(""); setLines([]); setWaiting(false); last.current = 0;
         setError("This chat ended. Send your message again. · আবার লিখুন।");
       } else if (status === 200) {
-        setText("");
-        setLines(list => [...list, { role: "customer", body: message, position: null }, { role: "agent", body: payload.reply, position: payload.position }]);
+        setText(now => now.trim() === message ? "" : now); // keep what was typed while waiting
+        setWaiting(payload.waiting);
+        // The server keeps the order when a person writes at the same moment. A closed chat stores nothing.
+        const read = payload.status === "closed" ? 0 : await catchUp(session);
+        if (read !== 200) {
+          setLines(list => [...list, { role: "customer", body: message, position: null }, ...(payload.status === "waiting" ? [] : [{ role: "agent" as const, body: payload.reply, position: null }])]);
+        }
         if (payload.status === "closed") setClosed(true);
       } else setError(payload.detail ?? "The message was not sent. Try again.");
     }
@@ -114,6 +141,7 @@ export function WidgetChat({ widgetKey, config, siteKey, passedOrigin }: { widge
         {line.role === "owner" && <strong className="widget-person">{config.shop_name}</strong>}{line.body}
       </p>)}
       {busy && <p className="bubble agent pending">Writing… · লিখছে…</p>}
+      {waiting && !busy && <p className="widget-waiting">A person will reply here soon. · একজন মানুষ শিগগির উত্তর দেবেন।</p>}
       <div ref={end} />
     </div>
     {error && <p className="widget-error" role="alert">{error}</p>}

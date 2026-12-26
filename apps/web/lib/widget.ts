@@ -8,7 +8,17 @@ const ORIGIN = /^(https:\/\/[a-z0-9.-]{3,190}|http:\/\/localhost)(:\d{2,5})?$/;
 
 export interface WidgetConfig { shop_name: string; greeting_en: string; greeting_bn: string; allowed_origins: string[]; whatsapp: string | null; }
 export interface ChatMessage { position: number; role: "customer" | "agent" | "owner"; body: string; }
-export interface ChatReply { status: "answered" | "closed" | "expired"; reply: string; position: number | null; }
+export interface ChatReply { status: "answered" | "waiting" | "closed" | "expired"; reply: string; position: number | null; waiting: boolean; }
+export interface MessageList { messages: ChatMessage[]; waiting: boolean; }
+export type ChatLine = Pick<ChatMessage, "role" | "body"> & { position: number | null };
+
+/** Add messages read from the server, once each and in order. Lines shown before they were read are replaced. */
+export function mergeLines(lines: ChatLine[], fresh: ChatMessage[]): ChatLine[] {
+  const known = new Set(lines.map(line => line.position));
+  const added = fresh.filter(message => !known.has(message.position));
+  if (added.length === 0) return lines;
+  return [...lines.filter(line => line.position !== null), ...added].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+}
 
 export interface WidgetSettings {
   enabled: boolean; allowed_origins: string[]; greeting_en: string; greeting_bn: string; daily_message_cap: number;

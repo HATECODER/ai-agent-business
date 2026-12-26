@@ -29,11 +29,11 @@
 .score-list li.applied { color: var(--ink); }
 .score-list strong { font-variant-numeric: tabular-nums; }
 
-.timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.timeline li { display: grid; grid-template-columns: 100px 150px minmax(0, 1fr); gap: 4px 14px; font-size: var(--text-sm); }
-.timeline time { color: var(--muted); font-size: var(--text-xs); line-height: 1.8; }
-.timeline span { color: var(--ink-2); overflow-wrap: anywhere; }
-@media (max-width: 767px) { .timeline li { grid-template-columns: 1fr; padding-bottom: 10px; border-bottom: 1px solid var(--line); } }
+.history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.history-list li { display: grid; grid-template-columns: 100px 150px minmax(0, 1fr); gap: 4px 14px; font-size: var(--text-sm); }
+.history-list time { color: var(--muted); font-size: var(--text-xs); line-height: 1.8; }
+.history-list span { color: var(--ink-2); overflow-wrap: anywhere; }
+@media (max-width: 767px) { .history-list li { grid-template-columns: 1fr; padding-bottom: 10px; border-bottom: 1px solid var(--line); } }
 
 .quote-line { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 12px; align-items: end; }
 @media (max-width: 767px) { .quote-line { grid-template-columns: 1fr; } }
@@ -43,3 +43,11 @@
 .quote-discount label { display: grid; gap: 6px; font-size: var(--text-sm); font-weight: 600; }
 .quote-discount input { width: 140px; }
 .quote-summary small { display: block; color: var(--muted); }
+
+.ticket-thread { display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow-y: auto; margin-bottom: 14px; }
+.ticket-thread .bubble { margin: 0; max-width: 85%; padding: 9px 13px; font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ticket-thread .bubble.user { align-self: flex-end; }
+.ticket-thread .bubble.agent { align-self: flex-start; }
+.ticket-thread small { display: block; font-size: var(--text-xs); }
+.ticket-reply { display: grid; gap: 10px; justify-items: end; }
+.ticket-reply textarea { width: 100%; }

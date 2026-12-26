@@ -30,6 +30,8 @@ DOMAIN_EVENTS: dict[str, Permission] = {
     "lead.imported": Permission.LEADS_LOG,
     "quotation.shared": Permission.LEADS_LOG,
     "quotation.cancelled": Permission.LEADS_LOG,
+    "handoff.assigned": Permission.INBOX_READ,
+    "handoff.resolved": Permission.INBOX_READ,
 }
 
 

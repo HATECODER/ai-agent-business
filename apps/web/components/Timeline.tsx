@@ -11,7 +11,7 @@ export function Timeline({ page, href, older }: { page: TimelinePage; href: stri
     <h2 id="timeline-title">Timeline</h2>
     {page.events.length === 0
       ? <EmptyState icon={History} title={older ? "Nothing older" : "No history yet"}>Orders, payments, calls and notes appear here.</EmptyState>
-      : <ol className="timeline">
+      : <ol className="history-list">
           {page.events.map((event, index) => <li key={`${event.at}-${index}`}>
             <time dateTime={event.at}>{when.format(new Date(event.at))}</time>
             <strong>{eventName(event.kind)}</strong>

@@ -88,7 +88,7 @@ export function pipeline(leads: Lead[]): { status: LeadStatus; leads: Lead[] }[]
 const EVENT_NAMES: Record<string, string> = {
   order_pending: "Order placed", order_confirmed: "Order confirmed", order_delivered: "Order delivered", order_cancelled: "Order cancelled",
   payment: "Payment", lead_created: "Lead added", lead_updated: "Lead updated", lead_note: "Note", lead_call: "Phone call", lead_message: "Message",
-  quote_approved: "Quotation approved", quote_sent: "Quotation shared", quote_accepted: "Quotation accepted", quote_converted: "Quotation ordered", quote_cancelled: "Quotation cancelled",
+  quote_approved: "Quotation approved", quote_sent: "Quotation shared", quote_accepted: "Quotation accepted", quote_converted: "Quotation ordered", quote_cancelled: "Quotation cancelled", handoff: "Asked for a person",
 };
 
 /** Plain words for a timeline row; a kind this page does not know yet shows as its own name. */

@@ -53,6 +53,7 @@ from backend.app.business_facts import (
 from backend.app.business_profile import BusinessProfile
 from backend.app.leads import Lead, LeadDetail, LeadList, LeadSignals, score_lead
 from backend.app.quotations import QuotationRejected, build_payload
+from backend.app.inbox import InboxView, Ticket
 from backend.app.timeline import TimelinePage
 from backend.app.widget import answer_visitor, policy_reply
 from backend.app.inventory import InventoryItem, InventoryPage
@@ -186,6 +187,14 @@ class FixtureLeads:
     def detail(self, _authority, lead_key, _today, before=None):
         found = next((x for x in self.leads if x.lead_key == lead_key.upper()), None)
         return LeadDetail(lead=found, timeline=TimelinePage()) if found else None
+
+
+class FixtureInbox:
+    def view(self, _authority):
+        return InboxView(open_count=1, median_first_reply_minutes=12, tickets=[Ticket(
+            ticket_key="HT-A0000001", reason="discount", status="open", opened_at=OBSERVED, first_reply_at=None,
+            resolved_at=None, assigned_to=None, assigned_to_you=False, lead_key="LD-A0000002",
+            customer_name="Fictional Jamal", waiting_minutes=45, needs_reply=True, chat_ended=False)])
 
 
 class FixtureQuotations:
@@ -351,6 +360,7 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
     return AgentServices(
         leads=(leads := FixtureLeads()),
         quotations=FixtureQuotations(leads, items),
+        inbox=FixtureInbox(),
         inventory=inventory, finance_day=finance_day, period=period, unpaid_orders=unpaid,
         inactive_customers=inactive, customer_timeline=timeline,
         product_sales=product_sales, customer_value=customer_value,

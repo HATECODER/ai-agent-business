@@ -35,6 +35,12 @@ _SOURCES: tuple[tuple[Permission, str], ...] = (
         SELECT e.occurred_at, 'lead:' || e.id, 'lead_' || e.kind, 'lead', e.detail, NULL::bigint
         FROM lead_events e JOIN leads l ON l.tenant_id = e.tenant_id AND l.id = e.lead_id
         WHERE e.tenant_id = :t AND (l.id = :lead OR l.customer_id = :customer)"""),
+    (Permission.INBOX_READ, """
+        SELECT h.opened_at, 'handoff:' || h.ticket_key, 'handoff', 'website',
+            'Asked for a person in the website chat: ' || replace(h.reason, '_', ' '), NULL::bigint
+        FROM handoff_tickets h JOIN widget_sessions s ON s.tenant_id = h.tenant_id AND s.id = h.session_id
+        JOIN leads l ON l.tenant_id = s.tenant_id AND l.id = s.lead_id
+        WHERE h.tenant_id = :t AND (l.id = :lead OR l.customer_id = :customer)"""),
     # A quotation made for a lead is already in that lead's events.
     (Permission.LEADS_READ, """
         SELECT created_at, 'quote:' || quote_key, 'quote_' || status, 'quote', 'Quotation ' || quote_key,

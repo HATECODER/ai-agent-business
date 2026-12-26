@@ -77,6 +77,8 @@ class Permission(StrEnum):
     LEADS_MANAGE = "leads.manage"
     QUOTES_APPROVE = "quotes.approve"
     WIDGET_MANAGE = "widget.manage"
+    INBOX_READ = "inbox.read"
+    INBOX_REPLY = "inbox.reply"
     COPILOT_USE = "copilot.use"
     AI_SETTINGS_MANAGE = "ai.settings.manage"
 
@@ -139,6 +141,8 @@ _ADMIN_GRANTS = _grants(
     Permission.LEADS_MANAGE,
     Permission.QUOTES_APPROVE,
     Permission.WIDGET_MANAGE,
+    Permission.INBOX_READ,
+    Permission.INBOX_REPLY,
     Permission.COPILOT_USE,
     Permission.AI_SETTINGS_MANAGE,
 )
@@ -154,6 +158,8 @@ _OPERATIONS_GRANTS = _grants(
     Permission.TASKS_MANAGE,
     Permission.LEADS_READ,
     Permission.LEADS_LOG,
+    Permission.INBOX_READ,
+    Permission.INBOX_REPLY,
 )
 _OPERATIONS_GRANTS.update({
     Permission.CONNECTIONS_READ: GrantScope.DOMAIN,
@@ -171,6 +177,8 @@ _GROWTH_GRANTS = _grants(
     Permission.CAMPAIGNS_DRAFT,
     Permission.LEADS_READ,
     Permission.LEADS_LOG,
+    Permission.INBOX_READ,
+    Permission.INBOX_REPLY,
 )
 _GROWTH_GRANTS.update({
     Permission.CONNECTIONS_READ: GrantScope.DOMAIN,

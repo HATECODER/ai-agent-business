@@ -47,6 +47,8 @@ const EVENTS: Record<string, string> = {
   "lead.imported": "Leads imported from CSV",
   "quotation.shared": "Quotation link created",
   "quotation.cancelled": "Quotation cancelled",
+  "handoff.assigned": "Website chat taken",
+  "handoff.resolved": "Website chat resolved",
 };
 
 /** What happened, in plain words. An event this page does not know yet still shows, as its raw name. */

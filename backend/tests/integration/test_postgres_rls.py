@@ -1936,7 +1936,7 @@ def test_chat_widget_is_capped_idempotent_and_tenant_isolated(migrated_database,
                                   "contact_info"}
     assert chat.reply(a, "Hi!") == 2
     assert [h["role"] for h in chat.receive(a, "again")["history"]] == ["customer", "agent"]
-    assert [m.body for m in chat.messages(a, 1)] == ["Hi!", "again"] and chat.messages(b, 0) == []
+    assert [m.body for m in chat.messages(a, 1).messages] == ["Hi!", "again"] and chat.messages(b, 0).messages == []
     assert chat.messages(session_hash("unknown"), 0) is None
 
     # The daily cap is per shop, across sessions.
@@ -1978,6 +1978,89 @@ def test_chat_widget_is_capped_idempotent_and_tenant_isolated(migrated_database,
                                   {"a": TENANT_A}).scalar_one() == 0
     for statement in ("SELECT * FROM widget_sessions", "SELECT bizpilot_widget_config('x')",
                       "INSERT INTO widget_messages SELECT * FROM widget_messages"):
+        with pytest.raises(DBAPIError):
+            with tenant_transaction(migrated_database, authority_a()) as connection:
+                connection.execute(text(statement))
+
+
+def test_a_handoff_silences_the_ai_until_a_person_resolves_it(migrated_database, monkeypatch):
+    from backend.app.inbox import DatabaseInbox, InboxRejected
+    from backend.app.leads import DatabaseLeadStore, LeadInput
+    from backend.app.widget import DatabaseWidgetChat, DatabaseWidgetSettings, WidgetSettingsInput, session_hash
+
+    monkeypatch.setenv("BIZPILOT_TURNSTILE_SECRET", "x")
+    settings, chat = DatabaseWidgetSettings(migrated_database), DatabaseWidgetChat(migrated_database)
+    inbox, today = DatabaseInbox(migrated_database), datetime.now(timezone.utc).date()
+
+    def open_shop(authority, origin):
+        now = settings.get(authority)
+        saved = settings.save(authority, WidgetSettingsInput(enabled=True, allowed_origins=[origin], daily_message_cap=300,
+                                                             record_version=now.record_version), "test")
+        return session_hash(chat.start(saved.public_key, origin)[1])
+
+    a, b = open_shop(authority_a(), "https://shop-a.example"), open_shop(authority_b(), "https://shop-b.example")
+    before = {t.ticket_key for t in inbox.view(authority_a()).tickets}
+    # A lead of the visitor's own, so the inbox can show who it is.
+    assert chat.capture_lead(a, LeadInput(name="Chat Visitor", phone="01655555501", source="widget")) == "saved"
+    assert chat.receive(a, "any discount?")["status"] == "ok"
+    # Asking twice opens one ticket.
+    assert chat.handoff(a, "discount") == chat.handoff(a, "complaint") == "requested"
+    ticket, = [t for t in inbox.view(authority_a()).tickets if t.ticket_key not in before]
+    assert (ticket.reason, ticket.status, ticket.needs_reply, ticket.customer_name) == ("discount", "open", True, "Chat Visitor")
+    key = ticket.ticket_key
+
+    # While it is open the message is stored and nothing is given to a model.
+    waiting = chat.receive(a, "are you there?")
+    assert waiting["status"] == "waiting" and "history" not in waiting
+    assert chat.messages(a, 0).waiting is True
+
+    # The other shop cannot see or answer it, and a viewer cannot open the inbox at all.
+    assert inbox.detail(authority_b(), key, today) is None and key not in {t.ticket_key for t in inbox.view(authority_b()).tickets}
+    for forbidden in (lambda: inbox.reply(authority_b(), key, "x"), lambda: inbox.resolve(authority_b(), key, "test")):
+        with pytest.raises(LookupError):
+            forbidden()
+    viewer = replace(authority_a(), role=MerchantRole.VIEWER)
+    for denied in (lambda: inbox.view(viewer), lambda: inbox.reply(viewer, key, "x")):
+        with pytest.raises(AuthorizationDenied):
+            denied()
+
+    inbox.reply(authority_a(), key, "Yes, how can I help?")
+    detail = inbox.detail(authority_a(), key, today)
+    assert [m.role for m in detail.messages] == ["customer", "customer", "owner"]
+    assert (detail.ticket.status, detail.ticket.assigned_to_you, detail.ticket.needs_reply) == ("assigned", True, False)
+    assert detail.ticket.first_reply_at is not None and inbox.view(authority_a()).median_first_reply_minutes == 0
+    assert {"Asked for a person in the website chat: discount", f"Replied in the website chat ({key})"} <= {
+        e.summary for e in detail.timeline.events}
+    assert DatabaseLeadStore(migrated_database).detail(authority_a(), detail.lead.lead_key, today).lead.last_contact_on is not None
+    assert [m.role for m in chat.messages(a, 2).messages] == ["owner"]
+    assert chat.receive(a, "thanks")["status"] == "waiting"
+    assert inbox.detail(authority_a(), key, today).ticket.needs_reply is True
+
+    # Resolved: the AI is back with the whole conversation, and a later request opens a new ticket.
+    inbox.assign_to_me(authority_a(), key, "test")
+    inbox.resolve(authority_a(), key, "test")
+    with pytest.raises(InboxRejected, match="already resolved"):
+        inbox.reply(authority_a(), key, "late")
+    back = chat.receive(a, "price koto?")
+    assert back["status"] == "ok" and [h["role"] for h in back["history"]] == ["customer", "customer", "owner", "customer"]
+    assert chat.handoff(a, "human_requested") == "requested"
+    assert len({t.ticket_key for t in inbox.view(authority_a()).tickets} - before) == 2
+
+    # An ended chat takes no reply; members cannot open tickets, read token hashes or speak as someone else.
+    newest = next(t.ticket_key for t in inbox.view(authority_a()).tickets if t.status == "open")
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE widget_sessions SET expires_at = CURRENT_TIMESTAMP WHERE session_token_hash = :h"), {"h": a})
+    with pytest.raises(InboxRejected, match="has ended"):
+        inbox.reply(authority_a(), newest, "hello?")
+    assert chat.handoff(b, "complaint") == "requested"
+    forge = ("INSERT INTO widget_messages (tenant_id, session_id, position, role, body, membership_id) "
+             "SELECT tenant_id, id, 99, {role}, 'forged', {member} FROM widget_sessions LIMIT 1")
+    member = "NULLIF(current_setting('app.membership_id', true), '')::uuid"
+    for statement in ("SELECT session_token_hash FROM widget_sessions",
+                      "INSERT INTO handoff_tickets (id, tenant_id, ticket_key, session_id, reason) "
+                      "SELECT gen_random_uuid(), tenant_id, 'HT-00000000', id, 'discount' FROM widget_sessions LIMIT 1",
+                      forge.format(role="'agent'", member=member), forge.format(role="'customer'", member=member),
+                      forge.format(role="'owner'", member="NULL")):
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))

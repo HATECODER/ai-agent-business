@@ -52,6 +52,8 @@ from backend.app.business_facts import (
     UnpaidOrderReader,
 )
 from backend.app.business_profile import BusinessProfile
+from backend.app.inbox import REASONS as TICKET_REASONS
+from backend.app.inbox import DatabaseInbox
 from backend.app.leads import DatabaseLeadStore, Lead
 from backend.app.inventory import InventoryItem, InventoryReader, read_all_inventory
 from backend.app.hiring import HiringReader, applicant_facts, opening_summary
@@ -115,6 +117,7 @@ class AgentServices:
     task_history: TaskHistoryReader | None = None
     leads: DatabaseLeadStore | None = None
     quotations: DatabaseQuotationStore | None = None
+    inbox: DatabaseInbox | None = None
     proposals: ProposalStore | None = None
     profile: Callable[[TenantAuthority], BusinessProfile | None] | None = None
 
@@ -404,6 +407,19 @@ def _lead_detail(ctx: ToolContext, args: dict) -> ToolResult:
     return ToolResult({"found": True, **_lead_row(found.lead),
                        "history": [e.model_dump(mode="json") for e in found.timeline.events[:10]]},
                       f"Lead: {found.lead.lead_key}")
+
+
+def _open_tickets(ctx: ToolContext, _args: dict) -> ToolResult:
+    """Who is waiting for a person. The visitors' own words stay in the inbox: they are untrusted text."""
+    view = ctx.need("inbox").view(ctx.authority)
+    waiting = [t for t in view.tickets if t.status != "resolved"]
+    return ToolResult(
+        {"open_count": view.open_count, "median_first_reply_minutes": view.median_first_reply_minutes,
+         "tickets": [{"ticket_key": t.ticket_key, "why": TICKET_REASONS[t.reason], "needs_reply": t.needs_reply,
+                      "waiting_minutes": t.waiting_minutes, "lead_key": t.lead_key, "customer": t.customer_name,
+                      "assigned_to": t.assigned_to} for t in waiting[:MAX_LIST_ROWS]],
+         "note": "Replies are written on the Inbox page."},
+        f"Website chats waiting for a person: {view.open_count}")
 
 
 def _propose_lead_update(ctx: ToolContext, args: dict) -> ToolResult:
@@ -1278,6 +1294,8 @@ TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
                        "band": {"type": "string", "enum": ["hot", "warm", "cold"]}}), _lead_pipeline),
     AgentTool("lead_detail", "One lead: score with reasons, follow-up date and recent history.",
               _params({"lead_key": _LEAD_KEY}, ["lead_key"]), _lead_detail),
+    AgentTool("open_tickets", "Website chats waiting for a person: who, why and for how many minutes.",
+              _params(), _open_tickets),
     AgentTool("propose_lead_update",
               "Propose a new status or follow-up date for one lead. An owner or admin approves it.",
               _params({"lead_key": _LEAD_KEY, "status": {"type": "string", "enum": _LEAD_STATUSES},

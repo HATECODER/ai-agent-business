@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-26
 **Risk class:** HIGH_RISK. Anonymous visitors write text that reaches an AI model, and the page is shown inside other websites.
-**Scope:** migration 0023, `backend/app/widget.py`, `backend/app/widget_api.py`, `backend/app/ai/amounts.py`, `apps/web/public/widget.js`, `apps/web/app/w/[key]`, `apps/web/app/api/widget/[action]`, `apps/web/proxy.ts`, `/settings/widget`.
+**Scope:** migrations 0023 and 0025, `backend/app/widget.py`, `backend/app/widget_api.py`, `backend/app/ai/amounts.py`, `apps/web/public/widget.js`, `apps/web/app/w/[key]`, `apps/web/app/api/widget/[action]`, `apps/web/proxy.ts`, `/settings/widget`.
 
 ## Before switching it on for a real shop
 
@@ -14,6 +14,8 @@
 
 An owner or admin (`widget.manage`) lists up to five of their websites and pastes one line of HTML there. A visitor opens the chat, passes the Turnstile check and gets a 24-hour session. The `sales` agent answers product, price, stock (yes or no), delivery and payment questions, can save the visitor as a lead, and can ask for a person.
 
+Asking for a person opens one handoff ticket in the shop's inbox. While it is open, `bizpilot_widget_receive` stores the visitor's message and returns `waiting`, so the API never reaches the model: the silence is a database rule, not a prompt. Members with `inbox.reply` answer from `/inbox`; the chat page asks for new messages every five seconds while it waits. Resolving the ticket lets the agent answer again.
+
 ## Trust boundaries
 
 | Boundary | Control |
@@ -21,7 +23,7 @@ An owner or admin (`widget.manage`) lists up to five of their websites and paste
 | Shop's website to the chat frame | `widget.js` adds one element with a closed shadow root and a sandboxed frame. It reads nothing from the page. The frame is on BizPilot's origin, so the shop's page cannot read the chat. |
 | Browser to web | `/api/widget/*` checks the request origin and a 4 KB body limit, and forwards only known fields. No cookies are sent. |
 | Web to API | Public routes with the session token in the body. |
-| API to PostgreSQL | Eight SECURITY DEFINER functions, run as `bizpilot_authenticator`. Each finds the shop from the session's token hash. Members have no access to `widget_sessions` and cannot write `widget_messages`. |
+| API to PostgreSQL | Eight SECURITY DEFINER functions, run as `bizpilot_authenticator`. Each finds the shop from the session's token hash. Members can see which lead a session belongs to but never its token hash, and can add only replies marked as the shop's, under their own membership (migration 0025). |
 | Visitor text to the model | The agent has four tools bound to this one session and no tenant authority. Nothing it can call reads customers, orders, costs or stock counts. |
 
 ## Threats and mitigations

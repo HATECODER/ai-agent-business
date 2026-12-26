@@ -1,6 +1,6 @@
 import {
   AlertTriangle, ArrowRight, CalendarClock, CalendarDays, CircleDollarSign, ClipboardCheck, FileText,
-  LayoutDashboard, PackageCheck, Receipt, ShieldCheck, Sparkles, Workflow, type LucideIcon,
+  LayoutDashboard, MessageSquareText, PackageCheck, Receipt, ShieldCheck, Sparkles, Workflow, type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -8,6 +8,7 @@ import type { ProposalAction } from "@/lib/agent-types";
 import { DRAFT_KIND_LABELS } from "@/lib/agent-types";
 import type { DashboardData } from "@/lib/bff";
 import { collections, dayPlan, pendingFirst, percent, recentDrafts, stockHealth, taka, workflowsOn, type Section } from "@/lib/dashboard";
+import { minutesText } from "@/lib/inbox";
 import { accountFor } from "@/lib/ui-prefs";
 import { ProposalCard } from "./ProposalCard";
 import { AppShell } from "./shell/AppShell";
@@ -188,6 +189,13 @@ export function Dashboard({ workspaceName, roleLabel, state, data, approvable, g
                     <span className="row-main"><strong>{row.service}</strong><small>{row.customer} · until {row.end_time}</small></span>
                   </li>)}</ol>;
             }}</Unavailable>
+          </Card>
+
+          <Card title="Website chats" icon={MessageSquareText} action={{ href: "/inbox", label: "Inbox" }}>
+            <Unavailable section={data.inbox}>{inbox => <dl className="fact-list">
+              <div><dt>Need a person now</dt><dd>{inbox.open_count}</dd></div>
+              <div><dt>Usual first reply, last 30 days</dt><dd>{inbox.median_first_reply_minutes === null ? "No replies yet" : minutesText(inbox.median_first_reply_minutes)}</dd></div>
+            </dl>}</Unavailable>
           </Card>
 
           <Card title="Recent drafts" icon={FileText} action={{ href: "/drafts", label: "Drafts" }}>
