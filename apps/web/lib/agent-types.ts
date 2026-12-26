@@ -102,7 +102,7 @@ export interface ConversationDetail extends ConversationSummary {
   messages: StoredMessage[];
 }
 
-export type DraftKind = "campaign" | "content" | "social_post" | "seo" | "ad" | "workflow" | "message" | "job_post";
+export type DraftKind = "campaign" | "content" | "social_post" | "seo" | "ad" | "workflow" | "message" | "job_post" | "follow_up";
 
 export interface Draft {
   id: string;
@@ -116,6 +116,7 @@ export interface Draft {
 }
 
 export const DRAFT_KIND_LABELS: Record<DraftKind, string> = {
+  follow_up: "Follow-up message",
   campaign: "Campaign",
   content: "Content",
   social_post: "Social post",
@@ -236,7 +237,7 @@ export function parseProfileBody(payload: unknown): BusinessProfileInput | null 
 
 // ── workflows ────────────────────────────────────────────────────────────────
 
-export const WORKFLOW_RULE_TYPES = ["low_stock_task", "unpaid_reminder", "inactive_winback"] as const;
+export const WORKFLOW_RULE_TYPES = ["low_stock_task", "unpaid_reminder", "inactive_winback", "daily_follow_ups"] as const;
 export type WorkflowRuleType = (typeof WORKFLOW_RULE_TYPES)[number];
 
 export interface WorkflowRule {

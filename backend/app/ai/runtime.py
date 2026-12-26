@@ -206,7 +206,8 @@ def _run_tool(name: str, arguments: dict[str, Any], spec: AgentSpec,
     encoded = json.dumps(result.data, ensure_ascii=False, default=str)
     if len(encoded) > MAX_TOOL_RESULT_CHARS:
         encoded = encoded[:MAX_TOOL_RESULT_CHARS] + '..."truncated"'
-    context.tool_outputs.append(encoded)
+    if "error" not in result.data:  # an error repeats limits or the model's own words, not shop facts
+        context.tool_outputs.append(encoded)
     return encoded
 
 

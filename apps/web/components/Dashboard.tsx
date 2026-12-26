@@ -1,6 +1,6 @@
 import {
   AlertTriangle, ArrowRight, CalendarClock, CalendarDays, CircleDollarSign, ClipboardCheck, FileText,
-  LayoutDashboard, MessageSquareText, PackageCheck, Receipt, ShieldCheck, Sparkles, Workflow, type LucideIcon,
+  LayoutDashboard, MessageSquareText, PackageCheck, PhoneCall, Receipt, ShieldCheck, Sparkles, Workflow, type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -10,6 +10,7 @@ import type { DashboardData } from "@/lib/bff";
 import { collections, dayPlan, pendingFirst, percent, recentDrafts, stockHealth, taka, workflowsOn, type Section } from "@/lib/dashboard";
 import { minutesText } from "@/lib/inbox";
 import { accountFor } from "@/lib/ui-prefs";
+import { FollowUps } from "./FollowUps";
 import { ProposalCard } from "./ProposalCard";
 import { AppShell } from "./shell/AppShell";
 import { CountUp } from "./ui/CountUp";
@@ -23,6 +24,7 @@ interface Props {
   state: "configuration" | "signed_out" | "denied" | "unavailable" | "ready";
   data: DashboardData | null;
   approvable: ProposalAction[];
+  canLogLeads: boolean;
   greeting: { en: string; bn: string };
   dateLabel: string;
 }
@@ -80,7 +82,7 @@ function CollectRing({ value }: { value: number }) {
   </svg>;
 }
 
-export function Dashboard({ workspaceName, roleLabel, state, data, approvable, greeting, dateLabel }: Props) {
+export function Dashboard({ workspaceName, roleLabel, state, data, approvable, canLogLeads, greeting, dateLabel }: Props) {
   const ready = state === "ready" && data;
   const stock = ready && data.inventory.status === "ready" ? stockHealth(data.inventory.data) : null;
   const money = ready && data.invoices.status === "ready" ? collections(data.invoices.data) : null;
@@ -121,6 +123,10 @@ export function Dashboard({ workspaceName, roleLabel, state, data, approvable, g
 
       <div className="dash-grid">
         <div className="dash-col">
+          <Card title="Follow up today" icon={PhoneCall} action={canLogLeads ? { href: "/agents/follow_up", label: "Ask Follow-up agent" } : undefined}>
+            <Unavailable section={data.followUps}>{list => <FollowUps list={list} canLog={canLogLeads} canApproveDraft={approvable.includes("save_draft")} />}</Unavailable>
+          </Card>
+
           <Card title="Needs your approval" icon={ShieldCheck} action={{ href: "/approvals", label: "All approvals" }}>
             <Unavailable section={data.proposals}>{proposals => {
               const top = pendingFirst(proposals);

@@ -70,7 +70,7 @@ export function DraftsLibrary({ workspaceName, roleLabel, state, drafts, canArch
             <pre className="proposal-body">{draft.body}</pre>
             <div className="proposal-actions">
               <button type="button" className="primary-button" onClick={() => copy(draft)}><Copy size={16} aria-hidden="true" />Copy text</button>
-              {draft.kind === "message" && <a className="secondary-button" href={whatsappUrl(draft.body)} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} aria-hidden="true" />Open in WhatsApp</a>}
+              {(draft.kind === "message" || draft.kind === "follow_up") && <a className="secondary-button" href={whatsappUrl(draft.body)} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} aria-hidden="true" />Open in WhatsApp</a>}
               {canArchive && draft.status === "draft" && <button type="button" className="secondary-button" onClick={() => archive(draft)}><Archive size={16} aria-hidden="true" />Archive</button>}
             </div>
           </article>)}

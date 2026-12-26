@@ -47,6 +47,7 @@ const EVENTS: Record<string, string> = {
   "lead.imported": "Leads imported from CSV",
   "quotation.shared": "Quotation link created",
   "quotation.cancelled": "Quotation cancelled",
+  "follow_up.dismissed": "Follow-up put off for 3 days",
   "handoff.assigned": "Website chat taken",
   "handoff.resolved": "Website chat resolved",
 };

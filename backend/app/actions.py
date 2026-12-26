@@ -29,6 +29,7 @@ from backend.app.business_date import BUSINESS_TIMEZONE
 from backend.app.database import tenant_transaction
 from backend.app.inventory_import import ImportApplyRejected, apply_import
 from backend.app.leads import LeadRejected, UpdateLeadPayload, apply_lead_update
+from backend.app.next_actions import DRAFTED_TODAY, SUBJECT_KEY
 from backend.app.pay_links import (
     PAY_LINK_PLACEHOLDER,
     PayRejected,
@@ -44,7 +45,7 @@ from backend.app.quotations import (
     apply_draft_quotation,
 )
 from backend.app.workflows import RULES as WORKFLOW_RULES
-from backend.app.workflows import WorkflowRuleInvalid, upsert_rule, validate_params
+from backend.app.workflows import RuleType, WorkflowRuleInvalid, upsert_rule, validate_params
 
 PROPOSAL_TTL = timedelta(hours=1)
 
@@ -98,12 +99,21 @@ class UpdateTaskPayload(BaseModel):
 
 class DraftPayload(BaseModel):
     kind: Literal["campaign", "content", "social_post", "seo", "ad", "workflow", "message",
-                  "job_post"]
+                  "job_post", "follow_up"]
     title: str = Field(min_length=3, max_length=200)
     body: str = Field(min_length=10, max_length=8000)
     channel: str | None = Field(default=None, max_length=40)
     # On approval, "[pay link]" in the body becomes a fresh pay link for this order.
     pay_link_order_key: str | None = Field(default=None, max_length=120)
+    # A follow-up message: the lead or customer it is for, and the day it was written.
+    follow_up_for: str | None = Field(default=None, pattern=SUBJECT_KEY)
+    follow_up_on: date | None = None
+
+    @model_validator(mode="after")
+    def _follow_up_names_a_person(self) -> "DraftPayload":
+        if (self.kind == "follow_up") != bool(self.follow_up_for and self.follow_up_on):
+            raise ValueError("only a follow-up names a person and a day")
+        return self
 
 
 STOCK_REASONS = {
@@ -143,7 +153,7 @@ class AdjustStockPayload(BaseModel):
 
 
 class SetWorkflowRulePayload(BaseModel):
-    rule_type: Literal["low_stock_task", "unpaid_reminder", "inactive_winback"]
+    rule_type: RuleType
     enabled: bool
     params: dict[str, int] = Field(default_factory=dict)
 
@@ -370,7 +380,7 @@ def validate_payload(action_type: str, payload: dict) -> dict:
         raise ProposalRejected("The proposed action has invalid fields.") from error
     # Optional links added later stay out of the payload when unused, so older payloads
     # (and their hashes) are unchanged.
-    for key in ("claim_id", "pay_link_order_key"):
+    for key in ("claim_id", "pay_link_order_key", "follow_up_for", "follow_up_on"):
         if clean.get(key, "") is None:
             del clean[key]
     return clean
@@ -414,6 +424,23 @@ def _audit(connection: Connection, authority: TenantAuthority, event_type: str,
             "correlation_id": correlation_id[:80],
         },
     )
+
+
+def _todays_follow_up(connection: Connection, authority: TenantAuthority, payload: dict,
+                      now: datetime) -> Proposal | None:
+    """One follow-up per person per day, whoever asks: the one still waiting, or a refusal when it
+    was already approved. A rejected one may be written again."""
+    tenant = UUID(authority.tenant_id)
+    connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+                       {"k": f"followup:{tenant}:{payload['follow_up_for']}:{payload['follow_up_on']}"})
+    rows = connection.execute(text(DRAFTED_TODAY), {"t": tenant, "day": payload["follow_up_on"], "now": now}).mappings()
+    row = next((r for r in rows if r["subject"] == payload["follow_up_for"]), None)
+    if row is None:
+        return None
+    if row["status"] == "succeeded":
+        raise ProposalRejected("A follow-up for this person was already drafted today. It is on the Drafts page.")
+    return _row_to_proposal(connection.execute(
+        text("SELECT * FROM action_proposals WHERE tenant_id = :t AND id = :id"), {"t": tenant, "id": row["id"]}).mappings().one())
 
 
 Executor = Callable[[Connection, TenantAuthority, Proposal], dict]
@@ -493,14 +520,15 @@ def _execute_save_draft(connection: Connection, authority: TenantAuthority,
                 link_note = f" No pay link was added: {error}"
     connection.execute(
         text("""
-            INSERT INTO drafts (id, tenant_id, proposal_id, agent_id, kind, title, body, channel)
-            VALUES (:id, :tenant_id, :proposal_id, :agent_id, :kind, :title, :body, :channel)
+            INSERT INTO drafts (id, tenant_id, proposal_id, agent_id, kind, title, body, channel, lead_id)
+            VALUES (:id, :tenant_id, :proposal_id, :agent_id, :kind, :title, :body, :channel,
+                (SELECT id FROM leads WHERE tenant_id = :tenant_id AND lead_key = CAST(:person AS text)))
         """),
         {
             "id": draft_id, "tenant_id": UUID(authority.tenant_id),
             "proposal_id": proposal.id, "agent_id": proposal.agent_id,
             "kind": payload.kind, "title": payload.title, "body": body,
-            "channel": payload.channel,
+            "channel": payload.channel, "person": payload.follow_up_for,
         },
     )
     return {"draft_id": str(draft_id), "kind": payload.kind, "status": "draft",
@@ -935,6 +963,10 @@ class DatabaseProposalStore:
         now = self.clock()
         try:
             with tenant_transaction(self.engine, authority) as connection:
+                if clean.get("follow_up_for"):
+                    waiting = _todays_follow_up(connection, authority, clean, now)
+                    if waiting is not None:
+                        return waiting
                 existing = connection.execute(
                     text("SELECT * FROM action_proposals WHERE tenant_id = :t AND idempotency_key = :k"),
                     {"t": UUID(authority.tenant_id), "k": key},

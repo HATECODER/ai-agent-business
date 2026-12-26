@@ -86,6 +86,8 @@ from backend.app.invoices import (
 from backend.app.inbox import DatabaseInbox
 from backend.app.inbox_api import inbox_router
 from backend.app.leads import DatabaseLeadStore
+from backend.app.next_actions import DatabaseNextActions
+from backend.app.next_actions_api import next_actions_router
 from backend.app.leads_api import leads_router
 from backend.app.quotations import DatabaseQuotationStore
 from backend.app.quotations_api import (
@@ -298,6 +300,7 @@ def _database_agent_services() -> AgentServices:
         leads=DatabaseLeadStore(engine),
         quotations=DatabaseQuotationStore(engine),
         inbox=DatabaseInbox(engine),
+        next_actions=DatabaseNextActions(engine),
         proposals=DatabaseProposalStore(engine),
         profile=DatabaseProfileStore(engine).get,
     )
@@ -1138,6 +1141,7 @@ def create_app(
         return inbox
 
     app.include_router(inbox_router(_inbox))
+    app.include_router(next_actions_router(_services))
 
     def _widget(request: Request) -> WidgetServices:
         if request.app.state.widget_services is None:

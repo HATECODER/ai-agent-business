@@ -54,6 +54,7 @@ from backend.app.business_profile import BusinessProfile
 from backend.app.leads import Lead, LeadDetail, LeadList, LeadSignals, score_lead
 from backend.app.quotations import QuotationRejected, build_payload
 from backend.app.inbox import InboxView, Ticket
+from backend.app.next_actions import LeadFacts, QuoteFacts, rank_actions
 from backend.app.timeline import TimelinePage
 from backend.app.widget import answer_visitor, policy_reply
 from backend.app.inventory import InventoryItem, InventoryPage
@@ -195,6 +196,24 @@ class FixtureInbox:
             ticket_key="HT-A0000001", reason="discount", status="open", opened_at=OBSERVED, first_reply_at=None,
             resolved_at=None, assigned_to=None, assigned_to_you=False, lead_key="LD-A0000002",
             customer_name="Fictional Jamal", waiting_minutes=45, needs_reply=True, chat_ended=False)])
+
+
+class FixtureNextActions:
+    """One unanswered quotation and one planned follow-up, chosen by the real rules."""
+
+    def __init__(self, leads):
+        self.facts = [LeadFacts(key=x.lead_key, name=x.name, status=x.status, score=x.score, created_on=REF,
+                                interest=x.interest,
+                                follow_up_on=REF - timedelta(days=2) if x.lead_key == "LD-A0000003" else None)
+                      for x in leads.leads]
+
+    def list(self, _authority, today):
+        quote = QuoteFacts("Q-2026-0001", "LD-A0000002", "Fictional Jamal", today - timedelta(days=4),
+                           today + timedelta(days=10), "1,800")
+        return rank_actions(self.facts, [quote], [], today=today, quote_day=today)
+
+    def find(self, authority, subject_key, today):
+        return next((a for a in self.list(authority, today).actions if a.subject_key == subject_key), None)
 
 
 class FixtureQuotations:
@@ -349,7 +368,7 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
                        key=lambda t: (priority[t["priority"]], t["task_key"]))
 
     class Proposals:
-        def propose(self, _a, agent_id, action_type, payload):
+        def propose(self, _a, agent_id, action_type, payload, **_required):
             now = datetime.now(timezone.utc)
             proposal = Proposal(id=uuid4(), agent_id=agent_id, action_type=action_type,
                                 payload=validate_payload(action_type, payload), status="pending",
@@ -361,6 +380,7 @@ def fixture_services(proposals: list[Proposal]) -> AgentServices:
         leads=(leads := FixtureLeads()),
         quotations=FixtureQuotations(leads, items),
         inbox=FixtureInbox(),
+        next_actions=FixtureNextActions(leads),
         inventory=inventory, finance_day=finance_day, period=period, unpaid_orders=unpaid,
         inactive_customers=inactive, customer_timeline=timeline,
         product_sales=product_sales, customer_value=customer_value,

@@ -341,6 +341,20 @@ AGENTS: tuple[AgentSpec, ...] = (
         ("Kon lead gulo hot?", "Why is this lead cold?", "Which leads need a follow-up?"),
     ),
     AgentSpec(
+        "follow_up", AgentGroup.REVENUE, "Follow-up Agent", "ফলো-আপ এজেন্ট",
+        "Tells you who to contact today and why, and drafts the message. You send it yourself.",
+        AgentStatus.LIVE, Permission.LEADS_LOG,
+        ("next_actions", "lead_detail", "customer_timeline", "propose_follow_up", "propose_lead_update"),
+        "Help the owner follow up. For who to contact today call next_actions and list them in the order "
+        "given, each with its subject_key, name and reason; never add, drop or reorder anyone. To write a message, "
+        "first read the person with next_actions or lead_detail, then call propose_follow_up right away "
+        "with a short, polite message in the language the owner asks for (otherwise the owner's language). "
+        "Use only prices, dates and quotation numbers a tool returned. Never offer a discount, a deadline or a "
+        "delivery promise. When the owner says someone was contacted or wants another date, call "
+        "propose_lead_update. BizPilot sends nothing: the owner sends the approved draft.",
+        ("Aaj kake follow up korbo?", "Draft a message for the first one", "Who has not answered my quotation?"),
+    ),
+    AgentSpec(
         "quotation", AgentGroup.REVENUE, "Quotation Agent", "কোটেশন এজেন্ট",
         "Prepares price quotations for leads and customers from your catalog prices.",
         AgentStatus.LIVE, Permission.LEADS_LOG,

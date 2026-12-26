@@ -13,6 +13,7 @@ const WORKFLOW_NAMES: Record<string, string> = {
   low_stock_task: "Low stock → restock task",
   unpaid_reminder: "Unpaid order → payment reminder draft",
   inactive_winback: "Inactive customers → win-back campaign draft",
+  daily_follow_ups: "Today's follow-ups → message drafts",
 };
 
 const STOCK_REASON_LABELS: Record<string, string> = {

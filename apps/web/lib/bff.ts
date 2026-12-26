@@ -8,6 +8,7 @@ import type { ClaimBody, PaymentClaim, PaymentSettings, PublicInvoice } from "./
 import type { PublicQuotation } from "./quotations";
 import type { MembersView, Role, WorkspaceChoice } from "./workspaces";
 import type { Section } from "./dashboard";
+import type { NextActionList } from "./follow-ups";
 import type { InboxView } from "./inbox";
 import type { AgentCard, AgentProposal, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, InvoiceList, InvoiceView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
 import { approvableActions } from "./agent-types";
@@ -821,6 +822,7 @@ export interface DashboardData {
   drafts: Section<Draft[]>;
   workflows: Section<WorkflowList>;
   inbox: Section<InboxView>;
+  followUps: Section<NextActionList>;
 }
 
 export type DashboardLoad =
@@ -850,7 +852,7 @@ export async function loadDashboard(): Promise<DashboardLoad> {
     const ws = activeWorkspace(session, config);
     const { token } = await auth0.getAccessToken();
     const get = (path: string) => apiFetch(path, token, ws.id);
-    const [workspaceResponse, inventory, invoices, proposals, appointments, drafts, workflows, inbox] = await Promise.all([
+    const [workspaceResponse, inventory, invoices, proposals, appointments, drafts, workflows, inbox, followUps] = await Promise.all([
       get("/api/v1/workspace"),
       section(fetchAllInventory(get), body => {
         const page = body as ApiInventoryPage;
@@ -863,6 +865,7 @@ export async function loadDashboard(): Promise<DashboardLoad> {
       section(get("/api/v1/drafts"), body => (body as { drafts: Draft[] }).drafts),
       section(get("/api/v1/workflows"), body => body as WorkflowList),
       section(get("/api/v1/inbox"), body => body as InboxView),
+      section(get("/api/v1/next-actions"), body => body as NextActionList),
     ]);
     if ([401, 403].includes(workspaceResponse.status)) return { state: "denied", workspaceName: ws.name };
     if (!workspaceResponse.ok) return { state: "unavailable", workspaceName: ws.name };
@@ -870,7 +873,7 @@ export async function loadDashboard(): Promise<DashboardLoad> {
       state: "ready",
       workspaceName: ws.name,
       workspace: (await workspaceResponse.json()) as WorkspaceSession,
-      data: { inventory, invoices, proposals, appointments, drafts, workflows, inbox },
+      data: { inventory, invoices, proposals, appointments, drafts, workflows, inbox, followUps },
     };
   } catch {
     return { state: "unavailable", workspaceName: config.workspaceName };

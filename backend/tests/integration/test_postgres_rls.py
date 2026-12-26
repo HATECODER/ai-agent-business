@@ -952,12 +952,12 @@ def test_workflow_rules_are_tenant_isolated_and_change_by_settings_or_approval(m
     from backend.app.workflows import DatabaseWorkflowStore, WorkflowRuleInvalid
 
     rules = DatabaseWorkflowStore(migrated_database)
-    assert [r.enabled for r in rules.list(authority_a())] == [False, False, False]
+    assert [r.enabled for r in rules.list(authority_a())] == [False, False, False, False]
     saved = rules.save(authority_a(), "inactive_winback", True, {"days": 45}, "corr-1")
     assert saved.enabled and saved.params == {"days": 45}
     with pytest.raises(WorkflowRuleInvalid):
         rules.save(authority_a(), "inactive_winback", True, {"days": 2}, "corr-2")
-    assert [r.enabled for r in rules.list(authority_b())] == [False, False, False]
+    assert [r.enabled for r in rules.list(authority_b())] == [False, False, False, False]
 
     store = DatabaseProposalStore(migrated_database)
     proposal = store.propose(authority_a(), "workflow", "set_workflow_rule",
@@ -2064,6 +2064,71 @@ def test_a_handoff_silences_the_ai_until_a_person_resolves_it(migrated_database,
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))
+
+
+def test_follow_ups_are_drafted_once_a_day_and_put_off_for_three(migrated_database):
+    from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.leads import DatabaseLeadStore, LeadInput
+    from backend.app.next_actions import DatabaseNextActions, follow_up_payload
+    from backend.app.quotations import shop_today
+
+    leads, actions = DatabaseLeadStore(migrated_database), DatabaseNextActions(migrated_database)
+    proposals, today = DatabaseProposalStore(migrated_database), shop_today()
+    key = leads.create(authority_a(), LeadInput(name="Follow Me", phone="01655555502", interest="shirt"), "test")
+
+    def plan(day):
+        with migrated_database.begin() as connection:
+            connection.execute(text("UPDATE leads SET next_follow_up_on = :d WHERE lead_key = :k"), {"d": day, "k": key})
+
+    def mine(authority=None):
+        return actions.find(authority or authority_a(), key, today)
+
+    assert mine() is None
+    plan(today)
+    assert (mine().rule, mine().name, mine().drafted_today) == ("follow_up_due", "Follow Me", False)
+    assert mine(authority_b()) is None
+
+    # One waiting draft per person per day, whoever asks and whatever it says.
+    first = proposals.propose(authority_a(), "follow_up", "save_draft", follow_up_payload(key, "Follow Me", "Hello, are you free?"))
+    again = proposals.propose(authority_a(), "workflow", "save_draft", follow_up_payload(key, "Follow Me", "Another text here"))
+    assert again.id == first.id and mine().drafted_today
+    proposals.reject(authority_a(), first.id, "test")
+    assert not mine().drafted_today
+    second = proposals.propose(authority_a(), "follow_up", "save_draft", follow_up_payload(key, "Follow Me", "Hello, are you free?"))
+    assert second.id != first.id
+    draft_id = proposals.approve(authority_a(), second.id, "test").result["draft_id"]
+    with pytest.raises(ProposalRejected, match="already drafted today"):
+        proposals.propose(authority_a(), "follow_up", "save_draft", follow_up_payload(key, "Follow Me", "One more, please"))
+    assert "Message drafted: Follow-up: Follow Me" in {
+        e.summary for e in leads.detail(authority_a(), key, today).timeline.events}
+    # The same key in another shop is another person, and never links to this shop's lead.
+    other = proposals.propose(authority_b(), "follow_up", "save_draft", follow_up_payload(key, "X", "Hello from shop B"))
+    proposals.approve(authority_b(), other.id, "test")
+    with migrated_database.begin() as connection:
+        linked = connection.execute(text("SELECT tenant_id, lead_id IS NOT NULL AS linked FROM drafts WHERE kind = 'follow_up'"))
+        assert {(row.tenant_id, row.linked) for row in linked} == {(TENANT_A, True), (TENANT_B, False)}
+    assert draft_id
+
+    # "Not today" lasts three days.
+    viewer = replace(authority_a(), role=MerchantRole.VIEWER)
+    with pytest.raises(AuthorizationDenied):
+        actions.dismiss(viewer, mine(), "", "test")
+    assert actions.dismiss(authority_a(), mine(), "busy", "test") == today + timedelta(days=3)
+    assert mine() is None
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM follow_up_dismissals")).scalar_one() == 0
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_b()) as connection:
+            connection.execute(text("INSERT INTO follow_up_dismissals (tenant_id, subject_key, priority, dismissed_until, "
+                                    "membership_id) VALUES (:t, 'LD-X', 1, CURRENT_DATE, :m)"),
+                               {"t": TENANT_A, "m": MEMBERSHIP_A})
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE follow_up_dismissals SET dismissed_until = :d"), {"d": today})
+    assert mine() is not None
+
+    # Marking the person as contacted settles today's follow-up.
+    assert leads.log_contact(authority_a(), key, "message", "Contacted from the follow-up list")
+    assert mine() is None
 
 
 def test_quotations_price_accept_and_convert_once(migrated_database, monkeypatch):

@@ -229,6 +229,8 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
         "SELECT (id, tenant_id, lead_id, last_position, created_at, expires_at)", "UPDATE (last_position, expires_at)"]
     assert not re.search(r"GRANT [A-Z, ]*INSERT[A-Z, ]* ON handoff_tickets", sql)
     assert "GRANT SELECT ON widget_messages TO bizpilot_runtime" in sql
+    assert 'ALTER TABLE "follow_up_dismissals" FORCE ROW LEVEL SECURITY' in sql
+    assert "GRANT SELECT, INSERT, UPDATE ON follow_up_dismissals TO bizpilot_runtime" in sql
     for signature in ("bizpilot_widget_config(text)", "bizpilot_widget_start(text, text, text)",
                       "bizpilot_widget_receive(text, text, integer)", "bizpilot_widget_reply(text, text)",
                       "bizpilot_widget_messages(text, integer)", "bizpilot_widget_catalog(text, text[])",

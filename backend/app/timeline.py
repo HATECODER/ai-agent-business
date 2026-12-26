@@ -41,6 +41,10 @@ _SOURCES: tuple[tuple[Permission, str], ...] = (
         FROM handoff_tickets h JOIN widget_sessions s ON s.tenant_id = h.tenant_id AND s.id = h.session_id
         JOIN leads l ON l.tenant_id = s.tenant_id AND l.id = s.lead_id
         WHERE h.tenant_id = :t AND (l.id = :lead OR l.customer_id = :customer)"""),
+    (Permission.CAMPAIGNS_READ, """
+        SELECT d.created_at, 'draft:' || d.id, 'follow_up_drafted', 'draft', 'Message drafted: ' || d.title, NULL::bigint
+        FROM drafts d JOIN leads l ON l.tenant_id = d.tenant_id AND l.id = d.lead_id
+        WHERE d.tenant_id = :t AND (l.id = :lead OR l.customer_id = :customer)"""),
     # A quotation made for a lead is already in that lead's events.
     (Permission.LEADS_READ, """
         SELECT created_at, 'quote:' || quote_key, 'quote_' || status, 'quote', 'Quotation ' || quote_key,

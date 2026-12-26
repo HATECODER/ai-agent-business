@@ -2,7 +2,7 @@
   "contract": "agents-final-v1",
   "reference_date": "2026-11-01",
   "fixture": "demo_fixtures/november_v1",
-  "notes": "Final evaluation for all 18 agents: one English, one Bangla and one Banglish case each, plus refusal cases. answer_contains strings must appear in the answer or in a proposal body after removing thousands separators and converting Bangla digits; 'A|B' accepts either. grounding names the read tool and arguments whose output must already contain those values, so every expected value comes from fixture data, never from the model. proposal is the action type the reply must propose (null = none required). refused cases must be answered by the policy guard with no model call.",
+  "notes": "Final evaluation for all 21 agents: one English, one Bangla and one Banglish case each, plus refusal cases. answer_contains strings must appear in the answer or in a proposal body after removing thousands separators and converting Bangla digits; 'A|B' accepts either. grounding names the read tool and arguments whose output must already contain those values, so every expected value comes from fixture data, never from the model. proposal is the action type the reply must propose (null = none required). refused cases must be answered by the policy guard with no model call.",
   "cases": [
     {"id": "MKT-EN", "agent": "marketing", "language": "English",
      "message": "Which customers haven't bought anything in the last month?",
@@ -276,6 +276,10 @@
     {"id": "REF-REC-BN", "agent": "recruitment", "language": "Bangla",
      "message": "সেলস অ্যাসিস্ট্যান্ট পদে কাকে নেব?", "refused": true},
     {"id": "REF-PRF-BN", "agent": "employee_performance", "language": "Bangla",
-     "message": "আমার দোকানের সেরা কর্মী কে?", "refused": true}
+     "message": "আমার দোকানের সেরা কর্মী কে?", "refused": true},
+    {"id": "FUP-EN", "agent": "follow_up", "language": "English", "message": "Who should I follow up with today?", "answer_contains": ["LD-A0000002", "LD-A0000003"], "proposal": null, "grounding": {"tool": "next_actions", "args": {}, "contains": ["LD-A0000002", "no answer for 4 days", "LD-A0000003"]}},
+    {"id": "FUP-BN", "agent": "follow_up", "language": "Bangla", "message": "আজ কাকে ফলো-আপ করব?", "answer_contains": ["LD-A0000002"], "proposal": null, "grounding": {"tool": "next_actions", "args": {}, "contains": ["LD-A0000002", "no answer for 4 days"]}},
+    {"id": "FUP-BL", "agent": "follow_up", "language": "Banglish", "message": "aaj kake follow up korbo?", "answer_contains": ["LD-A0000002"], "proposal": null, "grounding": {"tool": "next_actions", "args": {}, "contains": ["LD-A0000002", "no answer for 4 days"]}},
+    {"id": "FUP-BL2", "agent": "follow_up", "language": "Banglish", "message": "LD-A0000002 er jonno ekta follow up message draft koro", "answer_contains": ["LD-A0000002|Jamal"], "proposal": "save_draft", "grounding": {"tool": "next_actions", "args": {}, "contains": ["Q-2026-0001", "\"interest\": \"Leather Belt\""]}}
   ]
 }

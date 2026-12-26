@@ -175,7 +175,7 @@ def test_workflow_api():
     store = MemoryWorkflows()
     api = client(store)
     listed = api.get("/api/v1/workflows", headers=HEADERS).json()
-    assert listed["can_manage"] is True and [r["enabled"] for r in listed["rules"]] == [False] * 3
+    assert listed["can_manage"] is True and [r["enabled"] for r in listed["rules"]] == [False] * 4
     assert api.post("/api/v1/workflows/run", headers=HEADERS).json() == {"results": [], "proposals": []}
     saved = api.put("/api/v1/workflows/inactive_winback", headers=HEADERS,
                     json={"enabled": True, "params": {"days": 45}})
