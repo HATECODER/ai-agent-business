@@ -1,4 +1,5 @@
-"""Follow-ups: "Not today" on a suggested action, and message drafts tied to a lead."""
+"""Follow-ups: "Not today" on a suggested action, message drafts tied to a lead, and one draft per
+person per day."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -57,6 +58,11 @@ def upgrade() -> None:
                           ondelete="RESTRICT")
     op.create_index("ix_drafts_lead", "drafts", ["tenant_id", "lead_id"],
                     postgresql_where=sa.text("lead_id IS NOT NULL"))
+    # The customer a lead belongs to, or the lead: two routes to one person share one draft a day.
+    op.add_column("action_proposals", sa.Column("follow_up_person", sa.String(120)))
+    op.create_index("uq_proposals_follow_up", "action_proposals",
+                    ["tenant_id", "follow_up_person", sa.text("(payload->>'follow_up_on')")], unique=True,
+                    postgresql_where=sa.text("follow_up_person IS NOT NULL AND status IN ('pending', 'succeeded')"))
     _allow("drafts", "ck_drafts_kind", "kind", (*_KINDS, "follow_up"))
     _allow("workflow_rules", "ck_workflow_rule_type", "rule_type", (*_RULES, "daily_follow_ups"))
 
@@ -71,6 +77,8 @@ def downgrade() -> None:
     op.execute("ALTER TABLE workflow_rules FORCE ROW LEVEL SECURITY")
     _allow("workflow_rules", "ck_workflow_rule_type", "rule_type", _RULES)
     _allow("drafts", "ck_drafts_kind", "kind", _KINDS)
+    op.drop_index("uq_proposals_follow_up", table_name="action_proposals")
+    op.drop_column("action_proposals", "follow_up_person")
     op.drop_index("ix_drafts_lead", table_name="drafts")
     op.drop_constraint("fk_drafts_lead", "drafts", type_="foreignkey")
     op.drop_column("drafts", "lead_id")

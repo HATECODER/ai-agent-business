@@ -29,7 +29,7 @@ from backend.app.business_date import BUSINESS_TIMEZONE
 from backend.app.database import tenant_transaction
 from backend.app.inventory_import import ImportApplyRejected, apply_import
 from backend.app.leads import LeadRejected, UpdateLeadPayload, apply_lead_update
-from backend.app.next_actions import DRAFTED_TODAY, SUBJECT_KEY
+from backend.app.next_actions import DRAFTED_TODAY, SUBJECT_KEY, follow_up_person
 from backend.app.pay_links import (
     PAY_LINK_PLACEHOLDER,
     PayRejected,
@@ -429,16 +429,23 @@ def _audit(connection: Connection, authority: TenantAuthority, event_type: str,
     )
 
 
-def _todays_follow_up(connection: Connection, authority: TenantAuthority, payload: dict,
+def _todays_follow_up(connection: Connection, authority: TenantAuthority, person: str, day: str,
                       now: datetime) -> Proposal | None:
     """One follow-up per person per day, whoever asks: the one still waiting, or a refusal when it
     was already approved. A rejected one may be written again."""
     tenant = UUID(authority.tenant_id)
     connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-                       {"k": f"followup:{tenant}:{payload['follow_up_for']}:{payload['follow_up_on']}"})
-    rows = connection.execute(text(DRAFTED_TODAY), {"t": tenant, "day": payload["follow_up_on"], "now": now}).mappings()
-    row = next((r for r in rows if r["subject"] == payload["follow_up_for"]), None)
+                       {"k": f"followup:{tenant}:{person}:{day}"})
+    rows = connection.execute(text(DRAFTED_TODAY), {"t": tenant, "day": day, "now": now}).mappings()
+    row = next((r for r in rows if r["person"] == person), None)
     if row is None:
+        # One that nobody decided in time still holds the person's place in uq_proposals_follow_up.
+        for late in connection.execute(text("""
+                UPDATE action_proposals SET status = 'expired', decided_at = :now
+                WHERE tenant_id = :t AND follow_up_person = :p AND payload->>'follow_up_on' = :day
+                  AND status = 'pending' AND expires_at <= :now RETURNING id
+        """), {"t": tenant, "p": person, "day": day, "now": now}).scalars().all():
+            _audit(connection, authority, "action.expired", late, "expired", "follow-up")
         return None
     if row["status"] == "succeeded":
         raise ProposalRejected("A follow-up for this person was already drafted today. It is on the Drafts page.")
@@ -994,8 +1001,10 @@ class DatabaseProposalStore:
             f"{authority.membership_id}|{action_type}|{digest}".encode()
         ).hexdigest()
         now = self.clock()
+        person = None
         if clean.get("follow_up_for"):
-            waiting = _todays_follow_up(connection, authority, clean, now)
+            person = follow_up_person(connection, UUID(authority.tenant_id), clean["follow_up_for"])
+            waiting = _todays_follow_up(connection, authority, person, clean["follow_up_on"], now)
             if waiting is not None:
                 return waiting
         existing = connection.execute(
@@ -1009,16 +1018,16 @@ class DatabaseProposalStore:
         row = connection.execute(
             text("""
                 INSERT INTO action_proposals (id, tenant_id, membership_id, agent_id,
-                    action_type, payload, payload_hash, idempotency_key, status, expires_at)
+                    action_type, payload, payload_hash, idempotency_key, status, expires_at, follow_up_person)
                 VALUES (:id, :tenant_id, :membership_id, :agent_id, :action_type,
-                    CAST(:payload AS jsonb), :hash, :key, 'pending', :expires_at)
+                    CAST(:payload AS jsonb), :hash, :key, 'pending', :expires_at, :person)
                 RETURNING *
             """),
             {
                 "id": uuid4(), "tenant_id": UUID(authority.tenant_id),
                 "membership_id": UUID(authority.membership_id), "agent_id": agent_id,
                 "action_type": action_type, "payload": canonical(clean),
-                "hash": digest, "key": key, "expires_at": now + PROPOSAL_TTL,
+                "hash": digest, "key": key, "expires_at": now + PROPOSAL_TTL, "person": person,
             },
         ).mappings().one()
         _audit(connection, authority, "action.proposed", row["id"], "pending",

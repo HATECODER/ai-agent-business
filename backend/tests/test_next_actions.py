@@ -104,6 +104,14 @@ def test_one_action_per_person_most_urgent_first():
     assert found.actions[0].rule == "open_handoff" and found.actions[1].lead_key is None
 
 
+def test_a_lead_and_its_customer_are_one_person():
+    both = {"leads": [lead(follow_up_on=DAY)], "quotes": [quote(sent=4, subject="CUST-1")], "people": {"LD-1": "CUST-1"}}
+    assert rules(**both) == [("CUST-1", "quote_unanswered")]
+    assert rules(**both, dismissed={"LD-1": 1}) == rules(**both, dismissed={"CUST-1": 1, "LD-1": 2}) == []
+    found = rank_actions(both["leads"], [], [], today=DAY, quote_day=DAY, people=both["people"], drafted=frozenset({"CUST-1"}))
+    assert [a.drafted_today for a in found.actions] == [True]
+
+
 def test_not_today_hides_a_person_unless_something_more_urgent_comes_up():
     due = [lead(follow_up_on=DAY)]
     assert rules(due, dismissed={"LD-1": 2}) == [] and rules(due, dismissed={"LD-2": 1}) == [("LD-1", "follow_up_due")]

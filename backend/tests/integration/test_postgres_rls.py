@@ -2114,6 +2114,44 @@ def test_follow_ups_are_drafted_once_a_day_and_put_off_for_three(migrated_databa
         assert {(row.tenant_id, row.linked) for row in linked} == {(TENANT_A, True), (TENANT_B, False)}
     assert draft_id
 
+    # A lead and the customer it belongs to are one person: one entry on the list and one draft a day.
+    with migrated_database.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO customers (id, tenant_id, customer_key, display_name, source_reference, source_version, observed_at)
+            VALUES (gen_random_uuid(), :t, 'CUST-A', 'Same Human', 'test', '1', CURRENT_TIMESTAMP)"""), {"t": TENANT_A})
+    twin = leads.create(authority_a(), LeadInput(name="Same Human", customer_key="CUST-A"), "test")
+    with migrated_database.begin() as connection:
+        connection.execute(text("UPDATE leads SET next_follow_up_on = :d WHERE lead_key = :k"), {"d": today, "k": twin})
+        connection.execute(text("""
+            INSERT INTO quotations (id, tenant_id, quote_key, proposal_id, customer_id, customer_name, status, sent_at,
+                valid_until, subtotal_minor, total_minor, approved_by_membership_id)
+            SELECT gen_random_uuid(), :t, 'Q-2020-0001', gen_random_uuid(), id, 'Same Human', 'sent',
+                CURRENT_TIMESTAMP - INTERVAL '5 days', :d, 100, 100, :m FROM customers
+            WHERE tenant_id = :t AND customer_key = 'CUST-A'"""), {"t": TENANT_A, "d": today + timedelta(days=9), "m": MEMBERSHIP_A})
+
+    def listed():
+        return [(a.subject_key, a.drafted_today) for a in actions.list(authority_a(), today).actions
+                if a.subject_key in (twin, "CUST-A")]
+
+    def ask(subject, store=proposals):
+        return store.propose(authority_a(), "workflow", "save_draft", follow_up_payload(subject, "Same Human", f"Hello, {subject}!"))
+
+    assert listed() == [("CUST-A", False)]
+    with ThreadPoolExecutor(2) as pool:
+        by_lead, by_customer = pool.map(ask, (twin, "CUST-A"))
+    assert by_lead.id == by_customer.id and listed() == [("CUST-A", True)]
+    # One nobody decided in time gives its place to a new one, which the index would otherwise refuse.
+    later = DatabaseProposalStore(migrated_database, clock=lambda: datetime.now(timezone.utc) + timedelta(hours=2))
+    fresh = ask(twin, later)
+    assert fresh.id != by_lead.id and later.approve(authority_a(), fresh.id, "test").status == "succeeded"
+    with pytest.raises(ProposalRejected, match="already drafted today"):
+        ask("CUST-A", later)
+    with pytest.raises(DBAPIError, match="uq_proposals_follow_up"):
+        with migrated_database.begin() as connection:
+            connection.execute(text("UPDATE action_proposals SET status = 'pending' WHERE id = :i"), {"i": by_lead.id})
+    with migrated_database.begin() as connection:
+        connection.execute(text("DELETE FROM quotations WHERE quote_key = 'Q-2020-0001'"))
+
     # "Not today" lasts three days.
     viewer = replace(authority_a(), role=MerchantRole.VIEWER)
     with pytest.raises(AuthorizationDenied):

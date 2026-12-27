@@ -13,7 +13,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import Engine, text
+from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.authorization import Permission, TenantAuthority, granted_permissions, require_permission
@@ -105,10 +105,14 @@ def usual_gap(order_days: Iterable[date]) -> int | None:
 
 def rank_actions(leads: list[LeadFacts], quotes: list[QuoteFacts], tickets: list[TicketFacts], *, today: date,
                  quote_day: date, dismissed: dict[str, int] | None = None,
-                 drafted: frozenset[str] = frozenset()) -> NextActionList:
-    """One action per person: the most urgent reason. ``dismissed`` maps a person to the priority
-    they were put off at, so something more urgent still appears."""
+                 drafted: frozenset[str] = frozenset(), people: dict[str, str] | None = None) -> NextActionList:
+    """One action per person: the most urgent reason. ``dismissed`` maps a subject key to the priority
+    it was put off at, so something more urgent still appears. ``people`` maps a lead key to its
+    customer key: a lead and a customer who are the same person share one action, draft and "Not today"."""
     by_key = {lead.key: lead for lead in leads}
+
+    def person(subject: str) -> str:
+        return (people or {}).get(subject, subject)
     found: list[NextAction] = []
 
     def add(rule: Rule, subject: str, name: str, reason: str, **extra) -> None:
@@ -116,7 +120,7 @@ def rank_actions(leads: list[LeadFacts], quotes: list[QuoteFacts], tickets: list
         found.append(NextAction(subject_key=subject, lead_key=lead.key if lead else None, name=name, rule=rule,
                                 priority=RULE_PRIORITY[rule], reason=reason, score=lead.score if lead else None,
                                 interest=lead.interest if lead else "",
-                                drafted_today=subject in drafted, **extra))
+                                drafted_today=person(subject) in drafted, **extra))
 
     for quote in quotes:
         lead = by_key.get(quote.subject)
@@ -160,9 +164,11 @@ def rank_actions(leads: list[LeadFacts], quotes: list[QuoteFacts], tickets: list
     rules = list(RULE_PRIORITY)
     best: dict[str, NextAction] = {}
     for action in sorted(found, key=lambda a: (a.priority, rules.index(a.rule), a.quote_key or a.ticket_key or "")):
-        best.setdefault(action.subject_key, action)
-    put_off = dismissed or {}
-    due = [a for a in best.values() if a.priority < put_off.get(a.subject_key, 9)]
+        best.setdefault(person(action.subject_key), action)
+    put_off: dict[str, int] = {}
+    for subject, priority in (dismissed or {}).items():
+        put_off[person(subject)] = min(priority, put_off.get(person(subject), 9))
+    due = [a for who, a in best.items() if a.priority < put_off.get(who, 9)]
     due.sort(key=lambda a: (a.priority, -(a.score or 0), a.subject_key))
     return NextActionList(actions=due[:MAX_ACTIONS], hidden=max(0, len(due) - MAX_ACTIONS))
 
@@ -212,12 +218,23 @@ _ORDERS = """
     WHERE l.tenant_id = :t AND l.status = 'won' AND o.status IN ('confirmed', 'delivered')
     ORDER BY o.order_date
 """
-# Also used by the proposal store, so one person gets one draft a day whoever asks.
+# Also used by the proposal store, so one person gets one draft a day whoever asks. A person is the
+# customer a lead belongs to, or the lead itself while it has no customer.
 DRAFTED_TODAY = """
-    SELECT payload->>'follow_up_for' AS subject, id, status FROM action_proposals
-    WHERE tenant_id = :t AND action_type = 'save_draft' AND payload->>'follow_up_on' = :day
-      AND (status = 'succeeded' OR (status = 'pending' AND expires_at > :now))
+    SELECT COALESCE(c.customer_key, p.payload->>'follow_up_for') AS person, p.id, p.status
+    FROM action_proposals p
+    LEFT JOIN leads l ON l.tenant_id = p.tenant_id AND l.lead_key = p.payload->>'follow_up_for'
+    LEFT JOIN customers c ON c.tenant_id = l.tenant_id AND c.id = l.customer_id
+    WHERE p.tenant_id = :t AND p.action_type = 'save_draft' AND p.payload->>'follow_up_on' = :day
+      AND (p.status = 'succeeded' OR (p.status = 'pending' AND p.expires_at > :now))
 """
+
+
+def follow_up_person(connection: Connection, tenant: UUID, subject_key: str) -> str:
+    return connection.execute(text("""
+        SELECT c.customer_key FROM leads l JOIN customers c ON c.tenant_id = l.tenant_id AND c.id = l.customer_id
+        WHERE l.tenant_id = :t AND l.lead_key = :k
+    """), {"t": tenant, "k": subject_key}).scalar_one_or_none() or subject_key
 
 
 @dataclass
@@ -251,7 +268,8 @@ class DatabaseNextActions:
                         f"{r['total_minor'] / 100:,.2f}".removesuffix(".00")) for r in quotes],
             [TicketFacts(r["ticket_key"], r["subject"], r["name"], r["reason"], r["waiting"]) for r in tickets],
             today=today, quote_day=quote_day, dismissed={r["subject_key"]: r["priority"] for r in dismissed},
-            drafted=frozenset(r["subject"] for r in drafted))
+            drafted=frozenset(r["person"] for r in drafted),
+            people={x.lead_key: x.customer_key for x in leads if x.customer_key})
 
     def find(self, authority: TenantAuthority, subject_key: str, today: date) -> NextAction | None:
         return next((a for a in self.list(authority, today).actions if a.subject_key == subject_key), None)
