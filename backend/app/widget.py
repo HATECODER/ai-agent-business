@@ -318,9 +318,11 @@ def search_words(query: object) -> list[str]:
 
 def _catalog_search(ctx: ChatContext, args: dict) -> ToolResult:
     rows = ctx.chat.catalog(ctx.session, search_words(args.get("query")))
-    note = ""
     if not rows:
-        rows, note = ctx.chat.catalog(ctx.session, []), "No exact match. These are other products in the shop."
+        # Names only: with a price here, another product's price would pass the number check.
+        names = dict.fromkeys(row["product"] for row in ctx.chat.catalog(ctx.session, []))
+        return ToolResult({"products": [], "note": "The shop's catalog has nothing by that name. To price one of "
+                           "other_products, search for it by name.", "other_products": list(names)}, "0 catalog rows")
     try:
         quantity = min(100, max(1, int(args.get("quantity") or 1)))
     except (TypeError, ValueError):
@@ -333,7 +335,7 @@ def _catalog_search(ctx: ChatContext, args: dict) -> ToolResult:
         if quantity > 1 and price is not None:
             item |= {"quantity": quantity, "total_bdt": price * quantity // 100}
         products.append(item)
-    return ToolResult({"products": products, "note": note}, f"{len(products)} catalog rows")
+    return ToolResult({"products": products}, f"{len(products)} catalog rows")
 
 
 def _business_info(ctx: ChatContext, _args: dict) -> ToolResult:

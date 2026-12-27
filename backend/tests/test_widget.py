@@ -165,10 +165,17 @@ def test_no_model_or_a_failed_run_gives_the_safe_sentence():
     assert ask("এটার দাম কত?", ModelReply(content="English only"))[0].reply == _FALLBACK[1]
 
 
-def test_catalog_never_reveals_a_count_and_offers_other_products():
+def test_catalog_never_reveals_a_count_and_offers_other_products_without_a_price():
     context = ChatContext(FakeChat(), "s", SHOP, TODAY)
-    data = CHAT_TOOLS["widget_catalog_search"].handler(context, {"query": "red saree"}).data
-    assert data["note"] and set(data["products"][0]) == {"product", "variant", "in_stock", "price_bdt"}
+    find = CHAT_TOOLS["widget_catalog_search"].handler
+    assert set(find(context, {"query": "black"}).data["products"][0]) == {"product", "variant", "in_stock", "price_bdt"}
+    data = find(context, {"query": "red saree"}).data
+    assert data["products"] == [] and data["other_products"] == ["Black T-Shirt"] and "850" not in str(data)
+
+
+def test_another_products_price_is_not_accepted_for_one_the_shop_does_not_have():
+    reply, chat, _ = ask("Red jamdani price?", search(query="red jamdani"), ModelReply(content="Red jamdani is 850 taka."))
+    assert reply.reply == _FALLBACK[0] and "850" not in str(chat.stored)
 
 
 def test_lead_capture_validates_what_the_model_passes():
