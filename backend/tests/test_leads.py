@@ -1,13 +1,17 @@
 """Lead scoring rules, input checks, CSV import and the HTTP contract."""
 
+from dataclasses import replace
 from datetime import date
+import json
 
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
 
 from backend.app.actions import ProposalRejected, validate_payload
-from backend.app.agents.tools import AgentServices
+from backend.app.agents.registry import AGENTS_BY_ID
+from backend.app.agents.tools import TOOLS, AgentServices
+from backend.app.ai.runtime import _run_tool, _Trace, build_context
 from backend.app.api_auth import AuthServices
 from backend.app.authorization import MerchantRole
 from backend.app.leads import (
@@ -24,6 +28,7 @@ from backend.app.leads import (
 from backend.app.main import create_app
 from backend.app.timeline import _parse_cursor
 from backend.tests.test_protected_api import FakeVerifier, MutableResolver, headers
+from scripts.agent_live_smoke import AUTHORITY, REF, fixture_services
 
 QUIET = LeadSignals(days_since_created=8)  # triggers no rule
 
@@ -129,6 +134,19 @@ class FakeLeads:
 def client(role, store):
     return TestClient(create_app(AuthServices(FakeVerifier(), MutableResolver(role)),
                                  agent_services=AgentServices(leads=store, proposals=object())))
+
+
+def test_a_viewer_can_ask_the_lead_agent_but_not_request_a_change():
+    proposals = []
+    arguments = {"lead_key": "LD-A0000001", "status": "contacted"}
+    for role, expected in ((MerchantRole.VIEWER, 0), (MerchantRole.GROWTH, 1)):
+        context = build_context(replace(AUTHORITY, role=role), "lead_manager", REF, fixture_services(proposals))
+        run = lambda name, args: json.loads(  # noqa: E731
+            _run_tool(name, args, AGENTS_BY_ID["lead_manager"], context, _Trace(), TOOLS))
+        assert run("lead_detail", {"lead_key": "LD-A0000001"})["found"]
+        assert ("error" in run("propose_lead_update", arguments)) is (expected == 0)
+        assert len(context.proposals) == expected
+    assert [p.action_type for p in proposals] == ["update_lead"]
 
 
 def test_unknown_lead_and_bad_filter():

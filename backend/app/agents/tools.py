@@ -452,6 +452,7 @@ def _propose_follow_up(ctx: ToolContext, args: dict) -> ToolResult:
 
 
 def _propose_lead_update(ctx: ToolContext, args: dict) -> ToolResult:
+    require_permission(ctx.authority, Permission.LEADS_LOG)  # leads.read opens the agent, but only to look
     key = str(args.get("lead_key", "")).strip()[:40]
     found = ctx.need("leads").detail(ctx.authority, key, ctx.reference_date)
     if found is None:
