@@ -41,6 +41,7 @@ class FakeChat:
 
     def __init__(self, status="ok"):
         self.status, self.stored, self.handoffs, self.leads = status, [], [], []
+        self.taken_over = False
 
     def config(self, key):
         return WidgetConfig(shop_name="Nupur Fashion", greeting_en="Hi", greeting_bn="", allowed_origins=[ORIGIN],
@@ -54,8 +55,12 @@ class FakeChat:
             self.stored.append(("customer", message))
         return {"status": self.status, "history": [], "shop": SHOP, "position": len(self.stored)}
 
-    def reply(self, _session, message):
+    def reply(self, _session, message, handoff=None):
+        if self.taken_over:
+            return None
         self.stored.append(("agent", message))
+        if handoff:
+            self.handoffs.append(handoff)
         return len(self.stored)
 
     def messages(self, session, after):
@@ -73,9 +78,6 @@ class FakeChat:
         self.leads.append(lead)
         return "saved"
 
-    def handoff(self, _session, reason):
-        self.handoffs.append(reason)
-        return "requested"
 
 
 def search(**args):
@@ -201,6 +203,19 @@ def test_a_handoff_tells_the_chat_page_to_wait():
     call = ModelReply(tool_calls=(ToolCall("1", "request_handoff", {"reason": "custom_order"}),))
     reply, chat, _ = ask("Can you make one with my logo?", call, ModelReply("A person will reply to you here."))
     assert reply.waiting is True and chat.handoffs == ["custom_order"]
+
+
+@pytest.mark.parametrize("session,status", [(session_hash(TOKEN), "waiting"), ("ended", "expired")])
+def test_a_reply_that_arrives_after_a_person_took_over_is_dropped(session, status):
+    chat = FakeChat()
+
+    def takeover_while_writing():
+        chat.taken_over = True
+        return ScriptedModel(ModelReply(content="Hello! What are you looking for?"))
+
+    reply = answer_visitor(chat, session, "hello there", TODAY, takeover_while_writing)
+    assert (reply.status, reply.waiting) == (status, status == "waiting")
+    assert chat.stored == [("customer", "hello there")] and "looking for" not in reply.reply
 
 
 # ── settings ─────────────────────────────────────────────────────────────────────

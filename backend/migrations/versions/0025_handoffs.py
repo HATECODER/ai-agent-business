@@ -1,7 +1,8 @@
 """Handoff tickets: a person takes over a website chat, and the AI stays silent until they finish.
 
 The silence is decided here, not by the model: while a ticket is open,
-``bizpilot_widget_receive`` stores the visitor's message and answers 'waiting'.
+``bizpilot_widget_receive`` stores the visitor's message and answers 'waiting', and
+``bizpilot_widget_reply`` refuses a reply that a model was still writing.
 """
 
 import importlib.util
@@ -84,6 +85,32 @@ BEGIN
      WHERE t.id = chat.tenant_id;
     RETURN jsonb_build_object('status', 'ok', 'history', history, 'shop', shop,
                               'position', chat.last_position + 1);
+END;
+$$
+"""
+
+# The session row is locked first, as bizpilot_widget_handoff and a member's reply do, so a ticket
+# opened while the model was writing is always seen here.
+_REPLY = """
+CREATE OR REPLACE FUNCTION bizpilot_widget_reply(session_hash text, message text) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    chat record;
+BEGIN
+    SELECT s.id, s.tenant_id, s.last_position + 1 AS position INTO chat FROM public.widget_sessions AS s
+     WHERE s.session_token_hash = session_hash AND s.expires_at > CURRENT_TIMESTAMP FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    IF EXISTS (SELECT 1 FROM public.handoff_tickets AS h WHERE h.tenant_id = chat.tenant_id
+                AND h.session_id = chat.id AND h.status <> 'resolved') THEN
+        RETURN NULL;
+    END IF;
+    UPDATE public.widget_sessions SET last_position = chat.position WHERE id = chat.id;
+    INSERT INTO public.widget_messages (tenant_id, session_id, position, role, body)
+    VALUES (chat.tenant_id, chat.id, chat.position, 'agent', message);
+    RETURN chat.position;
 END;
 $$
 """
@@ -190,7 +217,7 @@ def upgrade() -> None:
     _policy("widget_messages", "insert", "AND role = 'owner' AND membership_id = "
             "NULLIF(current_setting('app.membership_id', true), '')::uuid")
     op.execute("GRANT INSERT ON widget_messages TO bizpilot_runtime")
-    for body in (_RECEIVE, _MESSAGES, _HANDOFF):
+    for body in (_RECEIVE, _REPLY, _MESSAGES, _HANDOFF):
         op.execute(body)
 
 
@@ -201,7 +228,8 @@ def downgrade() -> None:
     before = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(before)
     for signature, body in before.FUNCTIONS:
-        if signature.split("(")[0] in ("bizpilot_widget_receive", "bizpilot_widget_messages", "bizpilot_widget_handoff"):
+        if signature.split("(")[0] in ("bizpilot_widget_receive", "bizpilot_widget_reply", "bizpilot_widget_messages",
+                                       "bizpilot_widget_handoff"):
             op.execute(body.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1))
     op.execute("REVOKE INSERT ON widget_messages FROM bizpilot_runtime")
     op.execute("DROP POLICY widget_messages_runtime_insert ON widget_messages")

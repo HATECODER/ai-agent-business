@@ -195,15 +195,23 @@ class DatabaseWidgetChat:
     engine: Engine
 
     def _call(self, function: str, **values: Any) -> Any:
-        # The function name is always a literal from this class; every value is bound.
-        arguments = ", ".join(f"CAST(:{name} AS text[])" if isinstance(value, list) else f":{name}"
-                              for name, value in values.items())
+        return self._together((function, values))[0]
+
+    def _together(self, *calls: tuple[str, dict[str, Any]]) -> list[Any]:
+        """Run the calls in one transaction: all of them count, or none does."""
+        results = []
         try:
             with self.engine.begin() as connection:
                 connection.execute(text("SET LOCAL ROLE bizpilot_authenticator"))
-                return connection.execute(text(f"SELECT {function}({arguments})"), values).scalar_one_or_none()  # nosec B608
+                for function, values in calls:
+                    # The function name is always a literal from this class; every value is bound.
+                    arguments = ", ".join(f"CAST(:{name} AS text[])" if isinstance(value, list) else f":{name}"
+                                          for name, value in values.items())
+                    results.append(connection.execute(
+                        text(f"SELECT {function}({arguments})"), values).scalar_one_or_none())  # nosec B608
         except SQLAlchemyError as error:
             raise WidgetUnavailable("The chat is unavailable.") from error
+        return results
 
     def config(self, public_key: str) -> WidgetConfig | None:
         data = self._call("bizpilot_widget_config", key=public_key)
@@ -218,8 +226,13 @@ class DatabaseWidgetChat:
     def receive(self, session: str, message: str) -> dict[str, Any]:
         return self._call("bizpilot_widget_receive", hash=session, message=message, cap=SESSION_MESSAGE_CAP)
 
-    def reply(self, session: str, message: str) -> int | None:
-        return self._call("bizpilot_widget_reply", hash=session, message=message[:MAX_MESSAGE_CHARS])
+    def reply(self, session: str, message: str, handoff: HandoffReason | None = None) -> int | None:
+        """Store the agent's reply, then ask for a person when ``handoff`` is given. None: it was not
+        stored, because the chat has ended or a person has it."""
+        calls = [("bizpilot_widget_reply", {"hash": session, "message": message[:MAX_MESSAGE_CHARS]})]
+        if handoff:
+            calls.append(("bizpilot_widget_handoff", {"hash": session, "reason": handoff}))
+        return self._together(*calls)[0]
 
     def messages(self, session: str, after: int) -> MessageList | None:
         data = self._call("bizpilot_widget_messages", hash=session, after=after)
@@ -232,8 +245,6 @@ class DatabaseWidgetChat:
         return self._call("bizpilot_widget_capture_lead", hash=session, name=lead.name, phone=lead.phone,
                           interest=lead.interest)
 
-    def handoff(self, session: str, reason: str) -> str:
-        return self._call("bizpilot_widget_handoff", hash=session, reason=reason)
 
 
 # --- Turnstile ---------------------------------------------------------------------
@@ -297,7 +308,7 @@ class ChatContext:
     proposals: list = field(default_factory=list)
     tool_outputs: list[str] = field(default_factory=list)
     captured: bool = False
-    handed_off: bool = False
+    handoff: HandoffReason | None = None  # opened together with the reply
 
 
 def search_words(query: object) -> list[str]:
@@ -344,8 +355,7 @@ def _request_handoff(ctx: ChatContext, args: dict) -> ToolResult:
     reason = args.get("reason")
     if reason not in ("complaint", "custom_order", "human_requested", "discount"):
         reason = "human_requested"
-    ctx.chat.handoff(ctx.session, reason)
-    ctx.handed_off = True
+    ctx.handoff = reason
     return ToolResult({"requested": True, "say": "A person from the shop will reply."}, "Handoff")
 
 
@@ -430,7 +440,7 @@ def policy_reply(message: str) -> tuple[HandoffReason | None, str] | None:
 
 
 class ChatReply(BaseModel):
-    # waiting: a person has this chat, so no model was called.
+    # waiting: a person has this chat, so the AI said nothing.
     # closed: a limit was reached or the shop switched the chat off. expired: start again.
     status: Literal["answered", "waiting", "closed", "expired"]
     reply: str
@@ -452,14 +462,16 @@ def answer_visitor(chat: DatabaseWidgetChat, session: str, message: str, today: 
     decided = policy_reply(message)
     if decided:
         reason, answer = decided
-        waiting = reason is not None
-        if reason:
-            chat.handoff(session, reason)
     else:
         context = ChatContext(chat, session, received["shop"], today)
         answer = _model_answer(context, received["history"], message, get_model()) or localized(language, *_FALLBACK)
-        waiting = context.handed_off
-    return ChatReply(status="answered", reply=answer, position=chat.reply(session, answer), waiting=waiting)
+        reason = context.handoff
+    position = chat.reply(session, answer, reason)
+    if position is None:  # while the reply was being written, a person took the chat or it ended
+        if chat.messages(session, received["position"]) is None:
+            return ChatReply(status="expired", reply="")
+        return ChatReply(status="waiting", reply=localized(language, *_WAITING), position=received["position"], waiting=True)
+    return ChatReply(status="answered", reply=answer, position=position, waiting=reason is not None)
 
 
 def _model_answer(context: ChatContext, history: list[dict], message: str, model: ChatModel | None) -> str | None:

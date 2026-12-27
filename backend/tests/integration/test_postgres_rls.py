@@ -1959,7 +1959,7 @@ def test_chat_widget_is_capped_idempotent_and_tenant_isolated(migrated_database,
     assert [(x.name, x.phone) for x in widget_leads(authority_a())] == [("Web Visitor", "01912345678")]
     assert chat.capture_lead(a2, LeadInput(name="Same Person", phone="01912345678", source="widget")) == "saved"
     assert len(widget_leads(authority_a())) == 1 and widget_leads(authority_b()) == []
-    assert chat.handoff(a, "discount") == chat.handoff(a, "discount") == "requested"
+    assert chat.reply(a, "A person will reply.", "discount") and chat.reply(a, "x", "discount") is None
     timeline = leads.detail(authority_a(), widget_leads(authority_a())[0].lead_key, today).timeline.events
     assert sum("Asked for a person" in e.summary for e in timeline) == 1
 
@@ -2003,8 +2003,10 @@ def test_a_handoff_silences_the_ai_until_a_person_resolves_it(migrated_database,
     # A lead of the visitor's own, so the inbox can show who it is.
     assert chat.capture_lead(a, LeadInput(name="Chat Visitor", phone="01655555501", source="widget")) == "saved"
     assert chat.receive(a, "any discount?")["status"] == "ok"
-    # Asking twice opens one ticket.
-    assert chat.handoff(a, "discount") == chat.handoff(a, "complaint") == "requested"
+    # The answer that hands over is stored with its ticket. A second one, still being written by the
+    # model at that moment, is not stored and opens no second ticket.
+    assert chat.reply(a, "A person will reply.", "discount") == 2
+    assert chat.reply(a, "It costs 850 taka", "complaint") is None and chat.reply(a, "Hello") is None
     ticket, = [t for t in inbox.view(authority_a()).tickets if t.ticket_key not in before]
     assert (ticket.reason, ticket.status, ticket.needs_reply, ticket.customer_name) == ("discount", "open", True, "Chat Visitor")
     key = ticket.ticket_key
@@ -2026,13 +2028,14 @@ def test_a_handoff_silences_the_ai_until_a_person_resolves_it(migrated_database,
 
     inbox.reply(authority_a(), key, "Yes, how can I help?")
     detail = inbox.detail(authority_a(), key, today)
-    assert [m.role for m in detail.messages] == ["customer", "customer", "owner"]
+    assert [m.role for m in detail.messages] == ["customer", "agent", "customer", "owner"]
+    assert chat.reply(a, "Too late") is None
     assert (detail.ticket.status, detail.ticket.assigned_to_you, detail.ticket.needs_reply) == ("assigned", True, False)
     assert detail.ticket.first_reply_at is not None and inbox.view(authority_a()).median_first_reply_minutes == 0
     assert {"Asked for a person in the website chat: discount", f"Replied in the website chat ({key})"} <= {
         e.summary for e in detail.timeline.events}
     assert DatabaseLeadStore(migrated_database).detail(authority_a(), detail.lead.lead_key, today).lead.last_contact_on is not None
-    assert [m.role for m in chat.messages(a, 2).messages] == ["owner"]
+    assert [m.role for m in chat.messages(a, 3).messages] == ["owner"]
     assert chat.receive(a, "thanks")["status"] == "waiting"
     assert inbox.detail(authority_a(), key, today).ticket.needs_reply is True
 
@@ -2042,8 +2045,9 @@ def test_a_handoff_silences_the_ai_until_a_person_resolves_it(migrated_database,
     with pytest.raises(InboxRejected, match="already resolved"):
         inbox.reply(authority_a(), key, "late")
     back = chat.receive(a, "price koto?")
-    assert back["status"] == "ok" and [h["role"] for h in back["history"]] == ["customer", "customer", "owner", "customer"]
-    assert chat.handoff(a, "human_requested") == "requested"
+    assert back["status"] == "ok" and [h["role"] for h in back["history"]] == [
+        "customer", "agent", "customer", "owner", "customer"]
+    assert chat.reply(a, "Of course.", "human_requested")
     assert len({t.ticket_key for t in inbox.view(authority_a()).tickets} - before) == 2
 
     # An ended chat takes no reply; members cannot open tickets, read token hashes or speak as someone else.
@@ -2052,7 +2056,7 @@ def test_a_handoff_silences_the_ai_until_a_person_resolves_it(migrated_database,
         connection.execute(text("UPDATE widget_sessions SET expires_at = CURRENT_TIMESTAMP WHERE session_token_hash = :h"), {"h": a})
     with pytest.raises(InboxRejected, match="has ended"):
         inbox.reply(authority_a(), newest, "hello?")
-    assert chat.handoff(b, "complaint") == "requested"
+    assert chat.receive(b, "bad service")["status"] == "ok" and chat.reply(b, "Sorry.", "complaint")
     forge = ("INSERT INTO widget_messages (tenant_id, session_id, position, role, body, membership_id) "
              "SELECT tenant_id, id, 99, {role}, 'forged', {member} FROM widget_sessions LIMIT 1")
     member = "NULLIF(current_setting('app.membership_id', true), '')::uuid"
