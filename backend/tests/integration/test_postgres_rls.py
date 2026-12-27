@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import os
 from pathlib import Path
@@ -2176,6 +2177,32 @@ def test_quotations_price_accept_and_convert_once(migrated_database, monkeypatch
         store.pending_payload(staff, asked.id)
     assert store.pending_payload(authority_a(), asked.id) == payload
 
+    # A discount swaps the waiting quotation for a new one in a single step. Whoever comes second, with
+    # an approval or another discount, finds nothing waiting, so one request makes one quotation.
+    def swap(who, proposal_id, wanted):
+        return proposals.replace(who, proposal_id, wanted, Permission.QUOTES_APPROVE, "test")
+
+    noted = proposals.propose(staff, "quotation", "draft_quotation", {**payload, "note": "Swap me"})
+    with pytest.raises(AuthorizationDenied):
+        swap(staff, noted.id, with_discount(noted.payload, 100))
+    with pytest.raises(ProposalRejected, match="not found"):
+        swap(authority_b(), noted.id, with_discount(noted.payload, 100))
+    assert swap(authority_a(), noted.id, noted.payload).id == noted.id  # nothing changed, nothing replaced
+    with ThreadPoolExecutor(2) as pool:
+        raced = [pool.submit(swap, authority_a(), noted.id, with_discount(noted.payload, 100)),
+                 pool.submit(proposals.approve, authority_a(), noted.id, "test")]
+        failed = [r.exception() for r in raced if r.exception()]
+    assert len(failed) == 1 and isinstance(failed[0], ProposalRejected)
+    with pytest.raises(ProposalRejected, match="no longer waiting"):
+        swap(authority_a(), noted.id, with_discount(noted.payload, 200))
+    waiting = [p for p in proposals.list_pending(authority_a()) if p.payload.get("note") == "Swap me"]
+    made = store.list(authority_a())
+    assert len(waiting) + len(made) == 1
+    for left in waiting:
+        proposals.reject(authority_a(), left.id, "test")
+    with migrated_database.begin() as connection:  # the numbers below start from the first quotation
+        connection.execute(text("DELETE FROM quotations"))
+
     def reprice(minor):
         with migrated_database.begin() as connection:
             connection.execute(text("UPDATE product_variants SET base_price_minor = :p WHERE tenant_id = :t AND sku = :s"),
@@ -2205,6 +2232,15 @@ def test_quotations_price_accept_and_convert_once(migrated_database, monkeypatch
     assert link.url.startswith("https://app.example/q/")
     assert "quote_sent" in {r.rule for r in leads.detail(authority_a(), lead, today).lead.reasons if r.applied}
     token = link.url.rsplit("/", 1)[1]
+    # Sharing again stops the earlier link, for reading and for accepting. A member cannot bring it back
+    # with a later expiry, and the other shop cannot revoke ours.
+    wrong_person, token = token, store.share(authority_a(), key, "test").url.rsplit("/", 1)[1]
+    assert read(wrong_person) is None and accept(wrong_person) == "not_found"
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(migrated_database, authority_a()) as connection:
+            connection.execute(text("UPDATE quotation_links SET expires_at = now()"))
+    with tenant_transaction(migrated_database, authority_b()) as connection:
+        assert connection.execute(text("UPDATE quotation_links SET revoked_at = now()")).rowcount == 0
     page = read(token)
     assert page.quote_key == key and "Quote Buyer" not in page.model_dump_json() and "5678" not in page.model_dump_json()
     assert read("A" * 22) is None and accept("A" * 22) == accept("not-a-token") == "not_found"

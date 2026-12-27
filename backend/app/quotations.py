@@ -451,7 +451,8 @@ class DatabaseQuotationStore:
         return {"quote_key": quote_key, "customer_name": quote.customer_name, "total_minor": quote.total_minor}
 
     def share(self, authority: TenantAuthority, quote_key: str, correlation_id: str) -> ShareLink:
-        """A fresh customer link. The quotation now counts as sent; the owner does the sending."""
+        """A fresh customer link; earlier ones stop working, so a link sent to the wrong person can be
+        replaced. The quotation now counts as sent; the owner does the sending."""
         def work(connection, tenant):
             quote = self._locked(connection, tenant, quote_key)
             status = display_status(quote["status"], quote["valid_until"], shop_today())
@@ -460,6 +461,9 @@ class DatabaseQuotationStore:
             url = expires = None
             if public_app_url():
                 token, expires = new_token(), datetime.now(timezone.utc) + LINK_TTL
+                connection.execute(text("UPDATE quotation_links SET revoked_at = CURRENT_TIMESTAMP "
+                                        "WHERE tenant_id = :t AND quotation_id = :q AND revoked_at IS NULL"),
+                                   {"t": tenant, "q": quote["id"]})
                 connection.execute(text("""
                     INSERT INTO quotation_links (id, tenant_id, quotation_id, token_hash, created_by_membership_id,
                         expires_at) VALUES (:id, :t, :q, :h, :m, :e)

@@ -48,7 +48,7 @@ AS $$
     JOIN public.quotations AS quote ON quote.tenant_id = link.tenant_id AND quote.id = link.quotation_id
     JOIN public.tenants AS tenant ON tenant.id = link.tenant_id AND tenant.status = 'active'
     LEFT JOIN public.business_profiles AS profile ON profile.tenant_id = link.tenant_id
-    WHERE link.token_hash = link_hash AND link.expires_at > CURRENT_TIMESTAMP
+    WHERE link.token_hash = link_hash AND link.revoked_at IS NULL AND link.expires_at > CURRENT_TIMESTAMP
       AND quote.status <> 'cancelled'
 $$
 """
@@ -64,7 +64,7 @@ BEGIN
       FROM public.quotation_links AS l
       JOIN public.quotations AS q ON q.tenant_id = l.tenant_id AND q.id = l.quotation_id
       JOIN public.tenants AS t ON t.id = l.tenant_id AND t.status = 'active'
-     WHERE l.token_hash = link_hash AND l.expires_at > CURRENT_TIMESTAMP
+     WHERE l.token_hash = link_hash AND l.revoked_at IS NULL AND l.expires_at > CURRENT_TIMESTAMP
        FOR UPDATE OF q;
     IF NOT FOUND OR quote.status = 'cancelled' THEN
         RETURN 'not_found';
@@ -181,6 +181,7 @@ def upgrade() -> None:
         sa.Column("created_by_membership_id", sa.Uuid(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=now),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("revoked_at", sa.DateTime(timezone=True)),
         sa.ForeignKeyConstraint(["tenant_id", "quotation_id"], ["quotations.tenant_id", "quotations.id"],
                                 ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["tenant_id", "created_by_membership_id"],
@@ -188,6 +189,9 @@ def upgrade() -> None:
         sa.UniqueConstraint("token_hash", name="uq_quotation_links_token_hash"),
         sa.CheckConstraint("token_hash ~ '^[0-9a-f]{64}$'", name="ck_quotation_links_hash"),
     )
+    # Sharing again revokes the earlier link, so one quotation has at most one that works.
+    op.create_index("uq_quotation_links_live", "quotation_links", ["tenant_id", "quotation_id"], unique=True,
+                    postgresql_where=sa.text("revoked_at IS NULL"))
     for table in _TABLES:
         op.execute(f'ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY')
         op.execute(f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY')
@@ -200,6 +204,8 @@ def upgrade() -> None:
     _policy("quotations", "update")
     op.execute("GRANT UPDATE (status, customer_id, order_id, sent_at, record_version, updated_at) "
                "ON quotations TO bizpilot_runtime")
+    _policy("quotation_links", "update")
+    op.execute("GRANT UPDATE (revoked_at) ON quotation_links TO bizpilot_runtime")
     # An approved conversion adds an order, its lines and, for a new buyer, a customer.
     for table in ("customers", "orders", "order_items"):
         _policy(table, "insert")

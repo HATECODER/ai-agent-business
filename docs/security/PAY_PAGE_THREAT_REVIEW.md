@@ -46,7 +46,8 @@ The customer's quotation page reuses these controls: a 128-bit token stored only
 
 - The page shows the shop, products and prices, never the customer's name or phone.
 - Anyone holding the link can accept, so Accept only marks the quotation. An owner or admin still approves the order.
-- Accepting twice changes nothing. Expired and cancelled quotations cannot be accepted, and cancelling stops every link at once.
+- Accepting twice changes nothing. Expired and cancelled quotations cannot be accepted, and cancelling stops the link at once.
+- A quotation has at most one working link. Sharing again revokes the earlier one, so a link sent to the wrong number can be replaced without cancelling the quotation.
 - Tests: `backend/tests/test_quotations.py` and `test_postgres_rls.py::test_quotations_price_accept_and_convert_once`.
 
 ## Honest limits

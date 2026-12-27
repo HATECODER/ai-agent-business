@@ -197,6 +197,8 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     assert ("GRANT UPDATE (status, customer_id, order_id, sent_at, record_version, updated_at) "
             "ON quotations TO bizpilot_runtime") in sql
     assert "CREATE POLICY quotation_items_runtime_update" not in sql
+    assert re.findall(r"GRANT ([^;]*) ON quotation_links TO bizpilot_runtime", sql) == [
+        "SELECT, INSERT", "UPDATE (revoked_at)"]
     for signature in ("bizpilot_public_quotation(text)", "bizpilot_accept_quotation(text)"):
         assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in sql
     for function in ("bizpilot_public_invoice(text)", "bizpilot_submit_payment_claim(text, text, text, text)"):

@@ -59,14 +59,14 @@ export function QuotationSheet({ workspaceName, roleLabel, state, quote, canAppr
     <PageHeader icon={FileCheck2} eyebrow={quote?.quote_key ?? "Quotation"} title={quote?.customer_name ?? "Quotation"} back={{ href: "/quotations", label: "Quotations" }}
       actions={quote && <>
         <a className="secondary-button" href={`/api/bff/quotations/${quote.quote_key}/pdf`}><FileDown size={16} aria-hidden="true" />PDF</a>
-        {canApprove && open && <button type="button" className="secondary-button" disabled={busy} onClick={() => act("share")}><Share2 size={16} aria-hidden="true" />Share with customer</button>}
+        {canApprove && open && <button type="button" className="secondary-button" disabled={busy} onClick={() => act("share")}><Share2 size={16} aria-hidden="true" />{quote.sent_at ? "Share a new link" : "Share with customer"}</button>}
         {canApprove && (quote.status === "sent" || quote.status === "accepted") && !order && <button type="button" className="primary-button" disabled={busy} onClick={() => act("convert")}><ShoppingBag size={16} aria-hidden="true" />Make it an order</button>}
       </>} />
     <StateNotice state={state} subject="this quotation" title="Quotation" denied="Your role cannot see quotations." />
     {error && <p className="notice error" role="alert">{error}</p>}
     {link && <section className="panel pay-link-panel" aria-live="polite">
       <strong>{link.url ? `Ready to share (link works until ${link.expires_at?.slice(0, 10)})` : "Ready to share"}</strong>
-      <p>{link.url ? "The customer sees the prices and can accept them on the page." : "Customer pages are not set up, so there is no link in the message. Attach the PDF yourself."} BizPilot does not send it: you do.</p>
+      <p>{link.url ? "The customer sees the prices and can accept them on the page. A link shared earlier no longer works." : "Customer pages are not set up, so there is no link in the message. Attach the PDF yourself."} BizPilot does not send it: you do.</p>
       <pre className="proposal-body">{link.message}</pre>
       <div className="proposal-actions">
         <a className="primary-button" href={link.whatsapp_url} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} aria-hidden="true" />Open in WhatsApp</a>
