@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from backend.app.actions import ActionUnavailable, Proposal, ProposalRejected, ProposalStore
 from backend.app.api_auth import deny_request, require_tenant_authority
 from backend.app.authorization import AuthorizationDenied, Permission, TenantAuthority
-from backend.app.business_date import business_date
+from backend.app.business_date import shop_today
 from backend.app.import_policy import import_checker_from_environment
 from backend.app.inventory_import import ImportPreviewUnavailable, ImportRejected
 from backend.app.leads import (
@@ -77,7 +77,7 @@ def leads_router(get_store: Callable[[Request], DatabaseLeadStore],
                    source: LeadSource | None = Query(default=None), band: Band | None = Query(default=None),
                    authority: TenantAuthority = Depends(require_tenant_authority)) -> LeadList:
         return _guard(request, lambda: get_store(request).list(
-            authority, business_date(), status=status, source=source, band=band))
+            authority, shop_today(), status=status, source=source, band=band))
 
     @router.post("/api/v1/leads", response_model=LeadCreated, status_code=201)
     def create_lead(lead: LeadInput, request: Request,
@@ -110,7 +110,7 @@ def leads_router(get_store: Callable[[Request], DatabaseLeadStore],
     @router.get("/api/v1/leads/{lead_key}", response_model=LeadDetail)
     def lead_detail(lead_key: str, request: Request, before: str | None = Query(default=None, max_length=200),
                     authority: TenantAuthority = Depends(require_tenant_authority)) -> LeadDetail:
-        found = _guard(request, lambda: get_store(request).detail(authority, lead_key[:40], business_date(), before))
+        found = _guard(request, lambda: get_store(request).detail(authority, lead_key[:40], shop_today(), before))
         if found is None:
             deny_request(request, "lead_not_found", 404, "Lead not found.")
         return found
@@ -127,7 +127,7 @@ def leads_router(get_store: Callable[[Request], DatabaseLeadStore],
                        authority: TenantAuthority = Depends(require_tenant_authority)) -> Proposal:
         """The page asks like an agent does: a proposal that someone with leads.manage approves."""
         def propose() -> Proposal | None:
-            found = get_store(request).detail(authority, lead_key[:40], business_date())
+            found = get_store(request).detail(authority, lead_key[:40], shop_today())
             if found is None:
                 return None
             return get_proposals(request).propose(

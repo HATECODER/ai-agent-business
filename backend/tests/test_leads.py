@@ -1,7 +1,6 @@
 """Lead scoring rules, input checks, CSV import and the HTTP contract."""
 
 from dataclasses import replace
-from datetime import date
 import json
 
 from fastapi.testclient import TestClient
@@ -14,9 +13,11 @@ from backend.app.agents.tools import TOOLS, AgentServices
 from backend.app.ai.runtime import _run_tool, _Trace, build_context
 from backend.app.api_auth import AuthServices
 from backend.app.authorization import MerchantRole
+from backend.app.business_date import shop_today
 from backend.app.leads import (
     LEAD_SCORE_RULES,
     ImportResult,
+    LeadList,
     LeadInput,
     LeadRejected,
     LeadSignals,
@@ -120,10 +121,14 @@ def test_timeline_cursor_must_be_ours():
 
 class FakeLeads:
     def __init__(self):
-        self.imported = []
+        self.imported, self.days = [], []
 
-    def detail(self, _authority, _key, _today, before=None):
-        assert isinstance(_today, date)
+    def list(self, _authority, today, **_filters):
+        self.days.append(today)
+        return LeadList(leads=[], status_counts={}, truncated=False)
+
+    def detail(self, _authority, _key, today, before=None):
+        self.days.append(today)
         return None
 
     def import_rows(self, _authority, rows, _correlation):
@@ -147,6 +152,15 @@ def test_a_viewer_can_ask_the_lead_agent_but_not_request_a_change():
         assert ("error" in run("propose_lead_update", arguments)) is (expected == 0)
         assert len(context.proposals) == expected
     assert [p.action_type for p in proposals] == ["update_lead"]
+
+
+def test_lead_ages_use_the_real_date_even_in_a_demo_workspace(monkeypatch):
+    monkeypatch.setenv("BIZPILOT_BUSINESS_DATE", "demo")
+    store, before = FakeLeads(), shop_today()
+    api = client(MerchantRole.OWNER, store)
+    api.get("/api/v1/leads", headers=headers())
+    api.get("/api/v1/leads/LD-1", headers=headers())
+    assert len(store.days) == 2 and all(before <= day <= shop_today() for day in store.days)
 
 
 def test_unknown_lead_and_bad_filter():

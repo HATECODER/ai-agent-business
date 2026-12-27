@@ -17,7 +17,7 @@ from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.authorization import Permission, TenantAuthority, require_permission
-from backend.app.business_date import BUSINESS_TIMEZONE, business_date
+from backend.app.business_date import business_date, shop_today
 from backend.app.database import tenant_transaction
 from backend.app.leads import _audit, _one_line, add_event
 from backend.app.pay_links import TOKEN_PATTERN, new_token, public_app_url, token_hash
@@ -34,11 +34,6 @@ class QuotationsUnavailable(RuntimeError):
 
 class QuotationRejected(ValueError):
     """A controlled refusal that is safe to show."""
-
-
-def shop_today() -> date:
-    """The real date in Bangladesh: validity is a promise to a customer, even in a demo workspace."""
-    return datetime.now(BUSINESS_TIMEZONE).date()
 
 
 # --- Proposal payloads -------------------------------------------------------------

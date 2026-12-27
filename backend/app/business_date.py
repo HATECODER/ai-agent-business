@@ -23,3 +23,9 @@ def business_date(now: datetime | None = None) -> date:
         return date.fromisoformat(setting)
     except ValueError as error:
         raise RuntimeError("BIZPILOT_BUSINESS_DATE must be demo, today or YYYY-MM-DD.") from error
+
+
+def shop_today() -> date:
+    """The real date in Bangladesh, whatever BIZPILOT_BUSINESS_DATE says. Leads, quotations and
+    follow-ups use it: their times are recorded by the real clock, even in a demo workspace."""
+    return datetime.now(BUSINESS_TIMEZONE).date()

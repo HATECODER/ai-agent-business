@@ -210,7 +210,7 @@ class FixtureNextActions:
     def list(self, _authority, today):
         quote = QuoteFacts("Q-2026-0001", "LD-A0000002", "Fictional Jamal", today - timedelta(days=4),
                            today + timedelta(days=10), "1,800")
-        return rank_actions(self.facts, [quote], [], today=today, quote_day=today)
+        return rank_actions(self.facts, [quote], [], today=today, order_day=today)
 
     def find(self, authority, subject_key, today):
         return next((a for a in self.list(authority, today).actions if a.subject_key == subject_key), None)

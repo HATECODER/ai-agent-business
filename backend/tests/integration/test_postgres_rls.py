@@ -2073,6 +2073,7 @@ def test_a_handoff_silences_the_ai_until_a_person_resolves_it(migrated_database,
 
 def test_follow_ups_are_drafted_once_a_day_and_put_off_for_three(migrated_database):
     from backend.app.actions import DatabaseProposalStore, ProposalRejected
+    from backend.app.business_date import DEMO_REFERENCE_DATE
     from backend.app.leads import DatabaseLeadStore, LeadInput
     from backend.app.next_actions import DatabaseNextActions, follow_up_payload
     from backend.app.quotations import shop_today
@@ -2086,7 +2087,8 @@ def test_follow_ups_are_drafted_once_a_day_and_put_off_for_three(migrated_databa
             connection.execute(text("UPDATE leads SET next_follow_up_on = :d WHERE lead_key = :k"), {"d": day, "k": key})
 
     def mine(authority=None):
-        return actions.find(authority or authority_a(), key, today)
+        # Staging pins the business date to 1 November; a lead's own dates must not depend on it.
+        return actions.find(authority or authority_a(), key, DEMO_REFERENCE_DATE)
 
     assert mine() is None
     plan(today)

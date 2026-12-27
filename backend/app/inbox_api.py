@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from backend.app.api_auth import deny_request, require_tenant_authority
 from backend.app.authorization import AuthorizationDenied, TenantAuthority
-from backend.app.business_date import business_date
+from backend.app.business_date import shop_today
 from backend.app.inbox import TICKET_KEY, DatabaseInbox, InboxRejected, InboxUnavailable, InboxView, TicketDetail
 
 
@@ -48,7 +48,7 @@ def inbox_router(get_inbox: Callable[[Request], DatabaseInbox]) -> APIRouter:
     @router.get("/api/v1/inbox/{ticket_key}", response_model=TicketDetail)
     def detail(request: Request, ticket_key: str = ticket_path,
                authority: TenantAuthority = Depends(require_tenant_authority)) -> TicketDetail:
-        found = _guard(request, lambda inbox: inbox.detail(authority, ticket_key, business_date()))
+        found = _guard(request, lambda inbox: inbox.detail(authority, ticket_key, shop_today()))
         if found is None:
             deny_request(request, "ticket_not_found", 404, "Chat not found.")
         return found

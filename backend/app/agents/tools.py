@@ -28,6 +28,7 @@ from backend.app.authorization import (
     TenantAuthority,
     require_permission,
 )
+from backend.app.business_date import shop_today
 from backend.app.bookings import (
     HOURS_TEXT,
     Appointment,
@@ -392,7 +393,7 @@ def _lead_row(lead: Lead) -> dict[str, Any]:
 
 def _lead_pipeline(ctx: ToolContext, args: dict) -> ToolResult:
     status, band = (str(args.get(name) or "").casefold() or None for name in ("status", "band"))
-    result = ctx.need("leads").list(ctx.authority, ctx.reference_date, status=status, band=band)
+    result = ctx.need("leads").list(ctx.authority, shop_today(), status=status, band=band)
     return ToolResult(
         {"count": len(result.leads), "status_counts": result.status_counts,
          "band_counts": {name: sum(1 for lead in result.leads if lead.band == name)
@@ -404,7 +405,7 @@ def _lead_pipeline(ctx: ToolContext, args: dict) -> ToolResult:
 
 def _lead_detail(ctx: ToolContext, args: dict) -> ToolResult:
     key = str(args.get("lead_key", "")).strip()[:40]
-    found = ctx.need("leads").detail(ctx.authority, key, ctx.reference_date)
+    found = ctx.need("leads").detail(ctx.authority, key, shop_today())
     if found is None:
         return ToolResult({"found": False, "lead_key": key}, f"Lead: {key} not found")
     return ToolResult({"found": True, **_lead_row(found.lead),
@@ -440,7 +441,7 @@ def _propose_follow_up(ctx: ToolContext, args: dict) -> ToolResult:
     action = ctx.need("next_actions").find(ctx.authority, key, ctx.reference_date)
     name = action.name if action else None
     if name is None:
-        lead = ctx.need("leads").detail(ctx.authority, key, ctx.reference_date)
+        lead = ctx.need("leads").detail(ctx.authority, key, shop_today())
         name = lead.lead.name if lead and lead.lead.status in OPEN_STATUSES else None
     if name is None:
         return ToolResult({"error": "Use the key of an open lead or of someone on today's follow-up list."}, failed)
@@ -454,11 +455,11 @@ def _propose_follow_up(ctx: ToolContext, args: dict) -> ToolResult:
 def _propose_lead_update(ctx: ToolContext, args: dict) -> ToolResult:
     require_permission(ctx.authority, Permission.LEADS_LOG)  # leads.read opens the agent, but only to look
     key = str(args.get("lead_key", "")).strip()[:40]
-    found = ctx.need("leads").detail(ctx.authority, key, ctx.reference_date)
+    found = ctx.need("leads").detail(ctx.authority, key, shop_today())
     if found is None:
         return ToolResult({"error": f"Lead {key} was not found.", "fix": _FIELD_HELP["update_lead"]},
                           "Proposal: update_lead rejected")
-    due = _due_date(ctx, {"due_in_days": args.get("follow_up_in_days")})
+    due = _due_date(shop_today(), {"due_in_days": args.get("follow_up_in_days")})
     return _propose(ctx, "update_lead", {
         "lead_key": found.lead.lead_key, "lead_name": found.lead.name,
         "record_version": found.lead.record_version, "status": args.get("status") or None,
@@ -554,21 +555,21 @@ def _propose_task(ctx: ToolContext, args: dict) -> ToolResult:
     }
     if args.get("assignee"):
         payload["assignee"] = str(args["assignee"])[:80]
-    due = _due_date(ctx, args)
+    due = _due_date(ctx.reference_date, args)
     if due is not None:
         payload["due_date"] = due.isoformat()
     return _propose(ctx, "create_task", payload)
 
 
-def _due_date(ctx: ToolContext, args: dict) -> date | None:
-    """Due dates come from the server business date plus a day count, never model math."""
+def _due_date(today: date, args: dict) -> date | None:
+    """Due dates come from the server's date plus a day count, never model math."""
     if args.get("due_in_days") is None:
         return None
     try:
         days = int(args["due_in_days"])
     except (TypeError, ValueError):
         return None
-    return ctx.reference_date + timedelta(days=max(0, min(90, days)))
+    return today + timedelta(days=max(0, min(90, days)))
 
 
 _CHANGES = {"complete", "start", "reassign", "reschedule"}
@@ -797,7 +798,7 @@ def _propose_task_update(ctx: ToolContext, args: dict) -> ToolResult:
     if change == "reassign":
         payload["assignee"] = str(args.get("assignee") or "")[:80]
     if change == "reschedule":
-        due = _due_date(ctx, args)
+        due = _due_date(ctx.reference_date, args)
         payload["due_date"] = due.isoformat() if due else None
     return _propose(ctx, "update_task", payload)
 

@@ -49,7 +49,7 @@ def ticket(minutes, subject="LD-1"):
 
 
 def rules(leads=(), quotes=(), tickets=(), **options):
-    found = rank_actions(list(leads), list(quotes), list(tickets), today=DAY, quote_day=DAY, **options)
+    found = rank_actions(list(leads), list(quotes), list(tickets), today=DAY, order_day=DAY, **options)
     return [(a.subject_key, a.rule) for a in found.actions]
 
 
@@ -89,6 +89,14 @@ def test_a_won_customer_returns_only_after_their_usual_gap():
     assert rules([replace(won, last_contact_on=ago(2))]) == []
 
 
+def test_a_demo_business_date_moves_only_the_order_rule():
+    """On staging orders are dated by the pinned business date and leads by the real clock."""
+    buyer = lead(status="won", order_days=(ago(60), ago(50)), last_contact_on=ago(30))
+    for order_day, expected in ((ago(50), []), (ago(41), []), (ago(39), ["reorder_due"])):
+        found = rank_actions([buyer, lead("LD-2", score=80, last_contact_on=ago(6))], [], [], today=DAY, order_day=order_day)
+        assert [a.rule for a in found.actions] == ["hot_lead_idle", *expected]
+
+
 @pytest.mark.parametrize("status", ["won", "lost"])
 def test_closed_leads_are_left_out(status):
     closed = lead(status=status, score=90, follow_up_on=ago(1), last_contact_on=ago(9))
@@ -98,7 +106,7 @@ def test_closed_leads_are_left_out(status):
 def test_one_action_per_person_most_urgent_first():
     people = [lead(f"LD-{n}", score=60 + n, last_contact_on=ago(9)) for n in range(1, 13)]
     found = rank_actions(people, [quote(sent=5, left=1, subject="LD-3")], [ticket(300, "LD-3"), ticket(300, "HT-1")],
-                         today=DAY, quote_day=DAY)
+                         today=DAY, order_day=DAY)
     assert [a.subject_key for a in found.actions[:4]] == ["LD-3", "HT-1", "LD-12", "LD-11"]
     assert len(found.actions) == MAX_ACTIONS and found.hidden == 3
     assert found.actions[0].rule == "open_handoff" and found.actions[1].lead_key is None
@@ -108,7 +116,7 @@ def test_a_lead_and_its_customer_are_one_person():
     both = {"leads": [lead(follow_up_on=DAY)], "quotes": [quote(sent=4, subject="CUST-1")], "people": {"LD-1": "CUST-1"}}
     assert rules(**both) == [("CUST-1", "quote_unanswered")]
     assert rules(**both, dismissed={"LD-1": 1}) == rules(**both, dismissed={"CUST-1": 1, "LD-1": 2}) == []
-    found = rank_actions(both["leads"], [], [], today=DAY, quote_day=DAY, people=both["people"], drafted=frozenset({"CUST-1"}))
+    found = rank_actions(both["leads"], [], [], today=DAY, order_day=DAY, people=both["people"], drafted=frozenset({"CUST-1"}))
     assert [a.drafted_today for a in found.actions] == [True]
 
 
@@ -153,7 +161,7 @@ def test_a_draft_may_only_use_numbers_a_tool_returned():
 
 def test_the_daily_rule_drafts_once_per_person_and_leaves_chats_to_the_inbox():
     actions = rank_actions([lead(follow_up_on=DAY), lead("LD-2", follow_up_on=DAY)], [], [ticket(200, "HT-1")],
-                           today=DAY, quote_day=DAY, drafted=frozenset({"LD-2"}))
+                           today=DAY, order_day=DAY, drafted=frozenset({"LD-2"}))
     services = SimpleNamespace(next_actions=SimpleNamespace(list=lambda *_: actions), profile=None)
     message, drafts = _follow_ups(services, AUTHORITY, DAY, {})
     assert [p["follow_up_for"] for _, p in drafts] == ["LD-1"] and "3 people" in message

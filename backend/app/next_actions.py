@@ -17,10 +17,10 @@ from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.authorization import Permission, TenantAuthority, granted_permissions, require_permission
+from backend.app.business_date import shop_today
 from backend.app.database import tenant_transaction
 from backend.app.inbox import REASONS, SLOW_REPLY_HOURS
 from backend.app.leads import HOT, OPEN_STATUSES, _audit, _shop_date, read_leads
-from backend.app.quotations import shop_today
 
 Rule = Literal["quote_expiring", "quote_unanswered", "open_handoff", "follow_up_due", "hot_lead_idle", "reorder_due"]
 MAX_ACTIONS = 10
@@ -104,11 +104,12 @@ def usual_gap(order_days: Iterable[date]) -> int | None:
 
 
 def rank_actions(leads: list[LeadFacts], quotes: list[QuoteFacts], tickets: list[TicketFacts], *, today: date,
-                 quote_day: date, dismissed: dict[str, int] | None = None,
+                 order_day: date, dismissed: dict[str, int] | None = None,
                  drafted: frozenset[str] = frozenset(), people: dict[str, str] | None = None) -> NextActionList:
     """One action per person: the most urgent reason. ``dismissed`` maps a subject key to the priority
     it was put off at, so something more urgent still appears. ``people`` maps a lead key to its
-    customer key: a lead and a customer who are the same person share one action, draft and "Not today"."""
+    customer key: a lead and a customer who are the same person share one action, draft and "Not today".
+    ``order_day`` is the business date, which orders are recorded with; all else goes by the real date."""
     by_key = {lead.key: lead for lead in leads}
 
     def person(subject: str) -> str:
@@ -124,13 +125,13 @@ def rank_actions(leads: list[LeadFacts], quotes: list[QuoteFacts], tickets: list
 
     for quote in quotes:
         lead = by_key.get(quote.subject)
-        if (lead and lead.status not in OPEN_STATUSES) or quote.valid_until < quote_day:
+        if (lead and lead.status not in OPEN_STATUSES) or quote.valid_until < today:
             continue
         contact = lead.last_contact_on if lead else None
-        left = (quote.valid_until - quote_day).days
-        waited = (quote_day - max(quote.sent_on, contact or quote.sent_on)).days
+        left = (quote.valid_until - today).days
+        waited = (today - max(quote.sent_on, contact or quote.sent_on)).days
         text_ = f"Quotation {quote.key} (৳{quote.total_bdt})"
-        if left <= QUOTE_EXPIRY_DAYS and contact != quote_day:
+        if left <= QUOTE_EXPIRY_DAYS and contact != today:
             when = "today" if left == 0 else f"in {_days(left)}"
             add("quote_expiring", quote.subject, quote.name, f"{text_} ends {when} and is not accepted yet.",
                 quote_key=quote.key)
@@ -156,7 +157,7 @@ def rank_actions(leads: list[LeadFacts], quotes: list[QuoteFacts], tickets: list
                 add("hot_lead_idle", lead.key, lead.name, f"Hot lead (score {lead.score}); no contact for {_days(idle)}.")
         elif lead.status == "won":
             gap = usual_gap(lead.order_days)
-            since = (today - max(lead.order_days)).days if gap else 0
+            since = (order_day - max(lead.order_days)).days if gap else 0
             if gap and since > gap and not (contact and (today - contact).days < RECONTACT_DAYS):
                 add("reorder_due", lead.key, lead.name,
                     f"Usually orders about every {_days(gap)}; the last order was {_days(since)} ago.")
@@ -241,23 +242,23 @@ def follow_up_person(connection: Connection, tenant: UUID, subject_key: str) -> 
 class DatabaseNextActions:
     engine: Engine
 
-    def list(self, authority: TenantAuthority, today: date) -> NextActionList:
+    def list(self, authority: TenantAuthority, order_day: date) -> NextActionList:
         require_permission(authority, Permission.LEADS_READ)
-        tenant, quote_day = UUID(authority.tenant_id), shop_today()
+        tenant, today = UUID(authority.tenant_id), shop_today()
         try:
             with tenant_transaction(self.engine, authority) as connection:
                 leads = read_leads(connection, authority, today)
                 orders: dict[str, list[date]] = {}
                 for row in connection.execute(text(_ORDERS), {"t": tenant}).mappings():
                     orders.setdefault(row["lead_key"], []).append(row["order_date"])
-                quotes = connection.execute(text(_QUOTES), {"t": tenant, "day": quote_day}).mappings().all()
+                quotes = connection.execute(text(_QUOTES), {"t": tenant, "day": today}).mappings().all()
                 tickets = connection.execute(text(_TICKETS), {"t": tenant}).mappings().all() \
                     if Permission.INBOX_READ in granted_permissions(authority) else []
                 dismissed = connection.execute(text(
                     "SELECT subject_key, priority FROM follow_up_dismissals "
-                    "WHERE tenant_id = :t AND dismissed_until > :day"), {"t": tenant, "day": quote_day}).mappings().all()
+                    "WHERE tenant_id = :t AND dismissed_until > :day"), {"t": tenant, "day": today}).mappings().all()
                 drafted = connection.execute(text(DRAFTED_TODAY), {
-                    "t": tenant, "day": quote_day.isoformat(), "now": datetime.now(timezone.utc)}).mappings().all()
+                    "t": tenant, "day": today.isoformat(), "now": datetime.now(timezone.utc)}).mappings().all()
         except SQLAlchemyError as error:
             raise NextActionsUnavailable("Follow-ups unavailable.") from error
         return rank_actions(
@@ -267,12 +268,12 @@ class DatabaseNextActions:
             [QuoteFacts(r["quote_key"], r["subject"], r["customer_name"], _shop_date(r["sent_at"]), r["valid_until"],
                         f"{r['total_minor'] / 100:,.2f}".removesuffix(".00")) for r in quotes],
             [TicketFacts(r["ticket_key"], r["subject"], r["name"], r["reason"], r["waiting"]) for r in tickets],
-            today=today, quote_day=quote_day, dismissed={r["subject_key"]: r["priority"] for r in dismissed},
+            today=today, order_day=order_day, dismissed={r["subject_key"]: r["priority"] for r in dismissed},
             drafted=frozenset(r["person"] for r in drafted),
             people={x.lead_key: x.customer_key for x in leads if x.customer_key})
 
-    def find(self, authority: TenantAuthority, subject_key: str, today: date) -> NextAction | None:
-        return next((a for a in self.list(authority, today).actions if a.subject_key == subject_key), None)
+    def find(self, authority: TenantAuthority, subject_key: str, order_day: date) -> NextAction | None:
+        return next((a for a in self.list(authority, order_day).actions if a.subject_key == subject_key), None)
 
     def dismiss(self, authority: TenantAuthority, action: NextAction, reason: str, correlation_id: str) -> date:
         """"Not today": put this person off, unless something more urgent comes up."""
