@@ -398,6 +398,9 @@ class ProposalStore(Protocol):
     def reject(self, authority: TenantAuthority, proposal_id: UUID,
                correlation_id: str) -> Proposal: ...
 
+    def replace(self, authority: TenantAuthority, proposal_id: UUID, payload: dict,
+                required: Permission, correlation_id: str) -> Proposal: ...
+
 
 def _row_to_proposal(row) -> Proposal:
     return Proposal(
@@ -952,49 +955,75 @@ class DatabaseProposalStore:
     def propose(self, authority: TenantAuthority, agent_id: str, action_type: str,
                 payload: dict, required: Permission = Permission.COPILOT_USE) -> Proposal:
         """Store a pending proposal. Agents need copilot use; a screen passes its own permission."""
+        clean = self._checked(authority, action_type, payload, required)
+        try:
+            with tenant_transaction(self.engine, authority) as connection:
+                return self._insert(connection, authority, agent_id, action_type, clean, required)
+        except SQLAlchemyError as error:
+            raise ActionUnavailable("Proposal store unavailable.") from error
+
+    def replace(self, authority: TenantAuthority, proposal_id: UUID, payload: dict,
+                required: Permission, correlation_id: str) -> Proposal:
+        """Reject a waiting proposal and store its changed version in one transaction, so there is
+        never a moment when both can be approved."""
+        try:
+            with tenant_transaction(self.engine, authority) as connection:
+                row = self._locked(connection, authority, proposal_id)
+                clean = self._checked(authority, row["action_type"], payload, required)
+                if row["status"] != "pending" or row["expires_at"] <= self.clock():
+                    raise ProposalRejected("This proposal is no longer waiting for approval.")
+                if payload_hash(clean) == row["payload_hash"]:
+                    return _row_to_proposal(row)
+                self._reject(connection, authority, row, correlation_id)
+                return self._insert(connection, authority, row["agent_id"], row["action_type"], clean, required)
+        except SQLAlchemyError as error:
+            raise ActionUnavailable("Proposal store unavailable.") from error
+
+    @staticmethod
+    def _checked(authority: TenantAuthority, action_type: str, payload: dict, required: Permission) -> dict:
         require_permission(authority, required)
         clean = validate_payload(action_type, payload)
         if clean.get("discount_minor") and required != Permission.QUOTES_APPROVE:
             raise ProposalRejected("Only an owner or admin can give a discount, on the approval card.")
+        return clean
+
+    def _insert(self, connection: Connection, authority: TenantAuthority, agent_id: str, action_type: str,
+                clean: dict, required: Permission) -> Proposal:
         digest = payload_hash(clean)
         key = hashlib.sha256(
             f"{authority.membership_id}|{action_type}|{digest}".encode()
         ).hexdigest()
         now = self.clock()
-        try:
-            with tenant_transaction(self.engine, authority) as connection:
-                if clean.get("follow_up_for"):
-                    waiting = _todays_follow_up(connection, authority, clean, now)
-                    if waiting is not None:
-                        return waiting
-                existing = connection.execute(
-                    text("SELECT * FROM action_proposals WHERE tenant_id = :t AND idempotency_key = :k"),
-                    {"t": UUID(authority.tenant_id), "k": key},
-                ).mappings().one_or_none()
-                if existing is not None and existing["status"] == "pending" and existing["expires_at"] > now:
-                    return _row_to_proposal(existing)
-                if existing is not None:
-                    key = hashlib.sha256(f"{key}|{now.isoformat()}".encode()).hexdigest()
-                row = connection.execute(
-                    text("""
-                        INSERT INTO action_proposals (id, tenant_id, membership_id, agent_id,
-                            action_type, payload, payload_hash, idempotency_key, status, expires_at)
-                        VALUES (:id, :tenant_id, :membership_id, :agent_id, :action_type,
-                            CAST(:payload AS jsonb), :hash, :key, 'pending', :expires_at)
-                        RETURNING *
-                    """),
-                    {
-                        "id": uuid4(), "tenant_id": UUID(authority.tenant_id),
-                        "membership_id": UUID(authority.membership_id), "agent_id": agent_id,
-                        "action_type": action_type, "payload": canonical(clean),
-                        "hash": digest, "key": key, "expires_at": now + PROPOSAL_TTL,
-                    },
-                ).mappings().one()
-                _audit(connection, authority, "action.proposed", row["id"], "pending",
-                       "agent" if required == Permission.COPILOT_USE else "member")
-                return _row_to_proposal(row)
-        except SQLAlchemyError as error:
-            raise ActionUnavailable("Proposal store unavailable.") from error
+        if clean.get("follow_up_for"):
+            waiting = _todays_follow_up(connection, authority, clean, now)
+            if waiting is not None:
+                return waiting
+        existing = connection.execute(
+            text("SELECT * FROM action_proposals WHERE tenant_id = :t AND idempotency_key = :k"),
+            {"t": UUID(authority.tenant_id), "k": key},
+        ).mappings().one_or_none()
+        if existing is not None and existing["status"] == "pending" and existing["expires_at"] > now:
+            return _row_to_proposal(existing)
+        if existing is not None:
+            key = hashlib.sha256(f"{key}|{now.isoformat()}".encode()).hexdigest()
+        row = connection.execute(
+            text("""
+                INSERT INTO action_proposals (id, tenant_id, membership_id, agent_id,
+                    action_type, payload, payload_hash, idempotency_key, status, expires_at)
+                VALUES (:id, :tenant_id, :membership_id, :agent_id, :action_type,
+                    CAST(:payload AS jsonb), :hash, :key, 'pending', :expires_at)
+                RETURNING *
+            """),
+            {
+                "id": uuid4(), "tenant_id": UUID(authority.tenant_id),
+                "membership_id": UUID(authority.membership_id), "agent_id": agent_id,
+                "action_type": action_type, "payload": canonical(clean),
+                "hash": digest, "key": key, "expires_at": now + PROPOSAL_TTL,
+            },
+        ).mappings().one()
+        _audit(connection, authority, "action.proposed", row["id"], "pending",
+               "agent" if required == Permission.COPILOT_USE else "member")
+        return _row_to_proposal(row)
 
     def list_pending(self, authority: TenantAuthority) -> list[Proposal]:
         """Proposals this member may decide. Payloads can hold pay or leave details."""
@@ -1097,23 +1126,26 @@ class DatabaseProposalStore:
         try:
             with tenant_transaction(self.engine, authority) as connection:
                 row = self._locked(connection, authority, proposal_id)
-                permission = ACTION_APPROVAL_PERMISSION.get(row["action_type"])
-                if permission is None:
-                    raise ProposalRejected("Unsupported action.")
-                require_permission(authority, permission)
-                if row["status"] != "pending":
-                    raise ProposalRejected("Only pending proposals can be rejected.")
-                updated = connection.execute(
-                    text("""
-                        UPDATE action_proposals SET status = 'rejected', decided_at = :now,
-                            decided_by_membership_id = :m
-                        WHERE id = :id RETURNING *
-                    """),
-                    {"now": self.clock(), "m": UUID(authority.membership_id), "id": proposal_id},
-                ).mappings().one()
-                _audit(connection, authority, "action.rejected", proposal_id, "rejected", correlation_id)
-                return _row_to_proposal(updated)
+                return self._reject(connection, authority, row, correlation_id)
         except (ProposalRejected, AuthorizationDenied):
             raise
         except SQLAlchemyError as error:
             raise ActionUnavailable("Proposal store unavailable.") from error
+
+    def _reject(self, connection: Connection, authority: TenantAuthority, row, correlation_id: str) -> Proposal:
+        permission = ACTION_APPROVAL_PERMISSION.get(row["action_type"])
+        if permission is None:
+            raise ProposalRejected("Unsupported action.")
+        require_permission(authority, permission)
+        if row["status"] != "pending":
+            raise ProposalRejected("Only pending proposals can be rejected.")
+        updated = connection.execute(
+            text("""
+                UPDATE action_proposals SET status = 'rejected', decided_at = :now,
+                    decided_by_membership_id = :m
+                WHERE id = :id RETURNING *
+            """),
+            {"now": self.clock(), "m": UUID(authority.membership_id), "id": row["id"]},
+        ).mappings().one()
+        _audit(connection, authority, "action.rejected", row["id"], "rejected", correlation_id)
+        return _row_to_proposal(updated)

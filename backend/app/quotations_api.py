@@ -129,12 +129,9 @@ def quotations_router(get_services: Callable[[Request], QuotationServices],
         """Replace a waiting quotation by the same one with the owner's discount, to be approved next."""
         def work(services: QuotationServices) -> Proposal:
             payload = services.store.pending_payload(authority, proposal_id)
-            changed = with_discount(payload, body.discount_bdt * 100)
-            proposal = get_proposals(request).propose(authority, "quotation", "draft_quotation", changed,
-                                                      required=Permission.QUOTES_APPROVE)
-            if proposal.id != proposal_id:
-                get_proposals(request).reject(authority, proposal_id, request.state.correlation_id)
-            return proposal
+            return get_proposals(request).replace(
+                authority, proposal_id, with_discount(payload, body.discount_bdt * 100),
+                Permission.QUOTES_APPROVE, request.state.correlation_id)
         return _guard(request, work)
 
     @router.get("/api/v1/quotations/{quote_key}", response_model=Quotation)

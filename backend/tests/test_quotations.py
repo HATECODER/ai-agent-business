@@ -127,8 +127,9 @@ class FakeProposals:
         return Proposal(id=uuid4(), agent_id=agent_id, action_type=action_type,
                         payload=validate_payload(action_type, payload), status="pending", created_at=now, expires_at=now)
 
-    def reject(self, _authority, proposal_id, _correlation):
+    def replace(self, authority, proposal_id, payload, required, _correlation):
         self.rejected.append(proposal_id)
+        return self.propose(authority, "quotation", "draft_quotation", payload, required)
 
 
 class NoProfile:
