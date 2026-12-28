@@ -17,5 +17,5 @@ export default async function MyShopPage({ params }: { params: Promise<{ shopId:
   const result = await loadMyShop(shopId);
   if (result.state === "not_found") notFound();
   if (result.state !== "ready") return <CustomerNotice state={result.state} returnTo={`/my/${shopId}`} />;
-  return <CustomerShopPage view={result.view} today={dhakaToday()} />;
+  return <CustomerShopPage shopId={shopId} view={result.view} today={dhakaToday()} />;
 }

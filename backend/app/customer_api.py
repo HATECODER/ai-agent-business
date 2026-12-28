@@ -12,9 +12,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.app.api_auth import (
@@ -37,6 +38,9 @@ from backend.app.customers import (
     PortalAccess,
 )
 from backend.app.pay_api import SlidingWindowLimiter
+from backend.app.pay_links import ClaimResult, PublicInvoice
+from backend.app.quotations import PublicQuotation
+from backend.app.quotations_api import ACCEPT_MESSAGES, AcceptResult
 from backend.app.workspaces import (
     EmailLookup,
     EmailNotVerified,
@@ -90,6 +94,20 @@ _LINK_STATUS = {"not_found": 404, "used": 410, "expired": 410, "wrong_email": 40
 
 # A login may try 20 links an hour (per API instance): links are 128-bit, this only slows abuse.
 _LINK_LIMIT = SlidingWindowLimiter(20, 3600)
+# Opening documents, and accepting or reporting a payment, per login (per API instance).
+_OPEN_LIMIT = SlidingWindowLimiter(60, 60)
+_ACT_LIMIT = SlidingWindowLimiter(10, 3600)
+
+
+class ClaimBody(BaseModel):
+    method: Literal["bkash", "nagad", "cod"]
+    trx_id: str = Field(default="", max_length=20)
+    sender_last3: str = Field(default="", max_length=3)
+
+
+def _doc_key():  # a new Path for each route: FastAPI binds one to the parameter it first meets
+    return Path(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_GONE = "This is not available here any more. Ask the shop for a new link."
 
 
 def customer_router(get_services: Callable[[Request], CustomerServices]) -> APIRouter:
@@ -114,10 +132,55 @@ def customer_router(get_services: Callable[[Request], CustomerServices]) -> APIR
             deny_request(request, "customer_shop_not_found", 404, "This shop is not in your account.")
         return view
 
+    def _login(signed_in: SignedIn) -> str:
+        return f"{signed_in.identity.issuer}|{signed_in.identity.subject}"
+
+    def _limit(request: Request, limiter: SlidingWindowLimiter, signed_in: SignedIn) -> None:
+        if not limiter.allow(_login(signed_in)):
+            deny_request(request, "customer_rate_limited", 429, "Too many tries. Try again later.")
+
+    @router.get("/api/v1/my/shops/{shop_id}/quotations/{quote_key}", response_model=PublicQuotation)
+    def my_quotation(shop_id: UUID, request: Request, quote_key: str = _doc_key(),
+                     signed_in: SignedIn = Depends(require_identity)) -> PublicQuotation:
+        _limit(request, _OPEN_LIMIT, signed_in)
+        directory = get_services(request).directory
+        quote = _directory_call(request, lambda: directory.quotation(signed_in.identity, shop_id, quote_key))
+        if quote is None:
+            deny_request(request, "customer_document_not_found", 404, _GONE)
+        return quote
+
+    @router.post("/api/v1/my/shops/{shop_id}/quotations/{quote_key}/accept", response_model=AcceptResult)
+    def my_accept(shop_id: UUID, request: Request, quote_key: str = _doc_key(),
+                  signed_in: SignedIn = Depends(require_identity)) -> AcceptResult:
+        _limit(request, _ACT_LIMIT, signed_in)
+        directory = get_services(request).directory
+        status = _directory_call(request, lambda: directory.accept_quotation(signed_in.identity, shop_id, quote_key))
+        if status not in ACCEPT_MESSAGES:
+            deny_request(request, "customer_document_not_found", 404, _GONE)
+        return AcceptResult(status=status, message=ACCEPT_MESSAGES[status])
+
+    @router.get("/api/v1/my/shops/{shop_id}/invoices/{order_key}", response_model=PublicInvoice)
+    def my_invoice(shop_id: UUID, request: Request, order_key: str = _doc_key(),
+                   signed_in: SignedIn = Depends(require_identity)) -> PublicInvoice:
+        _limit(request, _OPEN_LIMIT, signed_in)
+        directory = get_services(request).directory
+        invoice = _directory_call(request, lambda: directory.invoice(signed_in.identity, shop_id, order_key))
+        if invoice is None:
+            deny_request(request, "customer_document_not_found", 404, _GONE)
+        return invoice
+
+    @router.post("/api/v1/my/shops/{shop_id}/invoices/{order_key}/claim", response_model=ClaimResult)
+    def my_claim(shop_id: UUID, body: ClaimBody, request: Request, order_key: str = _doc_key(),
+                 signed_in: SignedIn = Depends(require_identity)) -> ClaimResult:
+        _limit(request, _ACT_LIMIT, signed_in)
+        directory = get_services(request).directory
+        return _directory_call(request, lambda: directory.claim(
+            signed_in.identity, shop_id, order_key, body.method, body.trx_id, body.sender_last3))
+
     @router.post("/api/v1/my/links", response_model=LinkResponse)
     def link(body: LinkBody, request: Request, signed_in: SignedIn = Depends(require_identity)) -> LinkResponse:
         services = get_services(request)
-        if not _LINK_LIMIT.allow(f"{signed_in.identity.issuer}|{signed_in.identity.subject}"):
+        if not _LINK_LIMIT.allow(_login(signed_in)):
             deny_request(request, "customer_link_limited", 429, "Too many attempts. Try again in an hour.")
         try:
             email = services.verified_email(signed_in.access_token)

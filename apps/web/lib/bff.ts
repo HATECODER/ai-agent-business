@@ -836,6 +836,36 @@ export function linkCustomer(kind: LinkKind, linkToken: string): Promise<Respons
   })), "Your account is unavailable right now.");
 }
 
+export type MyDocumentLoad<T> =
+  | { state: "configuration" | "signed_out" | "unavailable" | "not_found" }
+  | { state: "ready"; document: T };
+
+/** One quotation or bill the customer may open; "not_found" also covers no live link from the shop. */
+export async function loadMyDocument<T>(shopId: string, kind: "quotations" | "invoices", key: string): Promise<MyDocumentLoad<T>> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration" };
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration" };
+  try {
+    if (!(await auth0.getSession())) return { state: "signed_out" };
+    const { token } = await auth0.getAccessToken();
+    const response = await identityFetch(`/api/v1/my/shops/${encodeURIComponent(shopId)}/${kind}/${encodeURIComponent(key)}`, token);
+    if (response.status === 404) return { state: "not_found" };
+    if (!response.ok) return { state: "unavailable" };
+    return { state: "ready", document: (await response.json()) as T };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+/** Accept a quotation, or report a payment, as the signed-in customer. */
+export function forwardMyDocument(path: string, body?: unknown): Promise<Response> {
+  return withToken(async token => relayJson(await identityFetch(path, token, {
+    method: "POST",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })), "Your account is unavailable right now.");
+}
+
 export type MembersLoad =
   | { state: "configuration" | "signed_out" | "denied" | "unavailable"; workspaceName: string }
   | { state: "ready"; workspaceName: string; workspace: WorkspaceSession; view: MembersView };

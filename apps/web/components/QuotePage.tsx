@@ -8,7 +8,8 @@ import { QuoteSummary } from "./QuoteLines";
 import { PublicFrame } from "./ui/PublicFrame";
 
 /** What the customer sees: the shop, the prices and an Accept button. Accepting places no order by itself. */
-export function QuotePage({ token, quote, save = null }: { token: string; quote: PublicQuotation; save?: ReactNode }) {
+/** ``submitPath`` is set in the customer area: the accept goes through the signed-in customer, not a link. */
+export function QuotePage({ token, quote, save = null, submitPath }: { token: string; quote: PublicQuotation; save?: ReactNode; submitPath?: string }) {
   const [status, setStatus] = useState(quote.status);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -18,7 +19,7 @@ export function QuotePage({ token, quote, save = null }: { token: string; quote:
   async function accept() {
     setBusy(true); setError("");
     try {
-      const response = await fetch(`/api/quote/${token}`, { method: "POST", credentials: "omit" });
+      const response = await fetch(submitPath ?? `/api/quote/${token}`, { method: "POST", credentials: submitPath ? "same-origin" : "omit" });
       const payload = (await response.json()) as { status?: PublicQuotation["status"]; message?: string; detail?: string };
       if (response.ok && payload.status) { setStatus(payload.status); setMessage(payload.message ?? ""); }
       else setError(payload.detail ?? "Something went wrong. Try again. · আবার চেষ্টা করুন।");

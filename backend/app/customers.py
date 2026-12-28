@@ -24,9 +24,20 @@ from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.authorization import Permission, TenantAuthority, require_permission
+from backend.app.business_date import shop_today
 from backend.app.database import tenant_transaction
 from backend.app.identity import VerifiedIdentity
-from backend.app.pay_links import TOKEN_PATTERN, new_token, public_app_url, token_hash
+from backend.app.pay_links import (
+    CLAIM_MESSAGES,
+    TOKEN_PATTERN,
+    ClaimResult,
+    PublicInvoice,
+    new_token,
+    public_app_url,
+    public_invoice_from,
+    token_hash,
+)
+from backend.app.quotations import PublicQuotation, display_status
 
 INVITE_TTL = timedelta(days=7)
 LinkKind = Literal["quote", "pay", "invite"]
@@ -57,6 +68,7 @@ class CustomerQuote(BaseModel):
     valid_until: date
     total_minor: int
     created_at: datetime
+    can_open: bool = False  # the shop has a live link, so the customer can open and accept it
 
 
 class CustomerOrder(BaseModel):
@@ -66,6 +78,7 @@ class CustomerOrder(BaseModel):
     total_minor: int
     received_minor: int
     outstanding_minor: int
+    can_open: bool = False  # the shop has a live pay link for it
 
 
 class CustomerShopView(BaseModel):
@@ -109,6 +122,46 @@ class CustomerDirectory:
                           {**self._who(identity), "shop": shop_id})
         view = rows[0]["view"] if rows else None
         return CustomerShopView(**view) if view else None
+
+    # One document: the shop's live link is found by the definer function and handed straight to
+    # the public function in the same transaction, so the customer never holds the link.
+    def _document(self, identity: VerifiedIdentity, shop_id: UUID, kind: Literal["quote", "pay"], key: str,
+                  call: str, extra: dict | None = None):
+        if not _KEY.fullmatch(key or ""):
+            return None
+        try:
+            with self.engine.begin() as connection:
+                connection.execute(text("SET LOCAL ROLE bizpilot_authenticator"))
+                link = connection.execute(
+                    text("SELECT bizpilot_customer_document(:i, :s, :at, :shop, :kind, :key)"),
+                    {**self._who(identity), "shop": shop_id, "kind": kind, "key": key}).scalar_one_or_none()
+                if link is None:
+                    return None
+                return connection.execute(text(call), {"h": link, **(extra or {})}).scalar_one_or_none()
+        except SQLAlchemyError as error:
+            raise CustomerUnavailable("Customer service unavailable.") from error
+
+    def quotation(self, identity: VerifiedIdentity, shop_id: UUID, quote_key: str) -> PublicQuotation | None:
+        data = self._document(identity, shop_id, "quote", quote_key, "SELECT bizpilot_public_quotation(:h)")
+        if data is None:
+            return None
+        quote = PublicQuotation.model_validate({**data, "lines": data.get("lines") or []})
+        return quote.model_copy(update={"status": display_status(quote.status, quote.valid_until, shop_today())})
+
+    def accept_quotation(self, identity: VerifiedIdentity, shop_id: UUID, quote_key: str) -> str:
+        return self._document(identity, shop_id, "quote", quote_key,
+                              "SELECT bizpilot_accept_quotation(:h)") or "not_found"
+
+    def invoice(self, identity: VerifiedIdentity, shop_id: UUID, order_key: str) -> PublicInvoice | None:
+        data = self._document(identity, shop_id, "pay", order_key, "SELECT bizpilot_public_invoice(:h)")
+        return None if data is None else public_invoice_from(data)
+
+    def claim(self, identity: VerifiedIdentity, shop_id: UUID, order_key: str, method: str, trx_id: str,
+              sender_last3: str) -> ClaimResult:
+        status = self._document(identity, shop_id, "pay", order_key,
+                                "SELECT bizpilot_submit_payment_claim(:h, :method, :trx, :last3)",
+                                {"method": method, "trx": trx_id, "last3": sender_last3}) or "not_found"
+        return ClaimResult(status=status, message=CLAIM_MESSAGES.get(status, CLAIM_MESSAGES["invalid"]))
 
     def link(self, identity: VerifiedIdentity, email: str, kind: LinkKind, token: str) -> LinkResult:
         if kind not in ("quote", "pay", "invite") or not TOKEN_PATTERN.fullmatch(token or ""):

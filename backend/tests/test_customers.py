@@ -26,6 +26,8 @@ from backend.app.customers import (
 from backend.app.identity import VerifiedIdentity
 from backend.app.main import create_app
 from backend.app.pay_api import SlidingWindowLimiter
+from backend.app.pay_links import ClaimResult
+from backend.app.quotations import PublicQuotation
 from backend.app.workspaces import EmailNotVerified
 from backend.tests.test_agents import HEADERS, authority
 from backend.tests.test_agents import Verifier as AgentVerifier
@@ -201,3 +203,55 @@ def test_a_customer_login_cannot_use_the_shop_side():
     assert client.get("/api/v1/customer-portal?customer_key=CUST-001", headers=HEADERS).status_code in (401, 403)
     assert client.post("/api/v1/customer-portal/invitations", headers=HEADERS,
                        json={"customer_key": "CUST-001"}).status_code in (401, 403)
+
+
+# --- One document from the customer area --------------------------------------------
+
+
+class DocumentDirectory(FakeDirectory):
+    def quotation(self, identity, shop_id, quote_key):
+        self.calls.append(("quotation", shop_id, quote_key))
+        if quote_key != "QT-0001":
+            return None
+        return PublicQuotation(shop_name="Nupur", contact_info="", delivery_info="", quote_key="QT-0001",
+                               status="sent", valid_until="2027-01-10", note="", subtotal_minor=100000,
+                               discount_minor=0, total_minor=100000, lines=[])
+
+    def accept_quotation(self, identity, shop_id, quote_key):
+        self.calls.append(("accept", quote_key))
+        return "accepted" if quote_key == "QT-0001" else "not_found"
+
+    def invoice(self, identity, shop_id, order_key):
+        return None
+
+    def claim(self, identity, shop_id, order_key, method, trx_id, sender_last3):
+        self.calls.append(("claim", order_key, method, trx_id, sender_last3))
+        return ClaimResult(status="received", message="Thank you.")
+
+
+def test_a_customer_opens_accepts_and_reports_only_through_their_login(monkeypatch):
+    for name in ("_OPEN_LIMIT", "_ACT_LIMIT"):
+        monkeypatch.setattr(customer_api, name, SlidingWindowLimiter(50, 3600))
+    directory = DocumentDirectory()
+    client = _client(directory)
+    base = f"/api/v1/my/shops/{SHOP}"
+    assert client.get(f"{base}/quotations/QT-0001").status_code == 401
+    assert client.get(f"{base}/quotations/QT-0001", headers=BEARER).json()["quote_key"] == "QT-0001"
+    assert client.get(f"{base}/quotations/QT-9999", headers=BEARER).status_code == 404
+    assert client.get(f"{base}/quotations/..%2Fx", headers=BEARER).status_code in (404, 422)
+    accepted = client.post(f"{base}/quotations/QT-0001/accept", headers=BEARER)
+    assert accepted.status_code == 200 and accepted.json()["status"] == "accepted"
+    assert client.post(f"{base}/quotations/QT-9999/accept", headers=BEARER).status_code == 404
+    assert client.get(f"{base}/invoices/ORD-1", headers=BEARER).status_code == 404
+    reported = client.post(f"{base}/invoices/ORD-1/claim", headers=BEARER,
+                           json={"method": "bkash", "trx_id": "ABC12345", "sender_last3": "123"})
+    assert reported.status_code == 200 and directory.calls[-1] == ("claim", "ORD-1", "bkash", "ABC12345", "123")
+    assert client.post(f"{base}/invoices/ORD-1/claim", headers=BEARER, json={"method": "card"}).status_code == 422
+
+
+def test_accepting_and_reporting_are_limited_per_login(monkeypatch):
+    monkeypatch.setattr(customer_api, "_ACT_LIMIT", SlidingWindowLimiter(1, 3600))
+    client = _client(DocumentDirectory())
+    first = client.post(f"/api/v1/my/shops/{SHOP}/quotations/QT-0001/accept", headers=BEARER)
+    second = client.post(f"/api/v1/my/shops/{SHOP}/quotations/QT-0001/accept", headers=BEARER)
+    assert (first.status_code, second.status_code) == (200, 429)

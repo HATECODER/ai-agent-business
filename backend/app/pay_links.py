@@ -234,6 +234,21 @@ class ClaimResult(BaseModel):
     message: str
 
 
+def public_invoice_from(data: dict) -> PublicInvoice:
+    """The pay page's view of ``bizpilot_public_invoice``'s result."""
+    return PublicInvoice(
+        shop_name=data["shop_name"], contact_info=data["contact_info"],
+        invoice_number=data["invoice_number"], order_date=data["order_date"],
+        total_bdt=data["total_minor"] // 100, received_bdt=data["received_minor"] // 100,
+        outstanding_bdt=max(data["outstanding_minor"], 0) // 100, expires_at=data["expires_at"],
+        lines=[PublicInvoiceLine(product=line["product"], quantity=line["quantity"],
+                                 line_total_bdt=line["line_total_minor"] // 100)
+               for line in data["lines"]],
+        bkash_number=data["bkash_number"], bkash_type=data["bkash_type"],
+        nagad_number=data["nagad_number"], cod_enabled=data["cod_enabled"],
+        pay_note=data["pay_note"], pending_claim=data["pending_claim"])
+
+
 def database_public_pay(engine: Engine):
     """Reader and claim writer for the public pay page, run as the authenticator role."""
 
@@ -247,19 +262,7 @@ def database_public_pay(engine: Engine):
                                           {"h": token_hash(token)}).scalar_one_or_none()
         except SQLAlchemyError as error:
             raise PayUnavailable("Pay page unavailable.") from error
-        if data is None:
-            return None
-        return PublicInvoice(
-            shop_name=data["shop_name"], contact_info=data["contact_info"],
-            invoice_number=data["invoice_number"], order_date=data["order_date"],
-            total_bdt=data["total_minor"] // 100, received_bdt=data["received_minor"] // 100,
-            outstanding_bdt=max(data["outstanding_minor"], 0) // 100, expires_at=data["expires_at"],
-            lines=[PublicInvoiceLine(product=line["product"], quantity=line["quantity"],
-                                     line_total_bdt=line["line_total_minor"] // 100)
-                   for line in data["lines"]],
-            bkash_number=data["bkash_number"], bkash_type=data["bkash_type"],
-            nagad_number=data["nagad_number"], cod_enabled=data["cod_enabled"],
-            pay_note=data["pay_note"], pending_claim=data["pending_claim"])
+        return None if data is None else public_invoice_from(data)
 
     def claim(claim: ClaimInput) -> ClaimResult:
         if not TOKEN_PATTERN.fullmatch(claim.token):

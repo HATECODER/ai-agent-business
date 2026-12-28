@@ -13,10 +13,16 @@ export const CUSTOMER_SIGN_UP = "/auth/login?screen_hint=signup&returnTo=/my";
 export const CUSTOMER_SIGN_IN = "/auth/login?returnTo=/my";
 
 export interface CustomerShop { shop_id: string; shop_name: string; linked_at: string }
-export interface CustomerQuote { quote_key: string; status: string; valid_until: string; total_minor: number; created_at: string }
+export interface CustomerQuote {
+  quote_key: string; status: string; valid_until: string; total_minor: number; created_at: string;
+  /** The shop has a live link for it, so it can be opened (and accepted) here. */
+  can_open?: boolean;
+}
 export interface CustomerOrder {
   order_key: string; order_date: string; status: string;
   total_minor: number; received_minor: number; outstanding_minor: number;
+  /** The shop has a live pay link for it, so the bill can be opened (and paid) here. */
+  can_open?: boolean;
 }
 export interface CustomerShopView {
   shop_name: string; contact_info: string;
@@ -66,7 +72,9 @@ export function orderLabel(order: Pick<CustomerOrder, "status" | "outstanding_mi
 
 // --- The shop's side: who can open a customer or lead in the portal -------------------
 
-const PORTAL_KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
+/** A shop's own key for a customer, lead, quotation or order. */
+export const DOC_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
+const PORTAL_KEY = DOC_KEY_PATTERN;
 const PORTAL_EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 export type PortalTarget = { customer_key: string } | { lead_key: string };
 

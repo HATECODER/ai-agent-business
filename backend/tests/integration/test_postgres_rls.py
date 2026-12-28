@@ -2455,6 +2455,21 @@ def test_customer_accounts_see_only_their_grants_and_never_staff_data(migrated_d
     view = directory.view(mallory, TENANT_A)
     assert (view.full_history, [o.order_key for o in view.orders]) == (False, ["CUSTACC-A1"])
 
+    # From the customer area a document opens only through a grant and the shop's live link.
+    assert directory.quotation(alice, TENANT_A, "QT-CUSTACC").quote_key == "QT-CUSTACC"
+    assert directory.quotation(mallory, TENANT_A, "QT-CUSTACC") is None
+    assert directory.invoice(mallory, TENANT_A, "CUSTACC-A1").outstanding_bdt == 1500
+    alice_orders = {o.order_key: o.can_open for o in directory.view(alice, TENANT_A).orders}
+    assert alice_orders == {"CUSTACC-A1": True, "CUSTACC-A2": False}  # A2 has no pay link
+    assert directory.invoice(alice, TENANT_A, "CUSTACC-A2") is None
+    assert directory.invoice(alice, TENANT_A, "CUSTACC-A3") is None  # another customer's
+    assert directory.invoice(alice, TENANT_B, "CUSTACC-B1") is None  # another shop
+    assert [q.can_open for q in directory.view(alice, TENANT_A).quotations] == [True]
+    assert directory.accept_quotation(mallory, TENANT_A, "QT-CUSTACC") == "not_found"
+    assert directory.accept_quotation(alice, TENANT_A, "QT-CUSTACC") == "accepted"
+    assert directory.claim(alice, TENANT_A, "CUSTACC-A3", "cod", "", "").status == "not_found"
+    assert directory.claim(mallory, TENANT_A, "CUSTACC-A1", "cod", "", "").status == "received"  # the shop's own pay rules apply
+
     # Shops stay apart: tenant B's link adds tenant B, with only its own order.
     assert directory.link(alice, "alice@example.com", "pay", tokens["pay_b"]).outcome == "linked"
     assert sorted(shop.shop_id for shop in directory.shops(alice)) == sorted([TENANT_A, TENANT_B])

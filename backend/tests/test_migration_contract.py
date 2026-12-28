@@ -258,6 +258,9 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     # A chat linked to an existing lead only by a typed phone is marked, and members can read the mark.
     assert "GRANT SELECT (phone_matched) ON widget_sessions TO bizpilot_runtime" in sql
     assert "(not verified)" in sql
+    signature = "bizpilot_customer_document(text, text, timestamptz, uuid, text, text)"
+    assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in sql
+    assert f"GRANT EXECUTE ON FUNCTION {signature} TO bizpilot_authenticator" in sql
     assert "GRANT DELETE" not in sql
 
 

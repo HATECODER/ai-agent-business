@@ -111,3 +111,14 @@ test("cross-origin customer-portal changes are never accepted", async ({ request
   }
   expect([401, 404, 503]).toContain((await request.get("/api/bff/customer-portal?customer_key=CUST-001")).status());
 });
+
+test("cross-origin customer accepts and payment reports are never accepted", async ({ request }) => {
+  const shop = "6f1c1c1e-2b9e-4b8a-9a5b-0c1d2e3f4a5b";
+  for (const path of [`/api/my/shops/${shop}/quotations/QT-0001/accept`, `/api/my/shops/${shop}/invoices/ORD-1/claim`]) {
+    const response = await request.post(path, {
+      headers: { Origin: "https://attacker.invalid", "Content-Type": "application/json" },
+      data: { method: "cod" },
+    });
+    expect([403, 503], path).toContain(response.status());
+  }
+});

@@ -37,7 +37,7 @@ test("the public pay page checks origin, sends no cookies and is not indexed", (
   assert.match(claimRoute, /isTrustedMutationOrigin/);
   assert.match(claimRoute, /PAY_TOKEN_PATTERN\.test\(token\)/);
   assert.match(claimRoute, /parseClaimBody/);
-  assert.match(payPage, /credentials: "omit"/);
+  assert.match(payPage, /credentials: submitPath \? "same-origin" : "omit"/); // a link: no cookies
   assert.doesNotMatch(payPage, /dangerouslySetInnerHTML/);
   assert.match(payPageRoute, /index: false/);
   assert.match(payPageRoute, /referrer: "no-referrer"/);
@@ -53,7 +53,7 @@ test("the public quotation page follows the same rules", () => {
   const route = read("../app/api/quote/[token]/route.ts"); const page = read("../components/QuotePage.tsx"); const pageRoute = read("../app/q/[token]/page.tsx");
   assert.match(route, /guardedJson\(request, false\)/); // checks the request origin
   assert.match(route, /PAY_TOKEN_PATTERN\.test\(token\)/);
-  assert.match(page, /credentials: "omit"/);
+  assert.match(page, /credentials: submitPath \? "same-origin" : "omit"/); // a link: no cookies
   assert.doesNotMatch(page, /dangerouslySetInnerHTML/);
   assert.match(pageRoute, /index: false/);
   assert.match(pageRoute, /referrer: "no-referrer"/);

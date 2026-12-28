@@ -65,7 +65,7 @@ test("the link route checks origin and body, and the API asks only for a login",
   assert.match(route, /parseLinkBody/);
   const api = read("../../../backend/app/customer_api.py");
   const myRoutes = api.match(/@router\.\w+\("\/api\/v1\/my[\s\S]*?(?=@router|return router)/g) ?? [];
-  assert.equal(myRoutes.length, 3);
+  assert.equal(myRoutes.length, 7);
   for (const route of myRoutes) {
     assert.match(route, /Depends\(require_identity\)/);
     assert.doesNotMatch(route, /require_tenant_authority/);
@@ -112,4 +112,23 @@ test("portal routes check origin and input; the API checks the role", () => {
   assert.match(read("../app/api/bff/customer-portal/route.ts"), /parsePortalTarget/);
   const api = read("../../../backend/app/customer_api.py");
   assert.match(api, /customer-portal[\s\S]*require_tenant_authority/);
+});
+
+test("documents open in the customer area only through the customer's own login", () => {
+  const accept = read("../app/api/my/shops/[shopId]/quotations/[quoteKey]/accept/route.ts");
+  assert.match(accept, /guardedJson\(request, false\)[\s\S]*isShopId[\s\S]*DOC_KEY_PATTERN/);
+  const claim = read("../app/api/my/shops/[shopId]/invoices/[orderKey]/claim/route.ts");
+  assert.match(claim, /guardedJson\(request, true\)[\s\S]*parseClaimBody/);
+  for (const path of ["../app/my/[shopId]/q/[quoteKey]/page.tsx", "../app/my/[shopId]/pay/[orderKey]/page.tsx"]) {
+    const page = read(path);
+    assert.match(page, /index: false/, path);
+    assert.match(page, /token=""/, path); // no link token reaches the browser
+    assert.match(page, /submitPath=\{`\/api\/my\/shops\//, path);
+  }
+  for (const path of ["../app/q/[token]/page.tsx", "../app/pay/[token]/page.tsx"]) {
+    assert.doesNotMatch(read(path), /submitPath/, path); // a public link page never sends cookies
+  }
+  for (const path of ["../components/QuotePage.tsx", "../components/PayPage.tsx"]) {
+    assert.match(read(path), /credentials: submitPath \? "same-origin" : "omit"/, path);
+  }
 });

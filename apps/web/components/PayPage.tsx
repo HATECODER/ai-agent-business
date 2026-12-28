@@ -34,7 +34,8 @@ function Steps({ method, invoice }: { method: PayMethod; invoice: PublicInvoice 
   </div>;
 }
 
-export function PayPage({ token, invoice, save = null }: { token: string; invoice: PublicInvoice; save?: ReactNode }) {
+/** ``submitPath`` is set in the customer area: the report goes through the signed-in customer, not a link. */
+export function PayPage({ token, invoice, save = null, submitPath }: { token: string; invoice: PublicInvoice; save?: ReactNode; submitPath?: string }) {
   const methods: PayMethod[] = [
     ...(invoice.bkash_number ? ["bkash" as const] : []),
     ...(invoice.nagad_number ? ["nagad" as const] : []),
@@ -55,8 +56,8 @@ export function PayPage({ token, invoice, save = null }: { token: string; invoic
     if (!method || !valid) return;
     setBusy(true); setError("");
     try {
-      const response = await fetch(`/api/pay/${encodeURIComponent(token)}/claim`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit",
+      const response = await fetch(submitPath ?? `/api/pay/${encodeURIComponent(token)}/claim`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: submitPath ? "same-origin" : "omit",
         body: JSON.stringify({ method, trx_id: trx.trim(), sender_last3: last3.trim() }),
       });
       const payload = (await response.json()) as ClaimResult | { detail?: string };

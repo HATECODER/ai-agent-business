@@ -4,7 +4,7 @@ import { type CustomerShopView, orderLabel, quoteLabel, takaFromMinor } from "@/
 import { CustomerFrame } from "./CustomerFrame";
 
 /** One shop, as the customer sees it: only what their grants allow, as the shop's own pages show it. */
-export function CustomerShopPage({ view, today }: { view: CustomerShopView; today: string }) {
+export function CustomerShopPage({ shopId, view, today }: { shopId: string; view: CustomerShopView; today: string }) {
   return <CustomerFrame email="">
     <a className="customer-back" href="/my"><ArrowLeft size={15} aria-hidden="true" />Your shops</a>
     <section className="panel pay-card">
@@ -19,7 +19,7 @@ export function CustomerShopPage({ view, today }: { view: CustomerShopView; toda
       {view.quotations.length === 0 ? <p className="answer-meta">No quotations yet.</p>
         : <ul className="customer-list">
             {view.quotations.map(quote => <li key={quote.quote_key}>
-              <span><strong>{quote.quote_key}</strong><small>Valid until {quote.valid_until}</small></span>
+              <span><strong>{quote.can_open ? <a href={`/my/${shopId}/q/${encodeURIComponent(quote.quote_key)}`}>{quote.quote_key}</a> : quote.quote_key}</strong><small>Valid until {quote.valid_until}</small></span>
               <span className="customer-amount"><strong>{takaFromMinor(quote.total_minor)}</strong><small>{quoteLabel(quote, today)}</small></span>
             </li>)}
           </ul>}
@@ -29,10 +29,11 @@ export function CustomerShopPage({ view, today }: { view: CustomerShopView; toda
       {view.orders.length === 0 ? <p className="answer-meta">No orders yet.</p>
         : <ul className="customer-list">
             {view.orders.map(order => <li key={order.order_key}>
-              <span><strong>{order.order_key}</strong><small>{order.order_date}</small></span>
+              <span><strong>{order.can_open ? <a href={`/my/${shopId}/pay/${encodeURIComponent(order.order_key)}`}>{order.order_key}</a> : order.order_key}</strong><small>{order.order_date}</small></span>
               <span className="customer-amount"><strong>{takaFromMinor(order.total_minor)}</strong><small>{orderLabel(order)}</small></span>
             </li>)}
           </ul>}
+      {[...view.quotations, ...view.orders].some(item => !item.can_open) && <p className="answer-meta">Items without a link have no open page from the shop right now. Ask the shop to send it again.</p>}
     </section>
   </CustomerFrame>;
 }
