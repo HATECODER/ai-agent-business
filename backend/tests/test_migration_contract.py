@@ -239,6 +239,21 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
                       "bizpilot_widget_capture_lead(text, text, text, text)", "bizpilot_widget_handoff(text, text)"):
         assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in sql
         assert f"GRANT EXECUTE ON FUNCTION {signature} TO bizpilot_authenticator" in sql
+    # Customer accounts: grants are created only by definer functions. Members read them, revoke
+    # them and manage invitations; customers never get a membership.
+    for table in ("customer_links", "customer_invitations"):
+        assert f"CREATE TABLE {table}" in sql
+        assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
+    assert re.findall(r"GRANT ([^;]*) ON customer_links TO bizpilot_runtime", sql) == [
+        "SELECT", "UPDATE (revoked_at, revoked_by_membership_id)"]
+    assert re.findall(r"GRANT ([^;]*) ON customer_invitations TO bizpilot_runtime", sql) == [
+        "SELECT, INSERT", "UPDATE (status)"]
+    assert "num_nonnulls(customer_id, lead_id, quotation_id, order_id) = 1" in sql
+    for signature in ("bizpilot_customer_shops(text, text, timestamptz)",
+                      "bizpilot_customer_view(text, text, timestamptz, uuid)",
+                      "bizpilot_customer_link(text, text, timestamptz, text, text, text)"):
+        assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in sql
+        assert f"GRANT EXECUTE ON FUNCTION {signature} TO bizpilot_authenticator" in sql
     assert "GRANT DELETE" not in sql
 
 

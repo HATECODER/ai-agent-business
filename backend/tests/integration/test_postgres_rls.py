@@ -2340,3 +2340,172 @@ def test_quotations_price_accept_and_convert_once(migrated_database, monkeypatch
         with pytest.raises(DBAPIError):
             with tenant_transaction(migrated_database, authority_a()) as connection:
                 connection.execute(text(statement))
+
+
+
+def test_customer_accounts_see_only_their_grants_and_never_staff_data(migrated_database, monkeypatch):
+    from backend.app.customers import (
+        CustomerDirectory,
+        CustomerInviteInput,
+        CustomerRejected,
+        DatabaseCustomerInvites,
+    )
+    from backend.app.pay_links import new_token, token_hash
+
+    monkeypatch.setenv("BIZPILOT_PUBLIC_APP_URL", "https://app.example")
+    engine = migrated_database
+    now = datetime.now(timezone.utc)
+    alice = VerifiedIdentity("https://identity.example", "customer-alice", now, now)
+    mallory = VerifiedIdentity("https://identity.example", "customer-mallory", now, now)
+    directory, invites = CustomerDirectory(engine), DatabaseCustomerInvites(engine)
+    resolve = persistent_authority_resolver(engine)
+
+    buyer, other = UUID("10000000-0000-0000-0000-0000000000d1"), UUID("10000000-0000-0000-0000-0000000000d2")
+    buyer_b = UUID("20000000-0000-0000-0000-0000000000d3")
+    orders = {"CUSTACC-A1": (TENANT_A, buyer), "CUSTACC-A2": (TENANT_A, buyer),
+              "CUSTACC-A3": (TENANT_A, other), "CUSTACC-B1": (TENANT_B, buyer_b)}
+    order_ids = {key: UUID(int=0xD100 + index) for index, key in enumerate(orders)}
+    quote_id = UUID("10000000-0000-0000-0000-0000000000d9")
+    tokens = {name: new_token() for name in ("pay", "pay_b", "pay_old", "quote")}
+    with engine.begin() as connection:
+        for customer, tenant, key in ((buyer, TENANT_A, "CUSTACC-BUYER"), (other, TENANT_A, "CUSTACC-OTHER"),
+                                      (buyer_b, TENANT_B, "CUSTACC-BUYER-B")):
+            connection.execute(text("""
+                INSERT INTO customers (id, tenant_id, customer_key, display_name, source_reference,
+                                       source_version, observed_at)
+                VALUES (:c, :t, :k, 'Private Name', 'test', 'v1', CURRENT_TIMESTAMP)
+            """), {"c": customer, "t": tenant, "k": key})
+        for key, (tenant, customer) in orders.items():
+            connection.execute(text("""
+                INSERT INTO orders (id, tenant_id, customer_id, order_key, order_date, status,
+                    total_amount_minor, amount_received_minor, source_reference, source_version, observed_at)
+                VALUES (:o, :t, :c, :k, DATE '2027-06-01', 'delivered', 200000, 50000, 'test', 'v1',
+                    CURRENT_TIMESTAMP)
+            """), {"o": order_ids[key], "t": tenant, "c": customer, "k": key})
+        connection.execute(text("""
+            INSERT INTO quotations (id, tenant_id, quote_key, proposal_id, customer_id, customer_name,
+                valid_until, subtotal_minor, total_minor, approved_by_membership_id)
+            VALUES (:q, :t, 'QT-CUSTACC', gen_random_uuid(), :c, 'Private Name',
+                CURRENT_DATE + 7, 90000, 90000, :m)
+        """), {"q": quote_id, "t": TENANT_A, "c": buyer, "m": MEMBERSHIP_A})
+        for name, tenant, order, member, expires in (
+                ("pay", TENANT_A, "CUSTACC-A1", MEMBERSHIP_A, "1 day"),
+                ("pay_b", TENANT_B, "CUSTACC-B1", MEMBERSHIP_B, "1 day"),
+                ("pay_old", TENANT_A, "CUSTACC-A3", MEMBERSHIP_A, "-1 day")):
+            connection.execute(text(f"""
+                INSERT INTO invoice_links (id, tenant_id, order_id, token_hash, created_by_membership_id,
+                    created_at, expires_at)
+                VALUES (gen_random_uuid(), :t, :o, :h, :m, CURRENT_TIMESTAMP - INTERVAL '2 days',
+                    CURRENT_TIMESTAMP + INTERVAL '{expires}')
+            """), {"t": tenant, "o": order_ids[order], "h": token_hash(tokens[name]), "m": member})
+        connection.execute(text("""
+            INSERT INTO quotation_links (id, tenant_id, quotation_id, token_hash, created_by_membership_id,
+                expires_at)
+            VALUES (gen_random_uuid(), :t, :q, :h, :m, CURRENT_TIMESTAMP + INTERVAL '1 day')
+        """), {"t": TENANT_A, "q": quote_id, "h": token_hash(tokens["quote"]), "m": MEMBERSHIP_A})
+
+    # A new login sees nothing, and bad links reveal nothing.
+    assert directory.shops(alice) == []
+    assert directory.view(alice, TENANT_A) is None
+    assert directory.link(alice, "alice@example.com", "pay", tokens["pay_old"]).outcome == "not_found"
+    assert directory.link(alice, "alice@example.com", "pay", "B" * 22).outcome == "not_found"
+    assert directory.link(alice, "alice@example.com", "pay", "not a token").outcome == "not_found"
+    assert directory.link(alice, "alice@example.com", "quote", tokens["pay"]).outcome == "not_found"
+    assert directory.link(alice, "not an email", "pay", tokens["pay"]).outcome == "invalid"
+
+    # A pay link grants that one invoice, never the customer's other orders.
+    linked = directory.link(alice, "Alice@Example.com", "pay", tokens["pay"])
+    assert (linked.outcome, linked.shop_id) == ("linked", TENANT_A)
+    assert directory.link(alice, "alice@example.com", "pay", tokens["pay"]).outcome == "already"
+    view = directory.view(alice, TENANT_A)
+    assert view.full_history is False
+    assert [(o.order_key, o.outstanding_minor) for o in view.orders] == [("CUSTACC-A1", 150000)]
+    assert view.quotations == []
+    assert "Private Name" not in view.model_dump_json()
+    assert directory.view(alice, TENANT_B) is None
+    assert directory.link(alice, "alice@example.com", "quote", tokens["quote"]).outcome == "linked"
+    assert [q.quote_key for q in directory.view(alice, TENANT_A).quotations] == ["QT-CUSTACC"]
+
+    # A customer is never a member: every staff route keeps refusing them.
+    with pytest.raises(AuthorizationDenied):
+        resolve(alice, str(TENANT_A))
+
+    # Only a member who may manage leads invites; the invited email accepts once.
+    staff = replace(authority_a(), role=MerchantRole.OPERATIONS)
+    with pytest.raises(AuthorizationDenied):
+        invites.invite(staff, CustomerInviteInput(customer_key="CUSTACC-BUYER"), "test")
+    with pytest.raises(CustomerRejected):
+        invites.invite(authority_b(), CustomerInviteInput(customer_key="CUSTACC-BUYER"), "test")
+    created = invites.invite(authority_a(), CustomerInviteInput(customer_key="custacc-buyer",
+                                                                email="Alice@Example.com"), "test")
+    token = created.invite_url.rsplit("/", 1)[1]
+    assert created.invite_url.startswith("https://app.example/my/join/")
+    with tenant_transaction(engine, authority_a()) as connection:
+        stored = connection.execute(text("SELECT token_hash FROM customer_invitations")).scalars().all()
+    assert token not in stored and token_hash(token) in stored
+    assert directory.link(mallory, "mallory@example.com", "invite", token).outcome == "wrong_email"
+    assert directory.link(alice, "alice@example.com", "invite", token).outcome == "linked"
+    assert directory.link(alice, "alice@example.com", "invite", token).outcome == "used"
+    view = directory.view(alice, TENANT_A)
+    assert view.full_history is True
+    assert sorted(o.order_key for o in view.orders) == ["CUSTACC-A1", "CUSTACC-A2"]  # never CUSTACC-A3
+
+    # A forwarded pay link exposes that invoice only.
+    assert directory.link(mallory, "mallory@example.com", "pay", tokens["pay"]).outcome == "linked"
+    view = directory.view(mallory, TENANT_A)
+    assert (view.full_history, [o.order_key for o in view.orders]) == (False, ["CUSTACC-A1"])
+
+    # Shops stay apart: tenant B's link adds tenant B, with only its own order.
+    assert directory.link(alice, "alice@example.com", "pay", tokens["pay_b"]).outcome == "linked"
+    assert sorted(shop.shop_id for shop in directory.shops(alice)) == sorted([TENANT_A, TENANT_B])
+    assert [o.order_key for o in directory.view(alice, TENANT_B).orders] == ["CUSTACC-B1"]
+
+    # Members see only their own shop's grants and cannot create one themselves.
+    with engine.begin() as connection:
+        alice_links = connection.execute(text("""
+            SELECT l.id FROM customer_links AS l JOIN identities AS i ON i.id = l.identity_id
+             WHERE i.subject = 'customer-alice' AND l.tenant_id = :t
+        """), {"t": TENANT_A}).scalars().all()
+    assert len(alice_links) == 3  # pay link, quote link, invite
+    with tenant_transaction(engine, authority_a()) as connection:
+        assert connection.execute(text("SELECT count(*) FROM customer_links")).scalar_one() == 4
+    with tenant_transaction(engine, authority_b()) as connection:
+        assert connection.execute(text("SELECT count(*) FROM customer_links")).scalar_one() == 1
+    with pytest.raises(DBAPIError):
+        with tenant_transaction(engine, authority_a()) as connection:
+            connection.execute(text("""
+                INSERT INTO customer_links (id, tenant_id, identity_id, customer_id, linked_via)
+                SELECT gen_random_uuid(), :t, id, :c, 'invite' FROM identities WHERE subject = 'customer-mallory'
+            """), {"t": TENANT_A, "c": buyer})
+
+    # Revoking ends access on the next request; another shop cannot revoke it.
+    with pytest.raises(CustomerRejected):
+        invites.revoke_link(authority_b(), alice_links[0], "test")
+    with pytest.raises(AuthorizationDenied):
+        invites.revoke_link(staff, alice_links[0], "test")
+    for link_id in alice_links:
+        invites.revoke_link(authority_a(), link_id, "test")
+    assert directory.view(alice, TENANT_A) is None
+    assert [o.order_key for o in directory.view(mallory, TENANT_A).orders] == ["CUSTACC-A1"]  # her own grant stays
+    assert [shop.shop_id for shop in directory.shops(alice)] == [TENANT_B]
+    with pytest.raises(CustomerRejected):
+        invites.revoke_link(authority_a(), alice_links[0], "test")
+
+    # A forced sign-out also ends customer access.
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE identities SET tokens_valid_after = CURRENT_TIMESTAMP + INTERVAL '1 minute' "
+                                "WHERE subject = 'customer-alice'"))
+    assert directory.shops(alice) == []
+    assert directory.link(alice, "alice@example.com", "pay", tokens["pay"]).outcome == "denied"
+
+    # Expired invitations stop working, and a revoked one cannot be used.
+    late = invites.invite(authority_a(), CustomerInviteInput(customer_key="CUSTACC-OTHER"), "test")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE customer_invitations SET created_at = CURRENT_TIMESTAMP - INTERVAL '8 days', "
+                                "expires_at = CURRENT_TIMESTAMP - INTERVAL '1 day' WHERE id = :i"), {"i": late.id})
+    assert directory.link(mallory, "mallory@example.com", "invite", late.invite_url.rsplit("/", 1)[1]).outcome == "expired"
+    with pytest.raises(CustomerRejected):
+        invites.invite(authority_a(), CustomerInviteInput(lead_key="LD-NOPE"), "test")
+    pending = invites.invite(authority_a(), CustomerInviteInput(customer_key="CUSTACC-OTHER"), "test")
+    invites.revoke_invitation(authority_a(), pending.id, "test")
+    assert directory.link(mallory, "mallory@example.com", "invite", pending.invite_url.rsplit("/", 1)[1]).outcome == "used"
