@@ -34,14 +34,9 @@ AND bizpilot_has_active_membership(
 )
 """
 
-# The caller's active identity, honouring a forced sign-out (tokens_valid_after).
-_ME = """
-SELECT i.id FROM public.identities AS i
- WHERE i.issuer = auth_issuer AND i.subject = auth_subject AND i.status = 'active'
-   AND (i.tokens_valid_after IS NULL OR token_issued_at >= i.tokens_valid_after)
-"""
-
-_SHOPS = f"""
+# Both functions find the caller's active identity the same way, honouring a forced
+# sign-out (tokens_valid_after).
+_SHOPS = """
 CREATE FUNCTION bizpilot_customer_shops(
     auth_issuer text, auth_subject text, token_issued_at timestamptz
 ) RETURNS TABLE (shop_id uuid, shop_name text, linked_at timestamptz)
@@ -51,7 +46,9 @@ AS $$
       FROM public.customer_links AS link
       JOIN public.tenants AS tenant ON tenant.id = link.tenant_id AND tenant.status = 'active'
       LEFT JOIN public.business_profiles AS profile ON profile.tenant_id = tenant.id
-     WHERE link.identity_id = ({_ME}) AND link.revoked_at IS NULL
+     WHERE link.identity_id = (SELECT i.id FROM public.identities AS i
+                          WHERE i.issuer = auth_issuer AND i.subject = auth_subject AND i.status = 'active'
+                            AND (i.tokens_valid_after IS NULL OR token_issued_at >= i.tokens_valid_after)) AND link.revoked_at IS NULL
      GROUP BY tenant.id, profile.shop_name, tenant.display_name
      ORDER BY 2, 1
      LIMIT 50
@@ -60,7 +57,7 @@ $$
 
 # NULL when the caller has no live grant in that shop. Only the columns the public quotation
 # and pay pages already show; never another customer's name, phone or anything internal.
-_VIEW = f"""
+_VIEW = """
 CREATE FUNCTION bizpilot_customer_view(
     auth_issuer text, auth_subject text, token_issued_at timestamptz, shop uuid
 ) RETURNS jsonb
@@ -70,7 +67,9 @@ AS $$
         SELECT link.customer_id, link.lead_id, link.quotation_id, link.order_id
           FROM public.customer_links AS link
           JOIN public.tenants AS tenant ON tenant.id = link.tenant_id AND tenant.status = 'active'
-         WHERE link.tenant_id = shop AND link.revoked_at IS NULL AND link.identity_id = ({_ME})
+         WHERE link.tenant_id = shop AND link.revoked_at IS NULL AND link.identity_id = (SELECT i.id FROM public.identities AS i
+                          WHERE i.issuer = auth_issuer AND i.subject = auth_subject AND i.status = 'active'
+                            AND (i.tokens_valid_after IS NULL OR token_issued_at >= i.tokens_valid_after))
     ), quotes AS (
         SELECT q.id, q.quote_key, q.status, q.valid_until, q.total_minor, q.order_id, q.created_at
           FROM public.quotations AS q
