@@ -2519,3 +2519,41 @@ def test_customer_accounts_see_only_their_grants_and_never_staff_data(migrated_d
     assert [i.id for i in invites.access(authority_a(), customer_key="CUSTACC-OTHER").invitations] == [pending.id]
     invites.revoke_invitation(authority_a(), pending.id, "test")
     assert directory.link(mallory, "mallory@example.com", "invite", pending.invite_url.rsplit("/", 1)[1]).outcome == "used"
+
+
+def test_a_typed_phone_that_matches_a_lead_is_marked_not_verified(migrated_database, monkeypatch):
+    from backend.app.inbox import DatabaseInbox
+    from backend.app.leads import LeadInput
+    from backend.app.widget import DatabaseWidgetChat, DatabaseWidgetSettings, WidgetSettingsInput, session_hash
+
+    monkeypatch.setenv("BIZPILOT_TURNSTILE_SECRET", "x")
+    settings, chat, inbox = (DatabaseWidgetSettings(migrated_database), DatabaseWidgetChat(migrated_database),
+                             DatabaseInbox(migrated_database))
+    now = settings.get(authority_a())
+    saved = settings.save(authority_a(), WidgetSettingsInput(
+        enabled=True, allowed_origins=["https://phone-check.example"], daily_message_cap=300,
+        record_version=now.record_version), "test")
+
+    def visit():
+        return session_hash(chat.start(saved.public_key, "https://phone-check.example")[1])
+
+    first, second, third = visit(), visit(), visit()
+    assert chat.capture_lead(first, LeadInput(name="Real Buyer", phone="01755500077", source="widget")) == "saved"
+    assert chat.capture_lead(second, LeadInput(name="Someone Else", phone="01755500077", source="widget")) == "saved"
+    assert chat.capture_lead(third, LeadInput(name="New Person", phone="01755500088", source="widget")) == "saved"
+    with migrated_database.begin() as connection:
+        marks = dict(connection.execute(text(
+            "SELECT session_token_hash, phone_matched FROM widget_sessions WHERE session_token_hash IN (:a, :b, :c)"),
+            {"a": first, "b": second, "c": third}).all())
+        lead_ids = connection.execute(text(
+            "SELECT DISTINCT lead_id FROM widget_sessions WHERE session_token_hash IN (:a, :b)"),
+            {"a": first, "b": second}).scalars().all()
+        notes = connection.execute(text(
+            "SELECT detail FROM lead_events WHERE lead_id = :l AND kind = 'message'"),
+            {"l": lead_ids[0]}).scalars().all()
+    # The same open lead keeps one record, but the second chat is marked: anyone can type a number.
+    assert marks == {first: False, second: True, third: False} and len(lead_ids) == 1
+    assert any("(not verified)" in note for note in notes)
+    assert chat.reply(second, "A person will reply.", "discount")
+    ticket, = [t for t in inbox.view(authority_a()).tickets if t.customer_name == "Real Buyer"]
+    assert ticket.phone_unverified is True

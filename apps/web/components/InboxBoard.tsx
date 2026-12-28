@@ -31,7 +31,7 @@ export function InboxBoard({ workspaceName, roleLabel, state, view }: Props) {
         ? <div className="panel"><EmptyState icon={MessageSquareText} title="No chats need you">When a visitor asks for a discount, has a complaint or wants a person, the chat appears here.</EmptyState></div>
         : <section className="panel purchase-section" aria-label="Chats"><ul className="row-list">{view.tickets.map(ticket => <li key={ticket.ticket_key}>
             <a href={`/inbox/${ticket.ticket_key}`}>
-              <span className="row-main"><strong>{ticket.customer_name ?? "Website visitor"}</strong><small>{REASON_NAMES[ticket.reason]} · {ticket.assigned_to_you ? "Yours" : ticket.assigned_to ? `With ${ticket.assigned_to}` : ticket.status === "resolved" ? "Closed" : "Nobody has it yet"}</small></span>
+              <span className="row-main"><strong>{ticket.customer_name ?? "Website visitor"}{ticket.phone_unverified && <span className="unverified-tag">Phone not verified</span>}</strong><small>{REASON_NAMES[ticket.reason]} · {ticket.assigned_to_you ? "Yours" : ticket.assigned_to ? `With ${ticket.assigned_to}` : ticket.status === "resolved" ? "Closed" : "Nobody has it yet"}</small></span>
               <TicketChip ticket={ticket} />
             </a>
           </li>)}</ul></section>}

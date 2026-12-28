@@ -102,6 +102,7 @@ export function TicketSheet({ workspaceName, roleLabel, state, detail, permissio
             <dl className="fact-list">
               <div><dt>Name</dt><dd><a href={`/leads/${lead.lead_key}`}>{lead.name}</a></dd></div>
               <div><dt>Phone</dt><dd>{phoneText(lead)}</dd></div>
+              {ticket?.phone_unverified && <p className="notice warning unverified-note" role="note">Matched only by the phone number the visitor typed. It may not be this customer: check before sharing order or payment details.</p>}
               <div><dt>Status</dt><dd>{STATUS_NAMES[lead.status]}</dd></div>
               <div><dt>Interested in</dt><dd>{lead.interest || "Not noted"}</dd></div>
             </dl>

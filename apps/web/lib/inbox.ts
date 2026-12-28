@@ -9,6 +9,8 @@ export interface Ticket {
   ticket_key: string; reason: TicketReason; status: TicketStatus; opened_at: string; first_reply_at: string | null; resolved_at: string | null;
   assigned_to: string | null; assigned_to_you: boolean; lead_key: string | null; customer_name: string | null;
   waiting_minutes: number; needs_reply: boolean; chat_ended: boolean;
+  /** Linked to an existing lead only by a phone the visitor typed: it may not be them. */
+  phone_unverified?: boolean;
 }
 export interface InboxView { tickets: Ticket[]; open_count: number; median_first_reply_minutes: number | null; }
 export interface TicketMessage { position: number; role: "customer" | "agent" | "owner"; body: string; created_at: string; }

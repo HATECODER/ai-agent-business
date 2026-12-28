@@ -228,7 +228,8 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
         assert f"CREATE TABLE {table}" in sql
         assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
     assert re.findall(r"GRANT ([^;]*) ON widget_sessions TO bizpilot_runtime", sql) == [
-        "SELECT (id, tenant_id, lead_id, last_position, created_at, expires_at)", "UPDATE (last_position, expires_at)"]
+        "SELECT (id, tenant_id, lead_id, last_position, created_at, expires_at)", "UPDATE (last_position, expires_at)",
+        "SELECT (phone_matched)"]
     assert not re.search(r"GRANT [A-Z, ]*INSERT[A-Z, ]* ON handoff_tickets", sql)
     assert "GRANT SELECT ON widget_messages TO bizpilot_runtime" in sql
     assert 'ALTER TABLE "follow_up_dismissals" FORCE ROW LEVEL SECURITY' in sql
@@ -254,6 +255,9 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
                       "bizpilot_customer_link(text, text, timestamptz, text, text, text)"):
         assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in sql
         assert f"GRANT EXECUTE ON FUNCTION {signature} TO bizpilot_authenticator" in sql
+    # A chat linked to an existing lead only by a typed phone is marked, and members can read the mark.
+    assert "GRANT SELECT (phone_matched) ON widget_sessions TO bizpilot_runtime" in sql
+    assert "(not verified)" in sql
     assert "GRANT DELETE" not in sql
 
 
