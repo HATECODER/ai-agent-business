@@ -6,6 +6,7 @@ test("signed-out visitors get the landing page with sign-up and sign-in", async 
   const start = page.getByRole("link", { name: "Get started" }).first();
   await expect(start).toHaveAttribute("href", /\/auth\/login\?screen_hint=signup/);
   await expect(page.getByRole("link", { name: "Sign in" }).first()).toHaveAttribute("href", /\/auth\/login/);
+  await expect(page.getByRole("link", { name: "Create a customer account" })).toHaveAttribute("href", "/auth/login?screen_hint=signup&returnTo=/my");
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /^index, follow$/);
   const overflow = await page.evaluate(() => document.body.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);

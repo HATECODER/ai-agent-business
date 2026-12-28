@@ -81,3 +81,21 @@ test("invitation pages are not indexed and leak no referrer", async ({ page }) =
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/u);
   await expect(page.locator('meta[name="referrer"]')).toHaveAttribute("content", "no-referrer");
 });
+
+test("the customer area never offers business creation and is not indexed", async ({ page }) => {
+  for (const path of ["/my", "/my/6f1c1c1e-2b9e-4b8a-9a5b-0c1d2e3f4a5b", "/my/join/abcDEF123_-abcDEF123_-"]) {
+    const response = await page.goto(path);
+    expect(response?.status(), path).toBeLessThan(500);
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/u);
+    await expect(page.getByText("Create your business")).toHaveCount(0);
+  }
+  await expect(page.locator('meta[name="referrer"]')).toHaveAttribute("content", "no-referrer");
+});
+
+test("cross-origin customer link requests are never accepted", async ({ request }) => {
+  const response = await request.post("/api/my/links", {
+    headers: { Origin: "https://attacker.invalid", "Content-Type": "application/json" },
+    data: { kind: "invite", token: "A".repeat(22) },
+  });
+  expect([403, 503]).toContain(response.status());
+});

@@ -1,12 +1,28 @@
-"""Customer account inputs and the directory's guards (no database needed)."""
+"""Customer accounts without a database: inputs, guards and the customer routes."""
 
 from datetime import datetime, timezone
+from uuid import UUID
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from backend.app.customers import CustomerDirectory, CustomerInviteInput, customer_invite_url
+from backend.app import customer_api
+from backend.app.api_auth import AuthServices
+from backend.app.customer_api import CustomerServices
+from backend.app.customers import (
+    CustomerDirectory,
+    CustomerInviteInput,
+    CustomerShop,
+    CustomerShopView,
+    LinkResult,
+    customer_invite_url,
+)
 from backend.app.identity import VerifiedIdentity
+from backend.app.main import create_app
+from backend.app.pay_api import SlidingWindowLimiter
+from backend.app.workspaces import EmailNotVerified
+from backend.tests.test_inventory_import import Verifier
 
 
 def test_an_invite_names_exactly_one_customer_or_lead():
@@ -35,3 +51,82 @@ def test_malformed_links_never_reach_the_database():
     for kind, token in (("pay", "short"), ("pay", "x" * 23), ("quote", "bad token with spaces"),
                         ("other", "A" * 22), ("invite", "")):
         assert directory.link(who, "a@b.example", kind, token).outcome == "not_found"  # type: ignore[arg-type]
+
+
+# --- Routes (no database): a verified login, never a workspace authority ---------------
+
+
+SHOP = UUID("10000000-0000-0000-0000-000000000001")
+BEARER = {"Authorization": "Bearer test-token"}
+
+
+class FakeDirectory:
+    def __init__(self, outcome="linked"):
+        self.outcome, self.calls = outcome, []
+
+    def shops(self, identity):
+        self.calls.append(("shops", identity.subject))
+        return [CustomerShop(shop_id=SHOP, shop_name="Nupur", linked_at=datetime.now(timezone.utc))]
+
+    def view(self, identity, shop_id):
+        self.calls.append(("view", shop_id))
+        if shop_id != SHOP:
+            return None
+        return CustomerShopView(shop_name="Nupur", contact_info="", full_history=False, quotations=[], orders=[])
+
+    def link(self, identity, email, kind, token):
+        self.calls.append(("link", email, kind, token))
+        return LinkResult(outcome=self.outcome, shop_id=SHOP if self.outcome in ("linked", "already") else None,
+                          shop_name="Nupur")
+
+
+def _client(directory, verified_email=lambda _token: "buyer@example.com"):
+    def no_membership(_identity, _tenant):
+        raise AssertionError("customer routes must never resolve a workspace membership")
+
+    auth = AuthServices(Verifier(), no_membership)
+    return TestClient(create_app(auth, customer_services=CustomerServices(directory, verified_email)))
+
+
+def test_customer_routes_need_a_login_but_no_workspace(monkeypatch):
+    monkeypatch.setattr(customer_api, "_LINK_LIMIT", SlidingWindowLimiter(20, 3600))
+    directory = FakeDirectory()
+    client = _client(directory)
+    assert client.get("/api/v1/my/shops").status_code == 401
+    shops = client.get("/api/v1/my/shops", headers=BEARER)
+    assert shops.status_code == 200 and shops.json()["shops"][0]["shop_name"] == "Nupur"
+    assert client.get(f"/api/v1/my/shops/{SHOP}", headers=BEARER).status_code == 200
+    missing = client.get("/api/v1/my/shops/20000000-0000-0000-0000-000000000001", headers=BEARER)
+    assert missing.status_code == 404 and missing.json()["detail"] == "This shop is not in your account."
+    assert client.get("/api/v1/my/shops/not-a-uuid", headers=BEARER).status_code == 422
+
+
+def test_linking_uses_the_verified_email_and_explains_every_outcome(monkeypatch):
+    monkeypatch.setattr(customer_api, "_LINK_LIMIT", SlidingWindowLimiter(50, 3600))
+    body = {"kind": "invite", "token": "A" * 22}
+    directory = FakeDirectory()
+    saved = _client(directory).post("/api/v1/my/links", headers=BEARER, json=body)
+    assert saved.status_code == 200 and saved.json() == {
+        "shop_id": str(SHOP), "shop_name": "Nupur", "added": True, "message": "Saved to your account."}
+    assert directory.calls[-1] == ("link", "buyer@example.com", "invite", "A" * 22)
+    for outcome, status in (("already", 200), ("not_found", 404), ("used", 410), ("expired", 410),
+                            ("wrong_email", 403), ("denied", 403)):
+        response = _client(FakeDirectory(outcome)).post("/api/v1/my/links", headers=BEARER, json=body)
+        assert response.status_code == status, outcome
+    for bad in ({"kind": "staff", "token": "A" * 22}, {"kind": "pay"}, {"kind": "pay", "token": "x" * 65}):
+        assert _client(FakeDirectory()).post("/api/v1/my/links", headers=BEARER, json=bad).status_code == 422
+
+    def unverified(_token):
+        raise EmailNotVerified("Verify your email address first.")
+
+    blocked = FakeDirectory()
+    assert _client(blocked, unverified).post("/api/v1/my/links", headers=BEARER, json=body).status_code == 403
+    assert blocked.calls == []
+
+
+def test_link_attempts_are_limited_per_login(monkeypatch):
+    monkeypatch.setattr(customer_api, "_LINK_LIMIT", SlidingWindowLimiter(2, 3600))
+    client = _client(FakeDirectory("not_found"))
+    statuses = [client.post("/api/v1/my/links", headers=BEARER, json={"kind": "pay", "token": "A" * 22}).status_code
+                for _ in range(3)]
+    assert statuses == [404, 404, 429]

@@ -3,6 +3,7 @@ import {
   MessagesSquare, Search, Send, ShieldCheck, Smartphone, Sparkles, TrendingUp, Users, Wallet, Workflow, X, type LucideIcon,
 } from "lucide-react";
 
+import { CUSTOMER_SIGN_UP } from "@/lib/customer-area";
 import type { LandingCopy, Lang } from "@/lib/landing-copy";
 import { ThemeToggle } from "../shell/ThemeToggle";
 import { LangToggle } from "./LangToggle";
@@ -66,6 +67,7 @@ export function Landing({ lang, copy }: { lang: Lang; copy: LandingCopy }) {
             <a className="secondary-button large" href={SIGN_IN}>{copy.hero.secondary}</a>
           </div>
           <p className="hero-note"><Smartphone size={15} aria-hidden="true" />{copy.hero.note}</p>
+          <p className="hero-customer">{copy.hero.customer} <a href={CUSTOMER_SIGN_UP}>{copy.hero.customerLink}</a></p>
         </div>
         <DemoCard copy={copy.demo} />
       </section>

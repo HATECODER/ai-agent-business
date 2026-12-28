@@ -6,7 +6,7 @@ export type Lang = "en" | "bn";
 
 export interface LandingCopy {
   nav: { how: string; agents: string; safety: string; faq: string; signIn: string; start: string; language: string };
-  hero: { eyebrow: string; title: string; accent: string; sub: string; primary: string; secondary: string; note: string };
+  hero: { eyebrow: string; title: string; accent: string; sub: string; primary: string; secondary: string; note: string; customer: string; customerLink: string };
   demo: { label: string; question: string; answerTitle: string; lines: string[]; proposal: string; approve: string; reject: string; by: string };
   steps: { title: string; sub: string; items: { title: string; body: string }[] };
   agents: { title: string; sub: string; groups: { name: string; blurb: string; items: string[] }[]; draftsOnly: string };
@@ -34,6 +34,8 @@ export const LANDING_COPY: Record<Lang, LandingCopy> = {
       primary: "Get started",
       secondary: "Sign in",
       note: "Runs in your browser on phone, tablet or computer.",
+      customer: "Buying from a shop?",
+      customerLink: "Create a customer account",
     },
     demo: {
       label: "Example conversation",
@@ -107,6 +109,8 @@ export const LANDING_COPY: Record<Lang, LandingCopy> = {
       primary: "শুরু করুন",
       secondary: "সাইন ইন",
       note: "ফোন, ট্যাবলেট বা কম্পিউটারের ব্রাউজারেই চলে।",
+      customer: "দোকান থেকে কিনছেন?",
+      customerLink: "কাস্টমার অ্যাকাউন্ট খুলুন",
     },
     demo: {
       label: "উদাহরণ কথোপকথন",

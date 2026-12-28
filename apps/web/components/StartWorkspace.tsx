@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Mail, Store } from "lucide-react";
+import { ArrowRight, Mail, ShoppingBag, Store } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { ROLE_LABELS, type WorkspaceChoice } from "@/lib/workspaces";
@@ -73,6 +73,7 @@ export function StartWorkspace({ workspaces, activeId, chosen, email, next }: Pr
         <ul className="start-paths" aria-label="Ways to start">
           <li><Store size={18} aria-hidden="true" /><span><strong>Own a shop?</strong> Create your business below. You become its owner.</span></li>
           <li><Mail size={18} aria-hidden="true" /><span><strong>Work at a shop?</strong> Open the invitation link your shop owner sent you, while signed in as {email || "this login"}.</span></li>
+          <li><ShoppingBag size={18} aria-hidden="true" /><span><strong>Buying from a shop?</strong> You don’t need a business. <a href="/my">Go to your customer area</a>.</span></li>
         </ul>
       </>}
     </section>

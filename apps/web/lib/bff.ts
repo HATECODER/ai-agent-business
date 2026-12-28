@@ -13,6 +13,7 @@ import type { InboxView } from "./inbox";
 import type { AgentCard, AgentProposal, BusinessProfileInput, ChatBody, ConversationSummary, Draft, ProfileView, PurchasesView, AppointmentsView, InvoiceList, InvoiceView, WorkflowList, WorkflowRuleBody, WorkflowRuleType } from "./agent-types";
 import { approvableActions } from "./agent-types";
 import type { AuditPage } from "./audit";
+import type { CustomerShop, CustomerShopView, LinkKind } from "./customer-area";
 import { fetchAllInventory, relayJson } from "./bff-relay";
 
 export interface WorkspaceSession {
@@ -759,6 +760,68 @@ export function createWorkspace(name: string): Promise<Response> {
 
 export function acceptInvitation(inviteToken: string): Promise<Response> {
   return withToken(token => joinThen("/api/v1/invitations/accept", { token: inviteToken }, token), "Invitations unavailable.");
+}
+
+// --- Customer area (/my): a login with grants in shops, never a workspace member ---------
+
+export type MyLoad =
+  | { state: "configuration" | "signed_out" | "unavailable" }
+  | { state: "ready"; email: string; shops: CustomerShop[]; hasWorkspace: boolean };
+
+/** The shops this login can see as a customer, and whether it also works in a business. */
+export async function loadMyShops(): Promise<MyLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration" };
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration" };
+  try {
+    const session = await auth0.getSession();
+    if (!session) return { state: "signed_out" };
+    const { token } = await auth0.getAccessToken();
+    const [shops, workspaces] = await Promise.all([
+      identityFetch("/api/v1/my/shops", token),
+      identityFetch("/api/v1/me/workspaces", token),
+    ]);
+    if (!shops.ok) return { state: "unavailable" };
+    const listed = workspaces.ok ? ((await workspaces.json()) as { workspaces?: unknown[] }).workspaces ?? [] : [];
+    return {
+      state: "ready",
+      email: typeof session.user.email === "string" ? session.user.email : "",
+      shops: ((await shops.json()) as { shops: CustomerShop[] }).shops,
+      hasWorkspace: listed.length > 0,
+    };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+export type MyShopLoad =
+  | { state: "configuration" | "signed_out" | "unavailable" | "not_found" }
+  | { state: "ready"; view: CustomerShopView };
+
+/** What this login may see in one shop. "not_found" also covers a shop that is not theirs. */
+export async function loadMyShop(shopId: string): Promise<MyShopLoad> {
+  if (!hasCompleteBffConfiguration()) return { state: "configuration" };
+  const auth0 = getAuth0Client();
+  if (!auth0) return { state: "configuration" };
+  try {
+    if (!(await auth0.getSession())) return { state: "signed_out" };
+    const { token } = await auth0.getAccessToken();
+    const response = await identityFetch(`/api/v1/my/shops/${encodeURIComponent(shopId)}`, token);
+    if (response.status === 404) return { state: "not_found" };
+    if (!response.ok) return { state: "unavailable" };
+    return { state: "ready", view: (await response.json()) as CustomerShopView };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+/** Save a quotation, pay or invitation link to the signed-in customer's account. */
+export function linkCustomer(kind: LinkKind, linkToken: string): Promise<Response> {
+  return withToken(async token => relayJson(await identityFetch("/api/v1/my/links", token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind, token: linkToken }),
+  })), "Your account is unavailable right now.");
 }
 
 export type MembersLoad =

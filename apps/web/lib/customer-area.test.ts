@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { CUSTOMER_SIGN_UP, isShopId, orderLabel, parseLinkBody, quoteLabel, takaFromMinor } from "./customer-area.ts";
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+const TOKEN = "abcdefghijklmnopqrstuv";
+
+test("only a known link kind with a well-formed token may be sent", () => {
+  assert.deepEqual(parseLinkBody({ kind: "invite", token: TOKEN }), { kind: "invite", token: TOKEN });
+  assert.deepEqual(parseLinkBody({ kind: "quote", token: TOKEN }), { kind: "quote", token: TOKEN });
+  for (const body of [
+    {}, { kind: "invite" }, { kind: "admin", token: TOKEN }, { kind: "invite", token: TOKEN + "x" },
+    { kind: "invite", token: "abc/../defghijklmnopqrs" }, { kind: "invite", token: 42 }, { kind: ["invite"], token: TOKEN },
+  ]) assert.equal(parseLinkBody(body as Record<string, unknown>), null, JSON.stringify(body));
+});
+
+test("shop ids are lowercase uuids", () => {
+  assert.equal(isShopId("6f1c1c1e-2b9e-4b8a-9a5b-0c1d2e3f4a5b"), true);
+  assert.equal(isShopId("6F1C1C1E-2B9E-4B8A-9A5B-0C1D2E3F4A5B"), false);
+  assert.equal(isShopId("../dashboard"), false);
+});
+
+test("amounts show taka, paisa only when present", () => {
+  assert.equal(takaFromMinor(0), "৳0");
+  assert.equal(takaFromMinor(150000), "৳1,500");
+  assert.equal(takaFromMinor(150050), "৳1,500.50");
+  assert.equal(takaFromMinor(7), "৳0.07");
+});
+
+test("quotation and order labels speak to the customer", () => {
+  assert.equal(quoteLabel({ status: "sent", valid_until: "2026-12-01" }, "2026-12-29"), "Expired");
+  assert.equal(quoteLabel({ status: "sent", valid_until: "2026-12-29" }, "2026-12-29"), "Sent to you");
+  assert.equal(quoteLabel({ status: "accepted", valid_until: "2026-12-01" }, "2026-12-29"), "Accepted");
+  assert.equal(orderLabel({ status: "confirmed", outstanding_minor: 50000 }), "Confirmed · ৳500 due");
+  assert.equal(orderLabel({ status: "delivered", outstanding_minor: 0 }), "Delivered · Paid");
+  assert.equal(orderLabel({ status: "cancelled", outstanding_minor: 50000 }), "Cancelled");
+});
+
+test("customer sign-up lands in the customer area, never business creation", () => {
+  assert.match(CUSTOMER_SIGN_UP, /screen_hint=signup/);
+  assert.match(CUSTOMER_SIGN_UP, /returnTo=\/my$/);
+  assert.match(read("../components/landing/Landing.tsx"), /CUSTOMER_SIGN_UP/);
+  for (const path of [
+    "../app/my/page.tsx", "../app/my/[shopId]/page.tsx", "../app/my/join/[token]/page.tsx",
+    "../components/customer/CustomerFrame.tsx", "../components/customer/CustomerHome.tsx",
+    "../components/customer/CustomerShopPage.tsx", "../components/customer/CustomerJoin.tsx",
+  ]) {
+    const source = read(path);
+    assert.doesNotMatch(source, /Create your business|AppShell/, path);
+  }
+  for (const path of ["../app/my/page.tsx", "../app/my/[shopId]/page.tsx", "../app/my/join/[token]/page.tsx"]) {
+    assert.match(read(path), /index: false/, path);
+  }
+  assert.match(read("../app/my/join/[token]/page.tsx"), /no-referrer/);
+});
+
+test("the link route checks origin and body, and the API asks only for a login", () => {
+  const route = read("../app/api/my/links/route.ts");
+  assert.match(route, /guardedJson\(request, true\)/);
+  assert.match(route, /parseLinkBody/);
+  const api = read("../../../backend/app/customer_api.py");
+  assert.match(api, /require_identity/);
+  assert.doesNotMatch(api, /require_tenant_authority/);
+});

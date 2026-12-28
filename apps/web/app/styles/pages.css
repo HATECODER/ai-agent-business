@@ -136,3 +136,16 @@
 .start-paths li { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); line-height: 1.5; }
 .start-paths svg { color: var(--brand); flex: none; margin-top: 2px; }
 .start-paths strong { color: var(--ink); }
+
+/* Customer area (/my): a customer is never a workspace member. */
+.customer-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
+.customer-who { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.customer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.customer-empty, .customer-hint { margin: 0; color: var(--muted); font-size: var(--text-sm); line-height: 1.55; }
+.customer-hint { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-3); }
+.customer-back { display: inline-flex; align-items: center; gap: 6px; color: var(--brand-ink); font-size: var(--text-sm); font-weight: 600; }
+.customer-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.customer-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.customer-amount { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); }
+.hero-customer { margin: 10px 0 0; color: var(--muted); font-size: var(--text-sm); }
+.hero-customer a { color: var(--brand-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
