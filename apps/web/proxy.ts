@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuth0Client } from "@/lib/auth0";
 import { hasCompleteBffConfiguration, readAuth0Config, readBffConfig } from "@/lib/bff-config";
 import { TURNSTILE_ORIGIN, frameAncestors, widgetKeyFromPath } from "@/lib/widget";
+import { isMerchantPage, needsWorkspaceChoice, startPath } from "@/lib/workspace-route";
 
 /** Which websites may show this shop's chat in a frame. Anything unexpected means none. */
 async function widgetAncestors(key: string): Promise<string> {
@@ -37,6 +38,19 @@ function contentSecurityPolicy(nonce: string, ancestors = "'none'"): string {
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   if (request.nextUrl.pathname.startsWith("/auth/") && hasCompleteBffConfiguration()) {
     return (await getAuth0Client()!.middleware(request)) as NextResponse;
+  }
+
+  // A signed-in login that has not chosen a workspace picks one first, instead of landing on
+  // another business's pages and seeing "access denied". The API still checks membership.
+  if (hasCompleteBffConfiguration() && isMerchantPage(request.nextUrl.pathname)) {
+    try {
+      const session = await getAuth0Client()!.getSession(request);
+      if (needsWorkspaceChoice(request.nextUrl.pathname, session)) {
+        return NextResponse.redirect(new URL(startPath(request.nextUrl.pathname, request.nextUrl.search), request.url));
+      }
+    } catch {
+      // Session store unreachable: let the page render its own "unavailable" state.
+    }
   }
 
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");

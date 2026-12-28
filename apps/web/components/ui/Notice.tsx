@@ -28,7 +28,7 @@ export function StateNotice({ state, subject, title, denied }: { state: LoadStat
     </section>;
   }
   if (state === "denied") {
-    return <Notice tone="warning" title="Access denied">{denied} <a href="/start">Choose another workspace</a></Notice>;
+    return <Notice tone="warning" title="Not available for your role">{denied} Ask the owner if you need it, or <a href="/start">switch workspace</a>.</Notice>;
   }
   return <Notice tone="error" title={`${title} unavailable`}>The BizPilot service could not be reached. Try again in a minute.</Notice>;
 }

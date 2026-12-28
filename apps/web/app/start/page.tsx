@@ -4,11 +4,13 @@ import type { Metadata } from "next";
 import { StartWorkspace } from "@/components/StartWorkspace";
 import { loadStart } from "@/lib/bff";
 import { PublicFrame } from "@/components/ui/PublicFrame";
+import { safeNext } from "@/lib/workspace-route";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Choose a workspace · BizPilot", robots: { index: false, follow: false } };
 
-export default async function StartPage() {
+export default async function StartPage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
+  const { next } = await searchParams;
   const result = await loadStart();
   if (result.state === "signed_out") {
     return <PublicFrame><section className="panel pay-card">
@@ -31,5 +33,5 @@ export default async function StartPage() {
       <h1>Workspaces unavailable</h1><p>Try again in a minute.</p>
     </section></PublicFrame>;
   }
-  return <StartWorkspace workspaces={result.workspaces} activeId={result.active.id} chosen={result.chosen} email={result.email} />;
+  return <StartWorkspace workspaces={result.workspaces} activeId={result.active.id} chosen={result.chosen} email={result.email} next={safeNext(next)} />;
 }

@@ -132,3 +132,7 @@
 .welcome-points { list-style: none; margin: 4px 0; padding: 0; display: grid; gap: 8px; }
 .welcome-points li { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); }
 .welcome-points svg { color: var(--brand); }
+.start-paths { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 10px; }
+.start-paths li { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); line-height: 1.5; }
+.start-paths svg { color: var(--brand); flex: none; margin-top: 2px; }
+.start-paths strong { color: var(--ink); }
