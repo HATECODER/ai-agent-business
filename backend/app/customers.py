@@ -13,6 +13,7 @@ granted only by the shop's invitation, so a forwarded link never exposes past pu
 from __future__ import annotations
 
 import re
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -38,8 +39,10 @@ from backend.app.pay_links import (
     token_hash,
 )
 from backend.app.quotations import PublicQuotation, display_status
+from backend.app.widget import session_hash
 
 INVITE_TTL = timedelta(days=7)
+
 LinkKind = Literal["quote", "pay", "invite"]
 LINK_OUTCOMES = ("linked", "already", "not_found", "used", "expired", "wrong_email", "invalid", "denied")
 _KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
@@ -88,6 +91,17 @@ class CustomerShopView(BaseModel):
     full_history: bool
     quotations: list[CustomerQuote]
     orders: list[CustomerOrder]
+
+
+class CustomerChatMessage(BaseModel):
+    role: Literal["customer", "agent", "owner"]
+    body: str
+    created_at: datetime
+
+
+class CustomerChats(BaseModel):
+    available: bool  # the shop has its chat switched on
+    messages: list[CustomerChatMessage]
 
 
 class LinkResult(BaseModel):
@@ -162,6 +176,28 @@ class CustomerDirectory:
                                 "SELECT bizpilot_submit_payment_claim(:h, :method, :trx, :last3)",
                                 {"method": method, "trx": trx_id, "last3": sender_last3}) or "not_found"
         return ClaimResult(status=status, message=CLAIM_MESSAGES.get(status, CLAIM_MESSAGES["invalid"]))
+
+    # Chat from the customer area: the website chat, started by the login instead of a visitor check.
+    def chat_start(self, identity: VerifiedIdentity, shop_id: UUID) -> tuple[str, str]:
+        """("started", session token), or why not: "off" or "not_found"."""
+        token = secrets.token_urlsafe(16)
+        rows = self._rows("SELECT bizpilot_customer_chat_start(:i, :s, :at, :shop, :h) AS status",
+                          {**self._who(identity), "shop": shop_id, "h": session_hash(token)})
+        status = rows[0]["status"] if rows else "not_found"
+        return status, token if status == "started" else ""
+
+    def chat_owns(self, identity: VerifiedIdentity, shop_id: UUID, token: str) -> bool:
+        if not TOKEN_PATTERN.fullmatch(token or ""):
+            return False
+        rows = self._rows("SELECT bizpilot_customer_chat_owns(:i, :s, :at, :shop, :h) AS owns",
+                          {**self._who(identity), "shop": shop_id, "h": session_hash(token)})
+        return bool(rows and rows[0]["owns"])
+
+    def chats(self, identity: VerifiedIdentity, shop_id: UUID) -> CustomerChats | None:
+        rows = self._rows("SELECT bizpilot_customer_chats(:i, :s, :at, :shop) AS chats",
+                          {**self._who(identity), "shop": shop_id})
+        data = rows[0]["chats"] if rows else None
+        return CustomerChats(**data) if data else None
 
     def link(self, identity: VerifiedIdentity, email: str, kind: LinkKind, token: str) -> LinkResult:
         if kind not in ("quote", "pay", "invite") or not TOKEN_PATTERN.fullmatch(token or ""):

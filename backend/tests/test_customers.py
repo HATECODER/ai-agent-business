@@ -12,6 +12,7 @@ from backend.app.api_auth import AuthServices
 from backend.app.authorization import AuthorizationDenied, MerchantRole
 from backend.app.customer_api import CustomerServices
 from backend.app.customers import (
+    CustomerChats,
     CustomerDirectory,
     CustomerInviteInput,
     CustomerRejected,
@@ -28,6 +29,7 @@ from backend.app.main import create_app
 from backend.app.pay_api import SlidingWindowLimiter
 from backend.app.pay_links import ClaimResult
 from backend.app.quotations import PublicQuotation
+from backend.app.widget import MessageList, session_hash
 from backend.app.workspaces import EmailNotVerified
 from backend.tests.test_agents import HEADERS, authority
 from backend.tests.test_agents import Verifier as AgentVerifier
@@ -255,3 +257,74 @@ def test_accepting_and_reporting_are_limited_per_login(monkeypatch):
     first = client.post(f"/api/v1/my/shops/{SHOP}/quotations/QT-0001/accept", headers=BEARER)
     second = client.post(f"/api/v1/my/shops/{SHOP}/quotations/QT-0001/accept", headers=BEARER)
     assert (first.status_code, second.status_code) == (200, 429)
+
+
+# --- Chat from the customer area ------------------------------------------------------
+
+
+class ChatDirectory(FakeDirectory):
+    def __init__(self, start="started", owns=True):
+        super().__init__()
+        self.start_status, self.owns = start, owns
+
+    def chat_start(self, identity, shop_id):
+        self.calls.append(("chat_start", shop_id))
+        return self.start_status, "T" * 22 if self.start_status == "started" else ""
+
+    def chat_owns(self, identity, shop_id, token):
+        self.calls.append(("chat_owns", token))
+        return self.owns
+
+    def chats(self, identity, shop_id):
+        return CustomerChats(available=True, messages=[]) if shop_id == SHOP else None
+
+
+class RecordingChat:
+    def __init__(self):
+        self.received = []
+
+    def receive(self, session, message):
+        self.received.append((session, message))
+        return {"status": "ok", "history": [], "shop": {}, "position": 1}
+
+    def reply(self, session, message, handoff=None):
+        return 2
+
+    def messages(self, session, after):
+        return MessageList(messages=[], waiting=False)
+
+
+def _chat_client(directory, chat):
+    def no_membership(_identity, _tenant):
+        raise AssertionError("customer routes must never resolve a workspace membership")
+
+    services = CustomerServices(directory, lambda _token: "buyer@example.com", None, chat, lambda: None)
+    return TestClient(create_app(AuthServices(Verifier(), no_membership), customer_services=services))
+
+
+def test_a_customer_chats_only_in_their_own_session(monkeypatch):
+    for name in ("_CHAT_SENDS", "_CHAT_READS", "_CHAT_STARTS"):
+        monkeypatch.setattr(customer_api, name, SlidingWindowLimiter(50, 60))
+    directory, chat = ChatDirectory(), RecordingChat()
+    client = _chat_client(directory, chat)
+    base = f"/api/v1/my/shops/{SHOP}/chat"
+    assert client.get(base).status_code == 401
+    assert client.get(base, headers=BEARER).json() == {"available": True, "messages": []}
+    assert client.get(f"/api/v1/my/shops/{UUID(int=5)}/chat", headers=BEARER).status_code == 404
+    assert client.post(f"{base}/start", headers=BEARER).json() == {"token": "T" * 22}
+    sent = client.post(f"{base}/message", headers=BEARER, json={"token": "T" * 22, "message": "  amar order?  "})
+    assert sent.status_code == 200 and chat.received == [(session_hash("T" * 22), "amar order?")]
+    assert client.post(f"{base}/messages", headers=BEARER, json={"token": "T" * 22}).status_code == 200
+
+    # Someone else's session, or one whose grant was removed, cannot be used.
+    other = _chat_client(ChatDirectory(owns=False), RecordingChat())
+    for action, body in (("message", {"token": "T" * 22, "message": "hi"}), ("messages", {"token": "T" * 22})):
+        assert other.post(f"{base}/{action}", headers=BEARER, json=body).status_code == 404
+
+
+def test_a_chat_starts_only_where_the_shop_allows_it(monkeypatch):
+    monkeypatch.setattr(customer_api, "_CHAT_STARTS", SlidingWindowLimiter(50, 60))
+    off = _chat_client(ChatDirectory("off"), RecordingChat()).post(f"/api/v1/my/shops/{SHOP}/chat/start", headers=BEARER)
+    assert off.status_code == 409 and "switched off" in off.json()["detail"]
+    missing = _chat_client(ChatDirectory("not_found"), RecordingChat())
+    assert missing.post(f"/api/v1/my/shops/{SHOP}/chat/start", headers=BEARER).status_code == 404

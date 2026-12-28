@@ -13,7 +13,7 @@ import os
 import re
 import secrets
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -245,6 +245,10 @@ class DatabaseWidgetChat:
         return self._call("bizpilot_widget_capture_lead", hash=session, name=lead.name, phone=lead.phone,
                           interest=lead.interest)
 
+    def my_orders(self, session: str) -> dict[str, Any] | None:
+        """A signed-in customer's own quotations and orders in this shop; None for a guest chat."""
+        return self._call("bizpilot_widget_my_orders", hash=session)
+
 
 
 # --- Turnstile ---------------------------------------------------------------------
@@ -294,6 +298,14 @@ SALES_AGENT = AgentSpec(
     "called back, ask for their name and mobile number, then call capture_lead once they give a "
     "name. For a complaint, a custom order, or when they want a person, call request_handoff and "
     "tell them the shop will reply.",
+)
+
+# In the customer area the visitor is signed in, so they may also ask about their own orders.
+SIGNED_IN_SALES_AGENT = replace(
+    SALES_AGENT, tools=(*SALES_AGENT.tools, "widget_my_orders"),
+    instructions=SALES_AGENT.instructions + " This customer is signed in: for their own quotations, orders, "
+    "bills or what they still owe, call widget_my_orders and repeat only what it returns. It is the shop's "
+    "record; a payment they report shows only after the shop confirms it.",
 )
 
 
@@ -353,6 +365,19 @@ def _capture_lead(ctx: ChatContext, args: dict) -> ToolResult:
     return ToolResult({"saved": saved, "say": "The shop will contact you."}, "Lead saved")
 
 
+def _my_orders(ctx: ChatContext, _args: dict) -> ToolResult:
+    view = ctx.chat.my_orders(ctx.session)
+    if not view:
+        return ToolResult({"error": "Only a signed-in customer's own orders can be shown."}, "My orders")
+    return ToolResult({
+        "quotations": [{"quote": q["quote_key"], "status": q["status"], "valid_until": q["valid_until"],
+                        "total_bdt": q["total_minor"] // 100} for q in view["quotations"][:10]],
+        "orders": [{"order": o["order_key"], "date": o["order_date"], "status": o["status"],
+                    "total_bdt": o["total_minor"] // 100, "paid_bdt": o["received_minor"] // 100,
+                    "due_bdt": max(o["outstanding_minor"], 0) // 100} for o in view["orders"][:10]],
+    }, "My orders")
+
+
 def _request_handoff(ctx: ChatContext, args: dict) -> ToolResult:
     reason = args.get("reason")
     if reason not in ("complaint", "custom_order", "human_requested", "discount"):
@@ -378,6 +403,8 @@ CHAT_TOOLS: dict[str, AgentTool] = {tool.name: tool for tool in (
                       phone={"type": "string", "description": "Bangladeshi mobile number"},
                       interest={"type": "string", "description": "What they want, in a few words"}),
               _capture_lead),
+    AgentTool("widget_my_orders", "The signed-in customer's own quotations and orders in this shop: "
+              "status, total_bdt, paid_bdt and due_bdt.", _params(), _my_orders),
     AgentTool("request_handoff", "Ask a person from the shop to take over.",
               _params(("reason",), reason={"type": "string",
                                            "enum": ["complaint", "custom_order", "human_requested", "discount"]}),
@@ -451,8 +478,9 @@ class ChatReply(BaseModel):
 
 
 def answer_visitor(chat: DatabaseWidgetChat, session: str, message: str, today: date,
-                   get_model: Callable[[], ChatModel | None]) -> ChatReply:
-    """Store the visitor's message, decide the reply and store that too."""
+                   get_model: Callable[[], ChatModel | None], signed_in: bool = False) -> ChatReply:
+    """Store the visitor's message, decide the reply and store that too. ``signed_in``: a chat from
+    the customer area, whose agent may also read the customer's own orders (the database decides)."""
     language = detect_language(message)
     received = chat.receive(session, message)
     if received["status"] == "expired":
@@ -466,7 +494,9 @@ def answer_visitor(chat: DatabaseWidgetChat, session: str, message: str, today: 
         reason, answer = decided
     else:
         context = ChatContext(chat, session, received["shop"], today)
-        answer = _model_answer(context, received["history"], message, get_model()) or localized(language, *_FALLBACK)
+        answer = (_model_answer(context, received["history"], message, get_model(),
+                                SIGNED_IN_SALES_AGENT if signed_in else SALES_AGENT)
+                  or localized(language, *_FALLBACK))
         reason = context.handoff
     position = chat.reply(session, answer, reason)
     if position is None:  # while the reply was being written, a person took the chat or it ended
@@ -476,13 +506,14 @@ def answer_visitor(chat: DatabaseWidgetChat, session: str, message: str, today: 
     return ChatReply(status="answered", reply=answer, position=position, waiting=reason is not None)
 
 
-def _model_answer(context: ChatContext, history: list[dict], message: str, model: ChatModel | None) -> str | None:
+def _model_answer(context: ChatContext, history: list[dict], message: str, model: ChatModel | None,
+                  spec: AgentSpec = SALES_AGENT) -> str | None:
     """The sales agent's reply, or None when it failed or stated something no tool returned."""
     if model is None:
         return None
     turns = [{"role": "user" if h["role"] == "customer" else "assistant", "content": h["body"]} for h in history]
     try:
-        reply = run_agent(spec=SALES_AGENT, message=message, history=turns, context=context, model=model,
+        reply = run_agent(spec=spec, message=message, history=turns, context=context, model=model,
                           limits=CHAT_LIMITS, registry=CHAT_TOOLS, instructions=INSTRUCTIONS)
     except AgentRunFailed:
         return None

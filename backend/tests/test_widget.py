@@ -16,6 +16,7 @@ from backend.app.widget import (
     _FALLBACK,
     CHAT_TOOLS,
     SALES_AGENT,
+    SIGNED_IN_SALES_AGENT,
     ChatContext,
     ChatMessage,
     MessageList,
@@ -187,8 +188,44 @@ def test_lead_capture_validates_what_the_model_passes():
 
 
 def test_the_agent_has_only_its_four_tools():
-    assert set(SALES_AGENT.tools) == set(CHAT_TOOLS)
+    assert set(SALES_AGENT.tools) == set(CHAT_TOOLS) - {"widget_my_orders"}
+    # Only a signed-in customer's chat may read their own orders; the database decides whose.
+    assert set(SIGNED_IN_SALES_AGENT.tools) == set(CHAT_TOOLS)
     assert not any(tool.writes_proposal for tool in CHAT_TOOLS.values())
+
+
+class SignedInChat(FakeChat):
+    def __init__(self, view):
+        super().__init__()
+        self.view = view
+
+    def my_orders(self, _session):
+        return self.view
+
+
+MY_VIEW = {"quotations": [], "orders": [{"order_key": "ORD-7", "order_date": "2026-12-01", "status": "confirmed",
+                                         "total_minor": 200000, "received_minor": 50000, "outstanding_minor": 150000}]}
+
+
+def test_a_signed_in_customer_hears_their_own_dues_from_the_shop_record():
+    call = ModelReply(tool_calls=(ToolCall("1", "widget_my_orders", {}),))
+    chat = SignedInChat(MY_VIEW)
+    model = ScriptedModel(call, ModelReply(content="Order ORD-7: 1500 taka is still due."))
+    reply = answer_visitor(chat, "s", "amar baki koto?", TODAY, lambda: model, signed_in=True)
+    assert reply.status == "answered" and "1500" in reply.reply
+
+
+def test_a_guest_chat_cannot_read_orders():
+    call = ModelReply(tool_calls=(ToolCall("1", "widget_my_orders", {}),))
+    # The guest agent does not offer the tool; even if a model asked for it, nothing is read.
+    model = ScriptedModel(call, ModelReply(content="Order ORD-7: 1500 taka is still due."))
+    chat = SignedInChat(MY_VIEW)
+    reply = answer_visitor(chat, "s", "amar baki koto?", TODAY, lambda: model)
+    assert "1500" not in reply.reply
+    empty = SignedInChat(None)
+    model = ScriptedModel(call, ModelReply(content="Order ORD-7: 1500 taka is still due."))
+    reply = answer_visitor(empty, "s", "amar baki koto?", TODAY, lambda: model, signed_in=True)
+    assert "1500" not in reply.reply  # no record, so the number is not backed by any tool
 
 
 @pytest.mark.parametrize("status,expected", [("session_limit", "closed"), ("daily_limit", "closed"), ("expired", "expired")])

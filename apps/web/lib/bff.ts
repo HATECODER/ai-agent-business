@@ -857,6 +857,11 @@ export async function loadMyDocument<T>(shopId: string, kind: "quotations" | "in
   }
 }
 
+/** A read in the customer area (e.g. the shop chat's history), as the signed-in customer. */
+export function forwardMyGet(path: string): Promise<Response> {
+  return withToken(async token => relayJson(await identityFetch(path, token)), "Your account is unavailable right now.");
+}
+
 /** Accept a quotation, or report a payment, as the signed-in customer. */
 export function forwardMyDocument(path: string, body?: unknown): Promise<Response> {
   return withToken(async token => relayJson(await identityFetch(path, token, {

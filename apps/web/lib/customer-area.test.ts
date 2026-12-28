@@ -65,7 +65,7 @@ test("the link route checks origin and body, and the API asks only for a login",
   assert.match(route, /parseLinkBody/);
   const api = read("../../../backend/app/customer_api.py");
   const myRoutes = api.match(/@router\.\w+\("\/api\/v1\/my[\s\S]*?(?=@router|return router)/g) ?? [];
-  assert.equal(myRoutes.length, 7);
+  assert.equal(myRoutes.length, 11);
   for (const route of myRoutes) {
     assert.match(route, /Depends\(require_identity\)/);
     assert.doesNotMatch(route, /require_tenant_authority/);
@@ -131,4 +131,15 @@ test("documents open in the customer area only through the customer's own login"
   for (const path of ["../components/QuotePage.tsx", "../components/PayPage.tsx"]) {
     assert.match(read(path), /credentials: submitPath \? "same-origin" : "omit"/, path);
   }
+});
+
+test("the customer chat goes through the customer's session, never a visitor check or a link", () => {
+  const route = read("../app/api/my/shops/[shopId]/chat/[action]/route.ts");
+  assert.match(route, /guardedJson\(request, true\)[\s\S]*isShopId[\s\S]*CHAT_ACTIONS/);
+  assert.match(route, /MAX_CHAT_CHARS/);
+  const chat = read("../components/customer/CustomerChat.tsx");
+  assert.match(chat, /credentials: "same-origin"/);
+  assert.doesNotMatch(chat, /turnstile|sessionStorage|localStorage/i); // the session token stays in memory
+  const api = read("../../../backend/app/customer_api.py");
+  assert.match(api, /_own_chat\(request, signed_in, shop_id, body\.token\)[\s\S]*signed_in=True/);
 });

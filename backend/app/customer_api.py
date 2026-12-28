@@ -18,6 +18,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Path, Query, Request
 from pydantic import BaseModel, Field
 
+from backend.app.ai.model import ChatModel
 from backend.app.api_auth import (
     SignedIn,
     deny_request,
@@ -25,8 +26,10 @@ from backend.app.api_auth import (
     require_tenant_authority,
 )
 from backend.app.authorization import AuthorizationDenied, TenantAuthority
+from backend.app.business_date import business_date
 from backend.app.customers import (
     CreatedCustomerInvite,
+    CustomerChats,
     CustomerDirectory,
     CustomerInviteInput,
     CustomerRejected,
@@ -41,6 +44,16 @@ from backend.app.pay_api import SlidingWindowLimiter
 from backend.app.pay_links import ClaimResult, PublicInvoice
 from backend.app.quotations import PublicQuotation
 from backend.app.quotations_api import ACCEPT_MESSAGES, AcceptResult
+from backend.app.widget import (
+    MAX_MESSAGE_CHARS,
+    ChatReply,
+    DatabaseWidgetChat,
+    MessageList,
+    WidgetUnavailable,
+    answer_visitor,
+    session_hash,
+    widget_model,
+)
 from backend.app.workspaces import (
     EmailLookup,
     EmailNotVerified,
@@ -54,14 +67,18 @@ class CustomerServices:
     directory: CustomerDirectory
     verified_email: EmailLookup
     invites: DatabaseCustomerInvites | None = None
+    chat: DatabaseWidgetChat | None = None
+    model: Callable[[], ChatModel | None] = lambda: None
 
 
 def customer_services_from_env() -> CustomerServices:
     from backend.app.database import create_database_engine
     from backend.app.memberships import create_auth_engine
 
-    return CustomerServices(CustomerDirectory(create_auth_engine()), userinfo_email_lookup(),
-                            DatabaseCustomerInvites(create_database_engine()))
+    auth_engine, model = create_auth_engine(), widget_model()
+    return CustomerServices(CustomerDirectory(auth_engine), userinfo_email_lookup(),
+                            DatabaseCustomerInvites(create_database_engine()), DatabaseWidgetChat(auth_engine),
+                            lambda: model)
 
 
 class MyShops(BaseModel):
@@ -97,6 +114,25 @@ _LINK_LIMIT = SlidingWindowLimiter(20, 3600)
 # Opening documents, and accepting or reporting a payment, per login (per API instance).
 _OPEN_LIMIT = SlidingWindowLimiter(60, 60)
 _ACT_LIMIT = SlidingWindowLimiter(10, 3600)
+
+
+# Chat from the customer area: per login (per API instance). The AI caps are in the database.
+_CHAT_SENDS, _CHAT_READS, _CHAT_STARTS = SlidingWindowLimiter(10, 60), SlidingWindowLimiter(40, 60), SlidingWindowLimiter(10, 3600)
+_CHAT_ENDED = "This chat has ended. Start a new one."
+
+
+class ChatToken(BaseModel):
+    token: str
+
+
+class ChatSend(BaseModel):
+    token: str = Field(min_length=22, max_length=22)
+    message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+
+
+class ChatPoll(BaseModel):
+    token: str = Field(min_length=22, max_length=22)
+    after: int = Field(default=0, ge=0, le=100_000)
 
 
 class ClaimBody(BaseModel):
@@ -176,6 +212,64 @@ def customer_router(get_services: Callable[[Request], CustomerServices]) -> APIR
         directory = get_services(request).directory
         return _directory_call(request, lambda: directory.claim(
             signed_in.identity, shop_id, order_key, body.method, body.trx_id, body.sender_last3))
+
+    def _chat(request: Request) -> DatabaseWidgetChat:
+        chat = get_services(request).chat
+        if chat is None:
+            deny_request(request, "customer_chat_configuration", 503, "The chat is unavailable.")
+        return chat
+
+    def _own_chat(request: Request, signed_in: SignedIn, shop_id: UUID, token: str) -> str:
+        directory = get_services(request).directory
+        if not _directory_call(request, lambda: directory.chat_owns(signed_in.identity, shop_id, token)):
+            deny_request(request, "customer_chat_ended", 404, _CHAT_ENDED)
+        return session_hash(token)
+
+    @router.get("/api/v1/my/shops/{shop_id}/chat", response_model=CustomerChats)
+    def my_chats(shop_id: UUID, request: Request, signed_in: SignedIn = Depends(require_identity)) -> CustomerChats:
+        directory = get_services(request).directory
+        chats = _directory_call(request, lambda: directory.chats(signed_in.identity, shop_id))
+        if chats is None:
+            deny_request(request, "customer_shop_not_found", 404, "This shop is not in your account.")
+        return chats
+
+    @router.post("/api/v1/my/shops/{shop_id}/chat/start", response_model=ChatToken)
+    def my_chat_start(shop_id: UUID, request: Request, signed_in: SignedIn = Depends(require_identity)) -> ChatToken:
+        _limit(request, _CHAT_STARTS, signed_in)
+        directory = get_services(request).directory
+        status, token = _directory_call(request, lambda: directory.chat_start(signed_in.identity, shop_id))
+        if status == "off":
+            deny_request(request, "customer_chat_off", 409, "This shop's chat is switched off. Contact the shop directly.")
+        if status != "started":
+            deny_request(request, "customer_shop_not_found", 404, "This shop is not in your account.")
+        return ChatToken(token=token)
+
+    @router.post("/api/v1/my/shops/{shop_id}/chat/message", response_model=ChatReply)
+    def my_chat_send(shop_id: UUID, body: ChatSend, request: Request,
+                     signed_in: SignedIn = Depends(require_identity)) -> ChatReply:
+        message = " ".join(body.message.split())
+        if not message:
+            deny_request(request, "customer_chat_invalid", 422, "Write a message first.")
+        _limit(request, _CHAT_SENDS, signed_in)
+        session = _own_chat(request, signed_in, shop_id, body.token)
+        services = get_services(request)
+        try:
+            return answer_visitor(_chat(request), session, message, business_date(), services.model, signed_in=True)
+        except WidgetUnavailable:
+            deny_request(request, "customer_chat_unavailable", 503, "The chat is unavailable.")
+
+    @router.post("/api/v1/my/shops/{shop_id}/chat/messages", response_model=MessageList)
+    def my_chat_read(shop_id: UUID, body: ChatPoll, request: Request,
+                     signed_in: SignedIn = Depends(require_identity)) -> MessageList:
+        _limit(request, _CHAT_READS, signed_in)
+        session = _own_chat(request, signed_in, shop_id, body.token)
+        try:
+            messages = _chat(request).messages(session, body.after)
+        except WidgetUnavailable:
+            deny_request(request, "customer_chat_unavailable", 503, "The chat is unavailable.")
+        if messages is None:
+            deny_request(request, "customer_chat_ended", 404, _CHAT_ENDED)
+        return messages
 
     @router.post("/api/v1/my/links", response_model=LinkResponse)
     def link(body: LinkBody, request: Request, signed_in: SignedIn = Depends(require_identity)) -> LinkResponse:

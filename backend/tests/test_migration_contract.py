@@ -229,7 +229,7 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
         assert f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY' in sql
     assert re.findall(r"GRANT ([^;]*) ON widget_sessions TO bizpilot_runtime", sql) == [
         "SELECT (id, tenant_id, lead_id, last_position, created_at, expires_at)", "UPDATE (last_position, expires_at)",
-        "SELECT (phone_matched)"]
+        "SELECT (phone_matched)", "SELECT (identity_id)"]
     assert not re.search(r"GRANT [A-Z, ]*INSERT[A-Z, ]* ON handoff_tickets", sql)
     assert "GRANT SELECT ON widget_messages TO bizpilot_runtime" in sql
     assert 'ALTER TABLE "follow_up_dismissals" FORCE ROW LEVEL SECURITY' in sql
@@ -261,6 +261,11 @@ def test_initial_migration_renders_required_rls_contract(monkeypatch, capsys):
     signature = "bizpilot_customer_document(text, text, timestamptz, uuid, text, text)"
     assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in sql
     assert f"GRANT EXECUTE ON FUNCTION {signature} TO bizpilot_authenticator" in sql
+    for signature in ("bizpilot_customer_chat_start(text, text, timestamptz, uuid, text)",
+                      "bizpilot_customer_chat_owns(text, text, timestamptz, uuid, text)",
+                      "bizpilot_customer_chats(text, text, timestamptz, uuid)", "bizpilot_widget_my_orders(text)"):
+        assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in sql
+        assert f"GRANT EXECUTE ON FUNCTION {signature} TO bizpilot_authenticator" in sql
     assert "GRANT DELETE" not in sql
 
 

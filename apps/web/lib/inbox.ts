@@ -11,6 +11,8 @@ export interface Ticket {
   waiting_minutes: number; needs_reply: boolean; chat_ended: boolean;
   /** Linked to an existing lead only by a phone the visitor typed: it may not be them. */
   phone_unverified?: boolean;
+  /** Started by a signed-in customer from the customer area. */
+  verified_customer?: boolean;
 }
 export interface InboxView { tickets: Ticket[]; open_count: number; median_first_reply_minutes: number | null; }
 export interface TicketMessage { position: number; role: "customer" | "agent" | "owner"; body: string; created_at: string; }

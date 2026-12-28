@@ -122,3 +122,14 @@ test("cross-origin customer accepts and payment reports are never accepted", asy
     expect([403, 503], path).toContain(response.status());
   }
 });
+
+test("cross-origin customer chat requests are never accepted", async ({ request }) => {
+  const shop = "6f1c1c1e-2b9e-4b8a-9a5b-0c1d2e3f4a5b";
+  for (const action of ["start", "message", "messages"]) {
+    const response = await request.post(`/api/my/shops/${shop}/chat/${action}`, {
+      headers: { Origin: "https://attacker.invalid", "Content-Type": "application/json" },
+      data: { token: "A".repeat(22), message: "hi" },
+    });
+    expect([403, 503], action).toContain(response.status());
+  }
+});

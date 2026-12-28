@@ -49,6 +49,7 @@ class Ticket(BaseModel):
     needs_reply: bool
     chat_ended: bool  # the visitor's page no longer receives replies
     phone_unverified: bool = False  # linked to an existing lead only by a phone the visitor typed
+    verified_customer: bool = False  # started by a signed-in customer from the customer area
 
 
 class TicketMessage(BaseModel):
@@ -76,6 +77,7 @@ _TICKETS = """
     SELECT h.id, h.session_id, h.ticket_key, h.reason, h.status, h.opened_at, h.first_reply_at, h.resolved_at,
         h.assigned_membership_id, m.email, m.role AS member_role, l.id AS lead_id, l.lead_key, l.customer_id,
         l.display_name, s.expires_at <= CURRENT_TIMESTAMP AS chat_ended, s.phone_matched AS phone_unverified,
+        s.identity_id IS NOT NULL AS verified_customer,
         h.status <> 'resolved' AND (last_owner.at IS NULL OR last_customer.at > last_owner.at) AS needs_reply,
         GREATEST(0, floor(EXTRACT(epoch FROM CURRENT_TIMESTAMP - CASE WHEN last_owner.at IS NULL THEN h.opened_at
             ELSE COALESCE(last_customer.at, h.opened_at) END) / 60))::integer AS waiting_minutes
@@ -97,7 +99,7 @@ def _ticket(row, authority: TenantAuthority) -> Ticket:
     assignee = ((row["email"] if shows_email else None) or row["member_role"]) if row["assigned_membership_id"] else None
     return Ticket(**{name: row[name] for name in (
         "ticket_key", "reason", "status", "opened_at", "first_reply_at", "resolved_at", "lead_key",
-        "waiting_minutes", "needs_reply", "chat_ended", "phone_unverified")}, customer_name=row["display_name"], assigned_to=assignee,
+        "waiting_minutes", "needs_reply", "chat_ended", "phone_unverified", "verified_customer")}, customer_name=row["display_name"], assigned_to=assignee,
         assigned_to_you=str(row["assigned_membership_id"]) == authority.membership_id)
 
 

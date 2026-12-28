@@ -30,6 +30,11 @@ export interface CustomerShopView {
   full_history: boolean;
   quotations: CustomerQuote[]; orders: CustomerOrder[];
 }
+export interface CustomerChatMessage { role: "customer" | "agent" | "owner"; body: string; created_at: string }
+/** The customer's earlier chats with one shop, and whether the shop's chat is on. */
+export interface CustomerChats { available: boolean; messages: CustomerChatMessage[] }
+export const CHAT_ACTIONS = ["start", "message", "messages"] as const;
+
 export interface LinkResponse { shop_id: string; shop_name: string; added: boolean; message: string }
 
 export function isShopId(value: string): boolean {

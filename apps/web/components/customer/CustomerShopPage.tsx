@@ -1,6 +1,7 @@
 import { ArrowLeft, FileText, Info, Receipt } from "lucide-react";
 
 import { type CustomerShopView, orderLabel, quoteLabel, takaFromMinor } from "@/lib/customer-area";
+import { CustomerChat } from "./CustomerChat";
 import { CustomerFrame } from "./CustomerFrame";
 
 /** One shop, as the customer sees it: only what their grants allow, as the shop's own pages show it. */
@@ -35,5 +36,6 @@ export function CustomerShopPage({ shopId, view, today }: { shopId: string; view
           </ul>}
       {[...view.quotations, ...view.orders].some(item => !item.can_open) && <p className="answer-meta">Items without a link have no open page from the shop right now. Ask the shop to send it again.</p>}
     </section>
+    <CustomerChat shopId={shopId} shopName={view.shop_name} />
   </CustomerFrame>;
 }

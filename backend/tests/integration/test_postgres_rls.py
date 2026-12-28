@@ -2572,3 +2572,91 @@ def test_a_typed_phone_that_matches_a_lead_is_marked_not_verified(migrated_datab
     assert chat.reply(second, "A person will reply.", "discount")
     ticket, = [t for t in inbox.view(authority_a()).tickets if t.customer_name == "Real Buyer"]
     assert ticket.phone_unverified is True
+
+
+def test_a_signed_in_customer_chats_as_their_own_lead(migrated_database, monkeypatch):
+    from backend.app.customers import CustomerDirectory, DatabaseCustomerInvites
+    from backend.app.inbox import DatabaseInbox
+    from backend.app.pay_links import new_token, token_hash
+    from backend.app.widget import DatabaseWidgetChat, DatabaseWidgetSettings, WidgetSettingsInput, session_hash
+
+    monkeypatch.setenv("BIZPILOT_TURNSTILE_SECRET", "x")
+    engine = migrated_database
+    now = datetime.now(timezone.utc)
+    carol = VerifiedIdentity("https://identity.example", "customer-carol", now, now)
+    dave = VerifiedIdentity("https://identity.example", "customer-dave", now, now)
+    directory, chat, inbox = CustomerDirectory(engine), DatabaseWidgetChat(engine), DatabaseInbox(engine)
+    settings = DatabaseWidgetSettings(engine)
+    customer, order, pay = UUID(int=0xC4A1), UUID(int=0xC4A2), new_token()
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO customers (id, tenant_id, customer_key, display_name, source_reference, source_version, observed_at)
+            VALUES (:c, :t, 'CHAT-BUYER', 'Carol Private', 'test', 'v1', CURRENT_TIMESTAMP)
+        """), {"c": customer, "t": TENANT_A})
+        connection.execute(text("""
+            INSERT INTO orders (id, tenant_id, customer_id, order_key, order_date, status, total_amount_minor,
+                amount_received_minor, source_reference, source_version, observed_at)
+            VALUES (:o, :t, :c, 'CHAT-O1', DATE '2027-06-01', 'confirmed', 120000, 0, 'test', 'v1', CURRENT_TIMESTAMP)
+        """), {"o": order, "t": TENANT_A, "c": customer})
+        connection.execute(text("""
+            INSERT INTO invoice_links (id, tenant_id, order_id, token_hash, created_by_membership_id, expires_at)
+            VALUES (gen_random_uuid(), :t, :o, :h, :m, CURRENT_TIMESTAMP + INTERVAL '1 day')
+        """), {"t": TENANT_A, "o": order, "h": token_hash(pay), "m": MEMBERSHIP_A})
+    assert directory.link(carol, "carol@example.com", "pay", pay).outcome == "linked"
+
+    def widget(enabled):
+        current = settings.get(authority_a())
+        origins = current.allowed_origins or ["https://chat-test.example"]
+        return settings.save(authority_a(), WidgetSettingsInput(
+            enabled=enabled, allowed_origins=origins, daily_message_cap=300,
+            record_version=current.record_version), "test")
+
+    # Only a login with a grant here, and only while the shop's chat is on.
+    assert directory.chat_start(dave, TENANT_A) == ("not_found", "") and directory.chats(dave, TENANT_A) is None
+    widget(False)
+    assert directory.chat_start(carol, TENANT_A)[0] == "off" and directory.chats(carol, TENANT_A).available is False
+    saved = widget(True)
+    status, token = directory.chat_start(carol, TENANT_A)
+    assert status == "started" and directory.chat_start(carol, TENANT_B)[0] == "not_found"
+    assert directory.chat_start(carol, TENANT_A)[0] == "started"  # a second chat keeps the same lead
+    with engine.begin() as connection:
+        leads = connection.execute(text("""
+            SELECT DISTINCT s.lead_id, l.customer_id, l.display_name FROM widget_sessions AS s
+              JOIN leads AS l ON l.tenant_id = s.tenant_id AND l.id = s.lead_id
+              JOIN identities AS i ON i.id = s.identity_id WHERE i.subject = 'customer-carol'
+        """)).all()
+        grants = connection.execute(text("""
+            SELECT linked_via FROM customer_links AS l JOIN identities AS i ON i.id = l.identity_id
+             WHERE i.subject = 'customer-carol' AND l.revoked_at IS NULL ORDER BY linked_via
+        """)).scalars().all()
+    # A pay link alone never ties the chat to the shop's customer record: only an invitation does.
+    assert len(leads) == 1 and leads[0].customer_id is None and leads[0].display_name == "carol@example.com"
+    assert grants == ["chat", "pay_link"]
+
+    # The session is theirs alone.
+    assert directory.chat_owns(carol, TENANT_A, token) and not directory.chat_owns(dave, TENANT_A, token)
+    assert not directory.chat_owns(carol, TENANT_B, token)
+    session = session_hash(token)
+    assert chat.receive(session, "amar order?")["status"] == "ok" and chat.reply(session, "Seen.", "human_requested")
+    assert [m.role for m in directory.chats(carol, TENANT_A).messages] == ["customer", "agent"]
+
+    # The agent may read this customer's own orders; a guest chat reads nothing.
+    mine = chat.my_orders(session)
+    assert [o["order_key"] for o in mine["orders"]] == ["CHAT-O1"] and "Carol Private" not in str(mine)
+    guest = session_hash(chat.start(saved.public_key, saved.allowed_origins[0])[1])
+    assert chat.my_orders(guest) is None
+
+    # Members see the chat as from a signed-in customer.
+    ticket, = [t for t in inbox.view(authority_a()).tickets if t.customer_name == "carol@example.com"]
+    assert ticket.verified_customer is True
+
+    # Taking access away ends the chat and its reads.
+    with engine.begin() as connection:
+        links = connection.execute(text("""
+            SELECT l.id FROM customer_links AS l JOIN identities AS i ON i.id = l.identity_id
+             WHERE i.subject = 'customer-carol' AND l.revoked_at IS NULL
+        """)).scalars().all()
+    for link_id in links:
+        DatabaseCustomerInvites(engine).revoke_link(authority_a(), link_id, "test")
+    assert not directory.chat_owns(carol, TENANT_A, token) and directory.chat_start(carol, TENANT_A)[0] == "not_found"
+    assert chat.my_orders(session) is None
