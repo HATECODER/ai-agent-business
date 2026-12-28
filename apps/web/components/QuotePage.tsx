@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
 
 import { money, type PublicQuotation } from "@/lib/quotations";
@@ -8,7 +8,7 @@ import { QuoteSummary } from "./QuoteLines";
 import { PublicFrame } from "./ui/PublicFrame";
 
 /** What the customer sees: the shop, the prices and an Accept button. Accepting places no order by itself. */
-export function QuotePage({ token, quote }: { token: string; quote: PublicQuotation }) {
+export function QuotePage({ token, quote, save = null }: { token: string; quote: PublicQuotation; save?: ReactNode }) {
   const [status, setStatus] = useState(quote.status);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -43,5 +43,6 @@ export function QuotePage({ token, quote }: { token: string; quote: PublicQuotat
           <button type="button" className="primary-button" disabled={busy} onClick={accept}><Check size={16} aria-hidden="true" />{busy ? "Sending…" : "Accept · রাজি আছি"}</button></>}
       {error && <p className="proposal-error" role="alert">{error}</p>}
     </section>
+    {save}
   </PublicFrame>;
 }

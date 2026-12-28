@@ -2,11 +2,17 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { PayPage } from "@/components/PayPage";
-import { loadPublicInvoice } from "@/lib/bff";
+import { SaveToAccount } from "@/components/customer/SaveToAccount";
+import { customerSignedIn, loadPublicInvoice } from "@/lib/bff";
 import { PAY_TOKEN_PATTERN } from "@/lib/pay";
 import { PublicFrame } from "@/components/ui/PublicFrame";
 
 export const dynamic = "force-dynamic";
+
+async function saveBox(kind: "quote" | "pay", token: string) {
+  const signedIn = await customerSignedIn();
+  return signedIn === null ? null : <SaveToAccount kind={kind} token={token} signedIn={signedIn} />;
+}
 export const metadata: Metadata = {
   title: "Pay your invoice",
   robots: { index: false, follow: false },
@@ -31,5 +37,5 @@ export default async function PayLinkPage({ params }: { params: Promise<{ token:
       <p>{result.state === "busy" ? "Too many requests. Wait a minute and refresh." : "This page is unavailable right now. Try again in a minute."}</p>
     </section></PublicFrame>;
   }
-  return <PayPage token={token} invoice={result.invoice} />;
+  return <PayPage token={token} invoice={result.invoice} save={await saveBox("pay", token)} />;
 }

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { UserRound } from "lucide-react";
 
+import { PortalAccessPanel } from "@/components/customer/PortalAccessPanel";
 import { AppShell } from "@/components/shell/AppShell";
 import { Timeline } from "@/components/Timeline";
 import { StateNotice } from "@/components/ui/Notice";
@@ -28,6 +29,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     <PageHeader icon={UserRound} eyebrow="Customer" title={view ? view.name : customerKey} back={{ href: "/leads", label: "Leads" }}
       description="Every order, payment, conversation and lead note for this customer, newest first." />
     <StateNotice state={result.state} subject="customers" title="Customer" denied="Your role cannot see customer details." />
+    {view && result.state === "ready" && result.workspace.permissions.includes("leads.read") && <PortalAccessPanel target={{ customer_key: customerKey }} canManage={result.workspace.permissions.includes("leads.manage")} />}
     {view && <Timeline page={view.timeline} href={`/customers/${customerKey}`} older={before !== null} />}
   </AppShell>;
 }

@@ -764,6 +764,18 @@ export function acceptInvitation(inviteToken: string): Promise<Response> {
 
 // --- Customer area (/my): a login with grants in shops, never a workspace member ---------
 
+/** Whether a public link page can offer "Save to my account": null when sign-in is not set up. */
+export async function customerSignedIn(): Promise<boolean | null> {
+  if (!hasCompleteBffConfiguration()) return null;
+  const auth0 = getAuth0Client();
+  if (!auth0) return null;
+  try {
+    return Boolean(await auth0.getSession());
+  } catch {
+    return null;
+  }
+}
+
 export type MyLoad =
   | { state: "configuration" | "signed_out" | "unavailable" }
   | { state: "ready"; email: string; shops: CustomerShop[]; hasWorkspace: boolean };
@@ -859,6 +871,28 @@ export async function loadMembersWorkspace(): Promise<MembersLoad> {
 
 export function forwardInvite(body: { email: string; role: Role }): Promise<Response> {
   return forwardJson("/api/v1/invitations", body, "Invitations unavailable.");
+}
+
+/** The shop's view of who can open a customer or lead in the customer portal. */
+export async function forwardPortalAccess(query: string): Promise<Response> {
+  const config = readBffConfig();
+  const auth0 = getAuth0Client();
+  const session = auth0 ? await auth0.getSession() : null;
+  if (!auth0 || !session) return Response.json({ detail: "Authentication required." }, { status: 401 });
+  try {
+    const { token } = await auth0.getAccessToken();
+    return await relayJson(await apiFetch(`/api/v1/customer-portal?${query}`, token, activeWorkspace(session, config).id));
+  } catch {
+    return Response.json({ detail: "Customer portal unavailable." }, { status: 503 });
+  }
+}
+
+export function forwardPortalInvite(body: unknown): Promise<Response> {
+  return forwardJson("/api/v1/customer-portal/invitations", body, "Customer portal unavailable.");
+}
+
+export function forwardPortalRevoke(kind: "invitations" | "links", id: string): Promise<Response> {
+  return forwardJson(`/api/v1/customer-portal/${kind}/${encodeURIComponent(id)}/revoke`, undefined, "Customer portal unavailable.");
 }
 
 export function forwardInviteRevoke(invitationId: string): Promise<Response> {

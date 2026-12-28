@@ -3,10 +3,16 @@ import { notFound } from "next/navigation";
 
 import { QuotePage } from "@/components/QuotePage";
 import { PublicFrame } from "@/components/ui/PublicFrame";
-import { loadPublicQuotation } from "@/lib/bff";
+import { SaveToAccount } from "@/components/customer/SaveToAccount";
+import { customerSignedIn, loadPublicQuotation } from "@/lib/bff";
 import { PAY_TOKEN_PATTERN } from "@/lib/pay";
 
 export const dynamic = "force-dynamic";
+
+async function saveBox(kind: "quote" | "pay", token: string) {
+  const signedIn = await customerSignedIn();
+  return signedIn === null ? null : <SaveToAccount kind={kind} token={token} signedIn={signedIn} />;
+}
 export const metadata: Metadata = {
   title: "Your quotation",
   robots: { index: false, follow: false },
@@ -18,7 +24,7 @@ export default async function QuoteLinkPage({ params }: { params: Promise<{ toke
   const { token } = await params;
   if (!PAY_TOKEN_PATTERN.test(token)) notFound();
   const result = await loadPublicQuotation(token);
-  if (result.state === "ready") return <QuotePage token={token} quote={result.quote} />;
+  if (result.state === "ready") return <QuotePage token={token} quote={result.quote} save={await saveBox("quote", token)} />;
   return <PublicFrame brand={false}><section className="panel pay-card">
     {result.state === "not_found" ? <>
       <h1>Link not valid · লিংকটি সঠিক নয়</h1>

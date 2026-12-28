@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { CUSTOMER_SIGN_UP, isShopId, orderLabel, parseLinkBody, quoteLabel, takaFromMinor } from "./customer-area.ts";
+import {
+  CUSTOMER_SIGN_UP, isShopId, orderLabel, parseLinkBody, parsePortalInvite, parsePortalTarget, portalLinkLabel, portalQuery,
+  quoteLabel, takaFromMinor,
+} from "./customer-area.ts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const TOKEN = "abcdefghijklmnopqrstuv";
@@ -61,6 +64,52 @@ test("the link route checks origin and body, and the API asks only for a login",
   assert.match(route, /guardedJson\(request, true\)/);
   assert.match(route, /parseLinkBody/);
   const api = read("../../../backend/app/customer_api.py");
-  assert.match(api, /require_identity/);
-  assert.doesNotMatch(api, /require_tenant_authority/);
+  const myRoutes = api.match(/@router\.\w+\("\/api\/v1\/my[\s\S]*?(?=@router|return router)/g) ?? [];
+  assert.equal(myRoutes.length, 3);
+  for (const route of myRoutes) {
+    assert.match(route, /Depends\(require_identity\)/);
+    assert.doesNotMatch(route, /require_tenant_authority/);
+  }
+});
+
+test("the shop names exactly one customer or lead, with a safe key", () => {
+  assert.deepEqual(parsePortalTarget({ customer_key: "CUST-001" }), { customer_key: "CUST-001" });
+  assert.deepEqual(parsePortalTarget({ lead_key: "LD-0001" }), { lead_key: "LD-0001" });
+  for (const bad of [{}, { customer_key: "CUST-001", lead_key: "LD-0001" }, { customer_key: "../x" }, { lead_key: "a b" },
+    { customer_key: "C".repeat(41) }, { customer_key: 7 }]) assert.equal(parsePortalTarget(bad), null, JSON.stringify(bad));
+  assert.equal(portalQuery({ lead_key: "LD-0001" }), "lead_key=LD-0001");
+});
+
+test("a portal invitation may bind one email", () => {
+  assert.deepEqual(parsePortalInvite({ customer_key: "CUST-001" }), { customer_key: "CUST-001" });
+  assert.deepEqual(parsePortalInvite({ customer_key: "CUST-001", email: "" }), { customer_key: "CUST-001" });
+  assert.deepEqual(parsePortalInvite({ lead_key: "LD-1", email: " Buyer@Example.COM " }), { lead_key: "LD-1", email: "buyer@example.com" });
+  for (const bad of [{ customer_key: "CUST-001", email: "nope" }, { customer_key: "CUST-001", email: ["a@b.co"] }, { email: "a@b.co" }]) {
+    assert.equal(parsePortalInvite(bad as Record<string, unknown>), null, JSON.stringify(bad));
+  }
+});
+
+test("each grant says plainly what the customer can see", () => {
+  assert.equal(portalLinkLabel({ scope: "quotation", document_key: "QT-0001", linked_via: "quote_link" }), "Quotation QT-0001 only");
+  assert.equal(portalLinkLabel({ scope: "order", document_key: null, linked_via: "pay_link" }), "One invoice only");
+  assert.equal(portalLinkLabel({ scope: "history", document_key: null, linked_via: "invite" }), "Full history with your shop");
+});
+
+test("quotation and pay pages offer saving only when sign-in is set up", () => {
+  for (const path of ["../app/q/[token]/page.tsx", "../app/pay/[token]/page.tsx"]) {
+    const source = read(path);
+    assert.match(source, /customerSignedIn\(\)/, path);
+    assert.match(source, /signedIn === null \? null/, path);
+  }
+  const save = read("../components/customer/SaveToAccount.tsx");
+  assert.match(save, /\/api\/my\/links/);
+  assert.match(save, /returnTo=\$\{back\}/);
+});
+
+test("portal routes check origin and input; the API checks the role", () => {
+  assert.match(read("../app/api/bff/customer-portal/invitations/route.ts"), /guardedJson\(request, true\)[\s\S]*parsePortalInvite/);
+  assert.match(read("../app/api/bff/customer-portal/[kind]/[id]/revoke/route.ts"), /guardedJson\(request, false\)[\s\S]*UUID_PATTERN/);
+  assert.match(read("../app/api/bff/customer-portal/route.ts"), /parsePortalTarget/);
+  const api = read("../../../backend/app/customer_api.py");
+  assert.match(api, /customer-portal[\s\S]*require_tenant_authority/);
 });

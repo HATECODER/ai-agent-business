@@ -9,19 +9,26 @@ from pydantic import ValidationError
 
 from backend.app import customer_api
 from backend.app.api_auth import AuthServices
+from backend.app.authorization import AuthorizationDenied, MerchantRole
 from backend.app.customer_api import CustomerServices
 from backend.app.customers import (
     CustomerDirectory,
     CustomerInviteInput,
+    CustomerRejected,
     CustomerShop,
     CustomerShopView,
+    DatabaseCustomerInvites,
     LinkResult,
+    PortalAccess,
+    PortalLink,
     customer_invite_url,
 )
 from backend.app.identity import VerifiedIdentity
 from backend.app.main import create_app
 from backend.app.pay_api import SlidingWindowLimiter
 from backend.app.workspaces import EmailNotVerified
+from backend.tests.test_agents import HEADERS, authority
+from backend.tests.test_agents import Verifier as AgentVerifier
 from backend.tests.test_inventory_import import Verifier
 
 
@@ -130,3 +137,67 @@ def test_link_attempts_are_limited_per_login(monkeypatch):
     statuses = [client.post("/api/v1/my/links", headers=BEARER, json={"kind": "pay", "token": "A" * 22}).status_code
                 for _ in range(3)]
     assert statuses == [404, 404, 429]
+
+
+# --- The shop's side: invite, see and revoke portal access ------------------------------
+
+
+class FakeInvites(DatabaseCustomerInvites):
+    """The real permission checks, with the database work replaced."""
+
+    def __init__(self):
+        super().__init__(engine=None)  # type: ignore[arg-type]
+        self.calls = []
+
+    def _run(self, authority, work):
+        self.calls.append(work.__qualname__.split(".")[-3])
+        if self.calls[-1] == "access":
+            return PortalAccess(links=[PortalLink(id=SHOP, linked_via="quote_link", scope="quotation",
+                                                  document_key="QT-0001", created_at=datetime.now(timezone.utc))],
+                                invitations=[])
+        if self.calls[-1] == "revoke_link":
+            raise CustomerRejected("That access was already removed. Nothing was changed.")
+        return None
+
+
+def _shop_client(invites, role=MerchantRole.OWNER):
+    services = CustomerServices(FakeDirectory(), lambda _token: "owner@example.com", invites)
+    return TestClient(create_app(AuthServices(AgentVerifier(), lambda *_: authority(role)), customer_services=services))
+
+
+def test_portal_access_is_listed_for_members_who_read_leads():
+    invites = FakeInvites()
+    client = _shop_client(invites)
+    found = client.get("/api/v1/customer-portal?customer_key=cust-001", headers=HEADERS)
+    assert found.status_code == 200 and found.json()["links"][0]["document_key"] == "QT-0001"
+    assert invites.calls == ["access"]
+    for query in ("", "?customer_key=CUST-001&lead_key=LD-0001", "?customer_key=../x"):
+        assert client.get(f"/api/v1/customer-portal{query}", headers=HEADERS).status_code == 422, query
+    assert invites.calls == ["access"]
+    assert _shop_client(invites).get("/api/v1/customer-portal?lead_key=LD-1").status_code == 401
+
+
+def test_only_members_who_manage_leads_invite_or_revoke():
+    invites = FakeInvites()
+    viewer = _shop_client(invites, MerchantRole.VIEWER)
+    assert viewer.post("/api/v1/customer-portal/invitations", headers=HEADERS,
+                       json={"customer_key": "CUST-001"}).status_code == 403
+    assert viewer.post(f"/api/v1/customer-portal/links/{SHOP}/revoke", headers=HEADERS).status_code == 403
+    assert invites.calls == []
+    owner = _shop_client(invites)
+    assert owner.post(f"/api/v1/customer-portal/invitations/{SHOP}/revoke", headers=HEADERS).status_code == 204
+    gone = owner.post(f"/api/v1/customer-portal/links/{SHOP}/revoke", headers=HEADERS)
+    assert gone.status_code == 409 and "already removed" in gone.json()["detail"]
+    assert owner.post("/api/v1/customer-portal/invitations", headers=HEADERS,
+                      json={"customer_key": "CUST-001", "lead_key": "LD-0001"}).status_code == 422
+
+
+def test_a_customer_login_cannot_use_the_shop_side():
+    def no_membership(_identity, _tenant):
+        raise AuthorizationDenied("not a member")
+
+    services = CustomerServices(FakeDirectory(), lambda _token: "buyer@example.com", FakeInvites())
+    client = TestClient(create_app(AuthServices(AgentVerifier(), no_membership), customer_services=services))
+    assert client.get("/api/v1/customer-portal?customer_key=CUST-001", headers=HEADERS).status_code in (401, 403)
+    assert client.post("/api/v1/customer-portal/invitations", headers=HEADERS,
+                       json={"customer_key": "CUST-001"}).status_code in (401, 403)

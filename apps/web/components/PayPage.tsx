@@ -1,7 +1,7 @@
 "use client";
 
 import { ShieldCheck } from "lucide-react";
-import { FormEvent, useState } from "react";
+import { FormEvent, useState, type ReactNode } from "react";
 
 import { LAST3_PATTERN, TRX_ID_PATTERN, type ClaimResult, type PayMethod, type PublicInvoice } from "@/lib/pay";
 import { orderDiscount } from "@/lib/quotations";
@@ -34,7 +34,7 @@ function Steps({ method, invoice }: { method: PayMethod; invoice: PublicInvoice 
   </div>;
 }
 
-export function PayPage({ token, invoice }: { token: string; invoice: PublicInvoice }) {
+export function PayPage({ token, invoice, save = null }: { token: string; invoice: PublicInvoice; save?: ReactNode }) {
   const methods: PayMethod[] = [
     ...(invoice.bkash_number ? ["bkash" as const] : []),
     ...(invoice.nagad_number ? ["nagad" as const] : []),
@@ -104,6 +104,7 @@ export function PayPage({ token, invoice }: { token: string; invoice: PublicInvo
       <p className="bn">দোকান আপনার পেমেন্ট যাচাই করে নিশ্চিত করবে।</p>
     </section>}
 
+    {save}
     <p className="pay-footer"><ShieldCheck size={14} aria-hidden="true" className="heading-icon" /> You pay {invoice.shop_name} directly. BizPilot never takes or holds your money{invoice.contact_info ? ` · ${invoice.contact_info}` : ""}.</p>
   </PublicFrame>;
 }

@@ -175,6 +175,61 @@ def _audit(connection: Connection, authority: TenantAuthority, event: str, targe
            "target_id": target_id[:80], "c": correlation_id[:80]})
 
 
+class PortalLink(BaseModel):
+    """A live grant: what one customer login can see of this record."""
+    id: UUID
+    linked_via: str
+    scope: Literal["history", "quotation", "order"]
+    document_key: str | None
+    created_at: datetime
+
+
+class PortalInvite(BaseModel):
+    id: UUID
+    email: str | None
+    created_at: datetime
+    expires_at: datetime
+
+
+class PortalAccess(BaseModel):
+    links: list[PortalLink]
+    invitations: list[PortalInvite]
+
+
+# Grants on the record itself, or on one of its quotations or orders. Two fixed statements,
+# one per kind of record, so nothing is built from input.
+_CUSTOMER_LINKS = text("""
+    SELECT l.id, l.linked_via, l.created_at, q.quote_key, o.order_key,
+           l.quotation_id IS NOT NULL AS on_quote, l.order_id IS NOT NULL AS on_order
+      FROM customer_links AS l
+      LEFT JOIN quotations AS q ON q.tenant_id = l.tenant_id AND q.id = l.quotation_id
+      LEFT JOIN orders AS o ON o.tenant_id = l.tenant_id AND o.id = l.order_id
+     WHERE l.tenant_id = :t AND l.revoked_at IS NULL
+       AND (l.customer_id = :id OR q.customer_id = :id OR o.customer_id = :id)
+     ORDER BY l.created_at DESC
+     LIMIT 50
+""")
+_LEAD_LINKS = text("""
+    SELECT l.id, l.linked_via, l.created_at, q.quote_key, NULL AS order_key,
+           l.quotation_id IS NOT NULL AS on_quote, false AS on_order
+      FROM customer_links AS l
+      LEFT JOIN quotations AS q ON q.tenant_id = l.tenant_id AND q.id = l.quotation_id
+     WHERE l.tenant_id = :t AND l.revoked_at IS NULL AND (l.lead_id = :id OR q.lead_id = :id)
+     ORDER BY l.created_at DESC
+     LIMIT 50
+""")
+_CUSTOMER_INVITES = text("""
+    SELECT id, email, created_at, expires_at FROM customer_invitations
+     WHERE tenant_id = :t AND customer_id = :id AND status = 'pending' AND expires_at > :now
+     ORDER BY created_at DESC LIMIT 20
+""")
+_LEAD_INVITES = text("""
+    SELECT id, email, created_at, expires_at FROM customer_invitations
+     WHERE tenant_id = :t AND lead_id = :id AND status = 'pending' AND expires_at > :now
+     ORDER BY created_at DESC LIMIT 20
+""")
+
+
 @dataclass
 class DatabaseCustomerInvites:
     engine: Engine
@@ -222,6 +277,38 @@ class DatabaseCustomerInvites:
                    correlation_id)
             return CreatedCustomerInvite(id=invitation_id, invite_url=customer_invite_url(token, base),
                                          expires_at=moment + INVITE_TTL)
+
+        return self._run(authority, work)
+
+    def access(self, authority: TenantAuthority, *, customer_key: str | None = None, lead_key: str | None = None,
+               now: datetime | None = None) -> PortalAccess | None:
+        """Who can see this customer or lead in the customer portal; None when the record is not found."""
+        require_permission(authority, Permission.LEADS_READ)
+        target = CustomerInviteInput(customer_key=customer_key, lead_key=lead_key)
+        moment = now or datetime.now(timezone.utc)
+
+        def work(connection: Connection) -> PortalAccess | None:
+            tenant = UUID(authority.tenant_id)
+            if target.customer_key:
+                found = connection.execute(text(
+                    "SELECT id FROM customers WHERE tenant_id = :t AND customer_key = :k"),
+                    {"t": tenant, "k": target.customer_key}).scalar_one_or_none()
+                links_sql, invites_sql = _CUSTOMER_LINKS, _CUSTOMER_INVITES
+            else:
+                found = connection.execute(text(
+                    "SELECT id FROM leads WHERE tenant_id = :t AND lead_key = :k"),
+                    {"t": tenant, "k": target.lead_key}).scalar_one_or_none()
+                links_sql, invites_sql = _LEAD_LINKS, _LEAD_INVITES
+            if found is None:
+                return None
+            params = {"t": tenant, "id": found, "now": moment}
+            links = [PortalLink(
+                id=row["id"], linked_via=row["linked_via"], created_at=row["created_at"],
+                scope="quotation" if row["on_quote"] else "order" if row["on_order"] else "history",
+                document_key=row["quote_key"] or row["order_key"],
+            ) for row in connection.execute(links_sql, params).mappings()]
+            invitations = [PortalInvite(**row) for row in connection.execute(invites_sql, params).mappings()]
+            return PortalAccess(links=links, invitations=invitations)
 
         return self._run(authority, work)
 

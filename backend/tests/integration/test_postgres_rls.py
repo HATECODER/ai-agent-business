@@ -2478,6 +2478,15 @@ def test_customer_accounts_see_only_their_grants_and_never_staff_data(migrated_d
                 SELECT gen_random_uuid(), :t, id, :c, 'invite' FROM identities WHERE subject = 'customer-mallory'
             """), {"t": TENANT_A, "c": buyer})
 
+    # The shop sees who can open this customer in the portal: the record and its documents.
+    access = invites.access(authority_a(), customer_key="custacc-buyer")
+    assert sorted((link.scope, link.document_key or "") for link in access.links) == [
+        ("history", ""), ("order", "CUSTACC-A1"), ("order", "CUSTACC-A1"), ("quotation", "QT-CUSTACC")]
+    assert access.invitations == []
+    assert invites.access(authority_a(), customer_key="CUSTACC-OTHER").links == []
+    assert invites.access(authority_b(), customer_key="CUSTACC-BUYER") is None
+    assert invites.access(authority_a(), lead_key="LD-NOPE") is None
+
     # Revoking ends access on the next request; another shop cannot revoke it.
     with pytest.raises(CustomerRejected):
         invites.revoke_link(authority_b(), alice_links[0], "test")
@@ -2507,5 +2516,6 @@ def test_customer_accounts_see_only_their_grants_and_never_staff_data(migrated_d
     with pytest.raises(CustomerRejected):
         invites.invite(authority_a(), CustomerInviteInput(lead_key="LD-NOPE"), "test")
     pending = invites.invite(authority_a(), CustomerInviteInput(customer_key="CUSTACC-OTHER"), "test")
+    assert [i.id for i in invites.access(authority_a(), customer_key="CUSTACC-OTHER").invitations] == [pending.id]
     invites.revoke_invitation(authority_a(), pending.id, "test")
     assert directory.link(mallory, "mallory@example.com", "invite", pending.invite_url.rsplit("/", 1)[1]).outcome == "used"

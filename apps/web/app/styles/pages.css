@@ -149,3 +149,12 @@
 .customer-amount { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); }
 .hero-customer { margin: 10px 0 0; color: var(--muted); font-size: var(--text-sm); }
 .hero-customer a { color: var(--brand-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.save-account { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: var(--radius-sm); color: var(--ink-2); font-size: var(--text-sm); }
+.save-account > svg { color: var(--brand); flex: none; }
+.save-account p { margin: 0; flex: 1 1 220px; line-height: 1.5; }
+.save-account a { color: var(--brand-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.save-account .notice { flex-basis: 100%; }
+.portal-panel { display: grid; gap: 12px; }
+.portal-panel h3 { margin: 4px 0 0; font-size: var(--text-sm); }
+.portal-invite { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.portal-invite .answer-meta { margin: 0; }

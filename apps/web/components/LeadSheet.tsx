@@ -9,6 +9,7 @@ import { taka } from "@/lib/dashboard";
 import { CONTACT_KINDS, CONTACT_NAMES, LEAD_STATUSES, SOURCE_NAMES, STATUS_NAMES, phoneText, type Lead, type LeadDetail } from "@/lib/leads";
 import { detail as errorText, send } from "@/lib/send";
 import { accountFor } from "@/lib/ui-prefs";
+import { PortalAccessPanel } from "./customer/PortalAccessPanel";
 import { BandChip } from "./LeadsBoard";
 import { PROPOSAL_DECIDED, ProposalCard } from "./ProposalCard";
 import { AppShell } from "./shell/AppShell";
@@ -73,6 +74,7 @@ export function LeadSheet({ workspaceName, roleLabel, state, detail, permissions
         <LogContact leadKey={lead.lead_key} />
         <ChangeLead key={lead.record_version} lead={lead} canApprove={permissions.includes("leads.manage")} />
       </div>}
+      {permissions.includes("leads.read") && <PortalAccessPanel target={{ lead_key: lead.lead_key }} canManage={permissions.includes("leads.manage")} />}
       <Timeline page={detail.timeline} href={`/leads/${lead.lead_key}`} older={older} />
     </>}
   </AppShell>;

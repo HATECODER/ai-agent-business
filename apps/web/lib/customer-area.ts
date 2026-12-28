@@ -63,3 +63,50 @@ export function orderLabel(order: Pick<CustomerOrder, "status" | "outstanding_mi
   if (order.status === "cancelled") return base;
   return order.outstanding_minor > 0 ? `${base} · ${takaFromMinor(order.outstanding_minor)} due` : `${base} · Paid`;
 }
+
+// --- The shop's side: who can open a customer or lead in the portal -------------------
+
+const PORTAL_KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
+const PORTAL_EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+export type PortalTarget = { customer_key: string } | { lead_key: string };
+
+export interface PortalLink { id: string; linked_via: string; scope: "history" | "quotation" | "order"; document_key: string | null; created_at: string }
+export interface PortalInvite { id: string; email: string | null; created_at: string; expires_at: string }
+export interface PortalAccess { links: PortalLink[]; invitations: PortalInvite[] }
+export interface CreatedPortalInvite { id: string; invite_url: string; expires_at: string }
+
+/** Exactly one of customer_key or lead_key, as the API expects; null otherwise. */
+export function parsePortalTarget(value: { customer_key?: unknown; lead_key?: unknown }): PortalTarget | null {
+  const customer = typeof value.customer_key === "string" && value.customer_key ? value.customer_key : null;
+  const lead = typeof value.lead_key === "string" && value.lead_key ? value.lead_key : null;
+  if ((customer === null) === (lead === null)) return null;
+  const key = (customer ?? lead) as string;
+  if (!PORTAL_KEY.test(key)) return null;
+  return customer ? { customer_key: key } : { lead_key: key };
+}
+
+/** The body for a new portal invitation: the target plus an optional email; null when invalid. */
+export function parsePortalInvite(body: Record<string, unknown>): (PortalTarget & { email?: string }) | null {
+  const target = parsePortalTarget(body);
+  if (!target) return null;
+  if (body.email === undefined || body.email === null || body.email === "") return target;
+  if (typeof body.email !== "string") return null;
+  const email = body.email.trim().toLowerCase();
+  if (email.length > 254 || !PORTAL_EMAIL.test(email)) return null;
+  return { ...target, email };
+}
+
+export function portalQuery(target: PortalTarget): string {
+  return "customer_key" in target ? `customer_key=${encodeURIComponent(target.customer_key)}` : `lead_key=${encodeURIComponent(target.lead_key)}`;
+}
+
+/** What one live grant lets the customer see, in the shop's words. */
+export function portalLinkLabel(link: Pick<PortalLink, "scope" | "document_key" | "linked_via">): string {
+  if (link.scope === "quotation") return link.document_key ? `Quotation ${link.document_key} only` : "One quotation only";
+  if (link.scope === "order") return link.document_key ? `Invoice ${link.document_key} only` : "One invoice only";
+  return link.linked_via === "chat" ? "Their chats and quotations" : "Full history with your shop";
+}
+
+export function portalInviteMessage(url: string): string {
+  return `See your quotations, orders and bills from our shop in one place. Sign in or create a free account with this link (it works once, for 7 days): ${url}`;
+}
