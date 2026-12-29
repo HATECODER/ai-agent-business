@@ -3,18 +3,19 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { MessageCircle, Send } from "lucide-react";
 
+import { readReply } from "@/lib/chat-stream";
 import { MAX_CHAT_CHARS, TURNSTILE_ORIGIN, hostOrigin, mergeLines, type ChatLine, type ChatReply, type MessageList, type WidgetConfig } from "@/lib/widget";
 
 interface Turnstile { render: (element: HTMLElement, options: Record<string, unknown>) => string; reset: (id: string) => void; }
 
 const POLL_MS = 5000;
 
-async function call<T>(action: string, body: unknown): Promise<{ status: number; payload: T & { detail?: string } }> {
+async function call<T>(action: string, body: unknown, onText: (text: string) => void = () => {}): Promise<{ status: number; payload: T & { detail?: string } }> {
   try {
     const response = await fetch(`/api/widget/${action}`, {
       method: "POST", credentials: "omit", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
-    return { status: response.status, payload: await response.json() };
+    return await readReply<T>(response, onText);
   } catch {
     return { status: 0, payload: { detail: "No connection. Try again. · আবার চেষ্টা করুন।" } as T & { detail?: string } };
   }
@@ -39,6 +40,7 @@ export function WidgetChat({ widgetKey, config, siteKey, passedOrigin }: { widge
   const check = useRef<HTMLDivElement>(null);
   const checkId = useRef<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState(""); // the part of the reply that has arrived so far
   const last = useRef(0); // the newest message read from the server
   const storageKey = `bp_chat_${widgetKey}`;
 
@@ -51,6 +53,7 @@ export function WidgetChat({ widgetKey, config, siteKey, passedOrigin }: { widge
       const fresh = payload.messages;
       last.current = Math.max(last.current, ...fresh.map(message => message.position));
       setLines(list => mergeLines(list, fresh));
+      setDraft("");
       setWaiting(payload.waiting === true);
     }
     return status;
@@ -68,10 +71,10 @@ export function WidgetChat({ widgetKey, config, siteKey, passedOrigin }: { widge
 
   // While a person has the chat, look for their replies.
   useEffect(() => {
-    if (!token || !waiting) return;
+    if (!token || !waiting || busy) return;
     const timer = setInterval(() => { if (!document.hidden) void catchUp(token).then(status => { if (status === 404) setWaiting(false); }); }, POLL_MS);
     return () => clearInterval(timer);
-  }, [token, waiting, catchUp]);
+  }, [token, waiting, busy, catchUp]);
 
   // The visitor check, only until a session exists.
   useEffect(() => {
@@ -91,7 +94,7 @@ export function WidgetChat({ widgetKey, config, siteKey, passedOrigin }: { widge
     document.head.appendChild(script);
   }, [token, siteKey]);
 
-  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [lines, busy]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [lines, busy, draft]);
 
   async function openSession(): Promise<string | null> {
     // Opened as a page of its own (the shop's chat link), the chat is on BizPilot itself.
@@ -110,25 +113,35 @@ export function WidgetChat({ widgetKey, config, siteKey, passedOrigin }: { widge
     event.preventDefault();
     const message = text.trim();
     if (!message || busy) return;
-    setBusy(true); setError("");
+    // The customer's own words show at once; the copy from the server replaces them.
+    const dropLocal = () => setLines(list => list.filter(line => line.position !== null));
+    setBusy(true); setError(""); setText("");
+    setLines(list => [...list, { role: "customer", body: message, position: null }]);
+    let sent = false;
     const session = token ?? await openSession();
     if (session) {
-      const { status, payload } = await call<ChatReply>("message", { token: session, message });
+      const { status, payload } = await call<ChatReply>("message", { token: session, message }, setDraft);
       if (status === 200 && payload.status === "expired") {
         keep(null); setHuman(""); setLines([]); setWaiting(false); last.current = 0;
         setError("This chat ended. Send your message again. · আবার লিখুন।");
       } else if (status === 200) {
-        setText(now => now.trim() === message ? "" : now); // keep what was typed while waiting
+        sent = true;
         setWaiting(payload.waiting);
         // The server keeps the order when a person writes at the same moment. A closed chat stores nothing.
         const read = payload.status === "closed" ? 0 : await catchUp(session);
         if (read !== 200) {
-          setLines(list => [...list, { role: "customer", body: message, position: null }, ...(payload.status === "waiting" ? [] : [{ role: "agent" as const, body: payload.reply, position: null }])]);
+          if (payload.status !== "waiting") setLines(list => [...list, { role: "agent" as const, body: payload.reply, position: null }]);
         }
         if (payload.status === "closed") setClosed(true);
-      } else setError(payload.detail ?? "The message was not sent. Try again.");
+      } else {
+        setError(payload.detail ?? "The message was not sent. Try again.");
+        // The connection may have dropped after the message was stored.
+        const before = last.current;
+        if (status === 0 && await catchUp(session) === 200 && last.current > before) sent = true;
+      }
     }
-    setBusy(false);
+    if (!sent) { dropLocal(); setText(now => now || message); }
+    setDraft(""); setBusy(false);
   }
 
   const greeting = [config.greeting_bn, config.greeting_en].filter(Boolean).join("\n") || "আসসালামু আলাইকুম! কী খুঁজছেন?\nHello! What are you looking for?";
@@ -142,7 +155,8 @@ export function WidgetChat({ widgetKey, config, siteKey, passedOrigin }: { widge
       {lines.map((line, index) => <p key={index} className={`bubble ${line.role === "customer" ? "user" : "agent"}`}>
         {line.role === "owner" && <strong className="widget-person">{config.shop_name}</strong>}{line.body}
       </p>)}
-      {busy && <p className="bubble agent pending">Writing… · লিখছে…</p>}
+      {/* Screen readers get the finished reply once, not every word. */}
+      {busy && (draft ? <p className="bubble agent" aria-hidden="true">{draft}</p> : <p className="bubble agent pending">Writing… · লিখছে…</p>)}
       {waiting && !busy && <p className="widget-waiting">A person will reply here soon. · একজন মানুষ শিগগির উত্তর দেবেন।</p>}
       <div ref={end} />
     </div>

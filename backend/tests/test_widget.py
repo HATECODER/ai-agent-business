@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from backend.app.ai.amounts import unsupported_amounts, unsupported_numbers
 from backend.app.ai.language import detect_language
 from backend.app.ai.model import ModelReply, ToolCall
+from backend.app import reply_stream
 from backend.app.main import create_app
 from backend.app.widget import (
     _FALLBACK,
@@ -22,6 +23,7 @@ from backend.app.widget import (
     MessageList,
     WidgetConfig,
     WidgetSettingsInput,
+    WidgetUnavailable,
     answer_visitor,
     policy_reply,
     session_hash,
@@ -330,3 +332,60 @@ def test_messages_are_bounded_and_read_only_with_the_session_token():
 
 def test_settings_need_a_signed_in_member():
     assert client().get("/api/v1/widget-settings").status_code in (401, 503)
+
+
+# ── word by word ────────────────────────────────────────────────────────────────
+
+STREAM = {"Accept": "text/event-stream, application/json"}
+
+
+def events(response):
+    return [(block.split("\n")[0].removeprefix("event: "), json.loads(block.split("\n")[1].removeprefix("data: ")))
+            for block in response.text.strip().split("\n\n")]
+
+
+def test_a_reply_cut_into_words_joins_back_exactly():
+    for text in ("The shirt is 850 taka.", "দাম ৮৫০ টাকা।\nআর কিছু?", "one", "", " a  b "):
+        assert "".join(reply_stream.pieces(text)) == text
+
+
+def test_a_streamed_reply_comes_word_by_word_and_ends_whole(monkeypatch):
+    monkeypatch.setattr(reply_stream, "WORD_SECONDS", 0)
+    body = {"token": TOKEN, "message": "Any discount?"}
+    response = client().post("/api/v1/public/widget/session/message", json=body, headers=STREAM)
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "no-transform" in response.headers["cache-control"]
+    got = events(response)
+    assert got[0] == ("writing", {}) and got[-1][0] == "done"
+    words = [data["text"] for name, data in got if name == "word"]
+    assert len(words) > 3 and "".join(words) == got[-1][1]["reply"]
+    # Without asking for a stream the same call still answers in one piece.
+    assert client().post("/api/v1/public/widget/session/message", json=body).json() == got[-1][1]
+
+
+def test_an_unsupported_price_never_reaches_the_stream(monkeypatch):
+    monkeypatch.setattr(reply_stream, "WORD_SECONDS", 0)
+    model = ScriptedModel(ModelReply(content="It is only 499 taka today."))
+    response = client(model=model).post("/api/v1/public/widget/session/message", headers=STREAM,
+                                        json={"token": TOKEN, "message": "price of the shirt?"})
+    assert response.status_code == 200 and "499" not in response.text
+    assert events(response)[-1][1]["status"] == "answered"
+
+
+def test_a_failure_while_writing_ends_the_stream_with_a_safe_message():
+    class Broken(FakeChat):
+        def receive(self, _session, _message):
+            raise WidgetUnavailable("password=secret")
+
+    response = client(Broken()).post("/api/v1/public/widget/session/message", headers=STREAM,
+                                     json={"token": TOKEN, "message": "hi"})
+    assert events(response) == [("writing", {}), ("error", {"detail": "The chat is unavailable."})]
+
+
+def test_limits_answer_before_any_stream_starts():
+    api = client()
+    body = {"token": TOKEN, "message": "Any discount?", "visitor": "6.6.6.6"}
+    codes = [api.post("/api/v1/public/widget/session/message", json=body).status_code for _ in range(10)]
+    assert codes == [200] * 10
+    limited = api.post("/api/v1/public/widget/session/message", json=body, headers=STREAM)
+    assert limited.status_code == 429 and limited.headers["content-type"] == "application/json"

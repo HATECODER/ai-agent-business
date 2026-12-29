@@ -16,6 +16,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.app.ai.model import ChatModel
@@ -44,6 +45,7 @@ from backend.app.pay_api import SlidingWindowLimiter
 from backend.app.pay_links import ClaimResult, PublicInvoice
 from backend.app.quotations import PublicQuotation
 from backend.app.quotations_api import ACCEPT_MESSAGES, AcceptResult
+from backend.app.reply_stream import stream_reply, wants_stream
 from backend.app.widget import (
     MAX_MESSAGE_CHARS,
     ChatReply,
@@ -246,15 +248,21 @@ def customer_router(get_services: Callable[[Request], CustomerServices]) -> APIR
 
     @router.post("/api/v1/my/shops/{shop_id}/chat/message", response_model=ChatReply)
     def my_chat_send(shop_id: UUID, body: ChatSend, request: Request,
-                     signed_in: SignedIn = Depends(require_identity)) -> ChatReply:
+                     signed_in: SignedIn = Depends(require_identity)) -> ChatReply | StreamingResponse:
         message = " ".join(body.message.split())
         if not message:
             deny_request(request, "customer_chat_invalid", 422, "Write a message first.")
         _limit(request, _CHAT_SENDS, signed_in)
         session = _own_chat(request, signed_in, shop_id, body.token)
-        services = get_services(request)
+        services, chat = get_services(request), _chat(request)
+
+        def answer() -> ChatReply:
+            return answer_visitor(chat, session, message, business_date(), services.model, signed_in=True)
+
+        if wants_stream(request):
+            return stream_reply(answer)
         try:
-            return answer_visitor(_chat(request), session, message, business_date(), services.model, signed_in=True)
+            return answer()
         except WidgetUnavailable:
             deny_request(request, "customer_chat_unavailable", 503, "The chat is unavailable.")
 

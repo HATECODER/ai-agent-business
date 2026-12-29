@@ -616,12 +616,12 @@ export function forwardClaimDecision(claimId: string, decision: "propose" | "dis
 }
 
 /** Public pay page calls: no login and no workspace header; the link token is the only key. */
-export async function publicApiPost(path: string, body: unknown): Promise<Response> {
+export async function publicApiPost(path: string, body: unknown, accept = "application/json"): Promise<Response> {
   const config = readBffConfig();
   return fetch(new URL(path, config.apiBaseUrl), {
     method: "POST",
     cache: "no-store",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Accept: accept },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
@@ -863,10 +863,10 @@ export function forwardMyGet(path: string): Promise<Response> {
 }
 
 /** Accept a quotation, or report a payment, as the signed-in customer. */
-export function forwardMyDocument(path: string, body?: unknown): Promise<Response> {
+export function forwardMyDocument(path: string, body?: unknown, accept = "application/json"): Promise<Response> {
   return withToken(async token => relayJson(await identityFetch(path, token, {
     method: "POST",
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    headers: body === undefined ? undefined : { "Content-Type": "application/json", Accept: accept },
     body: body === undefined ? undefined : JSON.stringify(body),
   })), "Your account is unavailable right now.");
 }

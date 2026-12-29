@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 
 import { forwardMyDocument } from "@/lib/bff";
 import { guardedJson } from "@/lib/bff-guard";
+import { REPLY_TYPES } from "@/lib/chat-stream";
 import { CHAT_ACTIONS, isShopId } from "@/lib/customer-area";
 import { MAX_CHAT_CHARS } from "@/lib/widget";
 
@@ -21,7 +22,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (typeof token !== "string" || !TOKEN.test(token)) return Response.json({ detail: "This chat has ended. Start a new one." }, { status: 404 });
   if (action === "message") {
     if (typeof message !== "string" || !message.trim() || message.length > MAX_CHAT_CHARS) return Response.json({ detail: "Write a message first." }, { status: 422 });
-    return forwardMyDocument(path, { token, message });
+    return forwardMyDocument(path, { token, message }, REPLY_TYPES);
   }
   const position = typeof after === "number" && Number.isInteger(after) && after >= 0 && after <= 100_000 ? after : 0;
   return forwardMyDocument(path, { token, after: position });

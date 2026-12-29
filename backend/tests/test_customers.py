@@ -315,11 +315,15 @@ def test_a_customer_chats_only_in_their_own_session(monkeypatch):
     sent = client.post(f"{base}/message", headers=BEARER, json={"token": "T" * 22, "message": "  amar order?  "})
     assert sent.status_code == 200 and chat.received == [(session_hash("T" * 22), "amar order?")]
     assert client.post(f"{base}/messages", headers=BEARER, json={"token": "T" * 22}).status_code == 200
+    streamed = client.post(f"{base}/message", headers={**BEARER, "Accept": "text/event-stream"},
+                           json={"token": "T" * 22, "message": "hi"})
+    assert streamed.text.startswith("event: writing") and "event: done" in streamed.text
 
     # Someone else's session, or one whose grant was removed, cannot be used.
     other = _chat_client(ChatDirectory(owns=False), RecordingChat())
     for action, body in (("message", {"token": "T" * 22, "message": "hi"}), ("messages", {"token": "T" * 22})):
-        assert other.post(f"{base}/{action}", headers=BEARER, json=body).status_code == 404
+        for accept in ("application/json", "text/event-stream"):
+            assert other.post(f"{base}/{action}", headers={**BEARER, "Accept": accept}, json=body).status_code == 404
 
 
 def test_a_chat_starts_only_where_the_shop_allows_it(monkeypatch):

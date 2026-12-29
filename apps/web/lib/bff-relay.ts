@@ -4,6 +4,14 @@
 const NO_BODY = new Set([204, 205, 304]);
 
 export async function relayJson(upstream: Response): Promise<Response> {
+  // A chat reply sent word by word: pass each word on as it comes. no-transform also keeps Next from
+  // compressing it, which would hold the words back.
+  if (upstream.body && upstream.headers.get("content-type")?.startsWith("text/event-stream")) {
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" },
+    });
+  }
   return new Response(NO_BODY.has(upstream.status) ? null : await upstream.arrayBuffer(), {
     status: upstream.status,
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },

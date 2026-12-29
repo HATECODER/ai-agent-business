@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.app.ai.model import ChatModel
@@ -13,6 +14,7 @@ from backend.app.api_auth import deny_request, require_tenant_authority
 from backend.app.authorization import AuthorizationDenied, TenantAuthority
 from backend.app.business_date import business_date
 from backend.app.pay_api import SlidingWindowLimiter
+from backend.app.reply_stream import stream_reply, wants_stream
 from backend.app.widget import (
     KEY_PATTERN,
     MAX_MESSAGE_CHARS,
@@ -142,15 +144,21 @@ def widget_router(get_services: Callable[[Request], WidgetServices]) -> APIRoute
         return SessionToken(token=token)
 
     @router.post("/api/v1/public/widget/session/message", response_model=ChatReply)
-    def send_message(body: VisitorMessage, request: Request) -> ChatReply:
+    def send_message(body: VisitorMessage, request: Request) -> ChatReply | StreamingResponse:
         session = session_hash(body.token)
         message = " ".join(body.message.split())
         if not message:
             deny_request(request, "widget_invalid", 422, "Write a message first.")
         _limit(request, (session_sends, session), (sends, body.visitor))
         services = _services(request)
-        try:
+
+        def answer() -> ChatReply:
             return answer_visitor(services.chat, session, message, business_date(), services.model)
+
+        if wants_stream(request):
+            return stream_reply(answer)
+        try:
+            return answer()
         except WidgetUnavailable:
             deny_request(request, "widget_unavailable", 503, "The chat is unavailable.")
 
