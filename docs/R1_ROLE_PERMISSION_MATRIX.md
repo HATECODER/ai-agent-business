@@ -13,55 +13,55 @@
 6. Role changes and removals take effect for new requests and invalidate incompatible pending approvals.
 7. Platform roles and merchant roles cannot be combined in one authority context.
 
-Legend: `âœ“` allowed, `Own` assigned/created records only, `Scoped` only the role's domain and policy, `â€”` denied.
+Legend: `✓` allowed, `Own` assigned/created records only, `Scoped` only the role's domain and policy, `—` denied.
 
 ## 2. Merchant roles
 
 | Capability / permission | Owner | Admin | Operations | Growth | Finance Viewer | Viewer |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
-| Open workspace and use permitted dashboard | âœ“ | âœ“ | âœ“ | âœ“ | âœ“ | âœ“ |
-| `workspace.read` | âœ“ | âœ“ | âœ“ | âœ“ | âœ“ | âœ“ |
-| `workspace.update` | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
-| Transfer ownership / close workspace | âœ“ | â€” | â€” | â€” | â€” | â€” |
-| `members.read` | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
-| `members.invite` / suspend / remove | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
-| Assign Owner role | âœ“ | â€” | â€” | â€” | â€” | â€” |
-| Assign non-owner R1 roles | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
-| `billing.read` | âœ“ | â€” | â€” | â€” | â€” | â€” |
-| `billing.manage` | âœ“ | â€” | â€” | â€” | â€” | â€” |
-| `connections.read` | âœ“ | âœ“ | Scoped | Scoped | â€” | â€” |
-| `connections.manage` | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
-| `products.read` | âœ“ | âœ“ | âœ“ | âœ“ | â€” | âœ“ |
-| `products.manage` | âœ“ | âœ“ | âœ“ | â€” | â€” | â€” |
-| `inventory.read` | âœ“ | âœ“ | âœ“ | âœ“ | â€” | âœ“ |
-| `inventory.adjust` | âœ“ | âœ“ | âœ“ | â€” | â€” | â€” |
-| `inventory.import` | âœ“ | âœ“ | âœ“ | â€” | â€” | â€” |
-| `inventory.export` | âœ“ | âœ“ | âœ“ | â€” | â€” | â€” |
-| `tasks.read` | âœ“ | âœ“ | âœ“ | Own | â€” | âœ“ |
-| `tasks.manage` | âœ“ | âœ“ | âœ“ | Own | â€” | â€” |
-| `leads.read` | âœ“ | âœ“ | âœ“ | âœ“ | â€” | âœ“ |
-| `leads.log` (note a call, ask for a change) | âœ“ | âœ“ | âœ“ | âœ“ | â€” | â€” |
-| `leads.manage` (add, import, approve; full phone number) | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
-| `quotes.approve` (quotations, discounts, make an order) | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
-| `widget.manage` (website chat settings) | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
-| `inbox.read`, `inbox.reply` (website chats that need a person) | âœ“ | âœ“ | âœ“ | âœ“ | â€” | â€” |
-| `customers.segment.read` | âœ“ | âœ“ | â€” | âœ“ | â€” | â€” |
-| `customers.detail.read` | âœ“ | âœ“ | â€” | Scoped | â€” | â€” |
-| `customers.export` | âœ“ | â€” | â€” | â€” | â€” | â€” |
-| `campaigns.read` | âœ“ | âœ“ | â€” | âœ“ | â€” | âœ“ |
-| `campaigns.draft` | âœ“ | âœ“ | â€” | âœ“ | â€” | â€” |
+| Open workspace and use permitted dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `workspace.read` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `workspace.update` | ✓ | ✓ | — | — | — | — |
+| Transfer ownership / close workspace | ✓ | — | — | — | — | — |
+| `members.read` | ✓ | ✓ | — | — | — | — |
+| `members.invite` / suspend / remove | ✓ | ✓ | — | — | — | — |
+| Assign Owner role | ✓ | — | — | — | — | — |
+| Assign non-owner R1 roles | ✓ | ✓ | — | — | — | — |
+| `billing.read` | ✓ | — | — | — | — | — |
+| `billing.manage` | ✓ | — | — | — | — | — |
+| `connections.read` | ✓ | ✓ | Scoped | Scoped | — | — |
+| `connections.manage` | ✓ | ✓ | — | — | — | — |
+| `products.read` | ✓ | ✓ | ✓ | ✓ | — | ✓ |
+| `products.manage` | ✓ | ✓ | ✓ | — | — | — |
+| `inventory.read` | ✓ | ✓ | ✓ | ✓ | — | ✓ |
+| `inventory.adjust` | ✓ | ✓ | ✓ | — | — | — |
+| `inventory.import` | ✓ | ✓ | ✓ | — | — | — |
+| `inventory.export` | ✓ | ✓ | ✓ | — | — | — |
+| `tasks.read` | ✓ | ✓ | ✓ | Own | — | ✓ |
+| `tasks.manage` | ✓ | ✓ | ✓ | Own | — | — |
+| `leads.read` | ✓ | ✓ | ✓ | ✓ | — | ✓ |
+| `leads.log` (note a call, ask for a change) | ✓ | ✓ | ✓ | ✓ | — | — |
+| `leads.manage` (add, import, approve; full phone number) | ✓ | ✓ | — | — | — | — |
+| `quotes.approve` (quotations, discounts, make an order) | ✓ | ✓ | — | — | — | — |
+| `widget.manage` (website chat settings) | ✓ | ✓ | — | — | — | — |
+| `inbox.read`, `inbox.reply` (website chats that need a person) | ✓ | ✓ | ✓ | ✓ | — | — |
+| `customers.segment.read` | ✓ | ✓ | — | ✓ | — | — |
+| `customers.detail.read` | ✓ | ✓ | — | Scoped | — | — |
+| `customers.export` | ✓ | — | — | — | — | — |
+| `campaigns.read` | ✓ | ✓ | — | ✓ | — | ✓ |
+| `campaigns.draft` | ✓ | ✓ | — | ✓ | — | — |
 | Send/publish campaign | Disabled in R1 | Disabled | Disabled | Disabled | Disabled | Disabled |
-| `finance.summary.read` | âœ“ | âœ“ | â€” | â€” | âœ“ | â€” |
-| `finance.export` | âœ“ | â€” | â€” | â€” | âœ“ | â€” |
+| `finance.summary.read` | ✓ | ✓ | — | — | ✓ | — |
+| `finance.export` | ✓ | — | — | — | ✓ | — |
 | Refund/payout/payment action | Disabled in R1 | Disabled | Disabled | Disabled | Disabled | Disabled |
-| `approvals.read` | âœ“ | âœ“ | Scoped | Scoped | â€” | â€” |
-| Approve internal inventory/task proposal | âœ“ | âœ“ | Scoped | â€” | â€” | â€” |
-| Approve campaign draft | âœ“ | âœ“ | â€” | Scoped | â€” | â€” |
+| `approvals.read` | ✓ | ✓ | Scoped | Scoped | — | — |
+| Approve internal inventory/task proposal | ✓ | ✓ | Scoped | — | — | — |
+| Approve campaign draft | ✓ | ✓ | — | Scoped | — | — |
 | Approve external/high-risk action | Disabled in R1 | Disabled | Disabled | Disabled | Disabled | Disabled |
-| `audit.read` | âœ“ | âœ“ | Scoped | Scoped | â€” | â€” |
-| `audit.export` | âœ“ | â€” | â€” | â€” | â€” | â€” |
-| `copilot.use` | âœ“ | âœ“ | Scoped | Scoped | Scoped | Read-only |
-| AI usage/budget settings | âœ“ | âœ“ | â€” | â€” | â€” | â€” |
+| `audit.read` | ✓ | ✓ | Scoped | Scoped | — | — |
+| `audit.export` | ✓ | — | — | — | — | — |
+| `copilot.use` | ✓ | ✓ | Scoped | Scoped | Scoped | Read-only |
+| AI usage/budget settings | ✓ | ✓ | — | — | — | — |
 
 ### Scope rules
 
@@ -71,23 +71,45 @@ Legend: `âœ“` allowed, `Own` assigned/created records only, `Scoped` only th
 - Viewer cannot create a proposal or invoke a mutating tool.
 - Admin cannot transfer ownership, close the workspace, manage platform billing identity, export all customers, or use future high-risk actions unless a later decision explicitly grants it.
 
+## 2a. Customer accounts (not a role)
+
+A customer of a shop can sign in to the customer area (`/my`). A customer is never a member: they hold no role and none of the permissions above, so every merchant API route refuses them. What they may see comes only from their grants in `customer_links`, checked by SECURITY DEFINER functions on every request. See [CUSTOMER_PORTAL_THREAT_REVIEW.md](security/CUSTOMER_PORTAL_THREAT_REVIEW.md).
+
+| Capability | Customer (signed in) |
+|---|:---:|
+| Any merchant permission above, any `/api/v1/` merchant route | — |
+| See the shops they are linked to | Own |
+| See a quotation or bill saved from its link | That one document |
+| See their whole history with a shop | Only after the shop's invitation |
+| Open, accept a quotation; report a payment | Own, while the shop's link is live |
+| Mark a payment as received | — (the shop approves a `record_payment` proposal) |
+| Chat with a shop, see their earlier chats | Own, while the shop's chat is on |
+| Another customer's records, costs, stock counts, staff | — |
+
+Shop side:
+
+| Capability | Permission |
+|---|---|
+| See who has portal access to a customer or lead | `leads.read` |
+| Invite to the customer portal, cancel an invitation, remove access | `leads.manage` |
+
 ## 3. Platform roles
 
 | Capability | Platform Owner | Platform Operator | Support Agent | Security Responder |
 |---|:---:|:---:|:---:|:---:|
-| Platform configuration and staff roles | âœ“ | â€” | â€” | â€” |
-| Tenant identity/status/plan metadata | âœ“ | âœ“ | âœ“ | Scoped |
-| Aggregate service health and usage | âœ“ | âœ“ | âœ“ | âœ“ |
-| Connection/job failure metadata | âœ“ | âœ“ | âœ“ | Scoped |
-| Merchant business records by default | â€” | â€” | â€” | â€” |
-| View secrets/plain connector tokens | â€” | â€” | â€” | â€” |
+| Platform configuration and staff roles | ✓ | — | — | — |
+| Tenant identity/status/plan metadata | ✓ | ✓ | ✓ | Scoped |
+| Aggregate service health and usage | ✓ | ✓ | ✓ | ✓ |
+| Connection/job failure metadata | ✓ | ✓ | ✓ | Scoped |
+| Merchant business records by default | — | — | — | — |
+| View secrets/plain connector tokens | — | — | — | — |
 | Tenant data access request | Approve | Request | Request | Emergency request |
 | Time-limited approved tenant view | Scoped | Scoped | Scoped | Scoped |
-| Mutate merchant business data | â€” | â€” | â€” | â€” |
-| Suspend tenant access | âœ“ | Scoped | â€” | Incident scope |
-| Revoke sessions/credentials | âœ“ | Scoped | â€” | âœ“ |
-| View protected security audit | âœ“ | Scoped | â€” | âœ“ |
-| Change billing configuration | âœ“ | â€” | â€” | â€” |
+| Mutate merchant business data | — | — | — | — |
+| Suspend tenant access | ✓ | Scoped | — | Incident scope |
+| Revoke sessions/credentials | ✓ | Scoped | — | ✓ |
+| View protected security audit | ✓ | Scoped | — | ✓ |
+| Change billing configuration | ✓ | — | — | — |
 
 R1 does not implement silent impersonation. A support session requires tenant, ticket, reason, requested scope, approver, start, expiry, visible merchant-facing audit, and a banner while active. Support actions cannot approve merchant proposals or modify merchant business data.
 
