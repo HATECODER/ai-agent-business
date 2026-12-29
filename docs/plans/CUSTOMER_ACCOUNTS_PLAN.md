@@ -1,6 +1,39 @@
 # Customer accounts and the "Access denied" fix: build plan
 
-Status: approved by Himel on 2026-12-28. To be built by the Revenue teammate, one PR per phase (C0 to C4), with C5 tests in every phase.
+Status: **done.** Approved by Himel on 2026-12-28. Built phase by phase (not by the Revenue teammate as first planned), each phase on its own branch with CI green, then fast-forwarded to `main` on 2026-12-28 and 2026-12-29. The plan below is kept as written; the outcome and the decisions that changed it come first.
+
+## Outcome (2026-12-29)
+
+| Phase | Branch | Commits on main | What shipped |
+|---|---|---|---|
+| C0 | `feat/c0-workspace-routing` | 9f4a8d3 | A login with no chosen workspace is sent to `/start` on business pages; `/start` explains the paths; "Access denied" names the role and offers to switch workspace. |
+| C1 | `feat/c1-customer-accounts` | d1aedef, 5cd9e4c | Migration 0027: `customer_links`, `customer_invitations`, `widget_sessions.identity_id`, definer functions for shops, view and link. |
+| C2 | `feat/c2-customer-area` | 3b5699c | Customer sign-up from the landing page, `/my`, `/my/[shop]`, `/my/join/[token]`, `/api/v1/my/*`. |
+| C3 | `feat/c3-customer-linking` | 274364c, 09f7910 | "Save to my account" on `/q` and `/pay`; the owner's "Customer portal" panel (invite, list, cancel, remove); migration 0028: typed-phone matches marked "Phone not verified". |
+| C4 | `feat/c4-customer-views` | ae0b9ac, 12d82fb | Migration 0029: open, accept and report payment from `/my`; migration 0030: signed-in chat from `/my/[shop]` with history, the agent's `widget_my_orders` read tool, inbox "Signed-in customer". |
+| C5 | `docs/c5-customer-portal-security` | bffe3bc | `docs/security/CUSTOMER_PORTAL_THREAT_REVIEW.md`, role matrix section "Customer accounts (not a role)", README entry. |
+
+Staging database: migrated to **0030_customer_chat** on 2026-12-29.
+
+### Decisions that changed the plan
+
+1. **A quotation or pay link grants that one document only.** The plan had a link connect the customer to the shop's record of them. Because a link can be forwarded, it now grants only the document it opens. The whole history needs the shop's invitation (optionally bound to one email). A forwarded link exposes one document, never past purchases.
+2. **Grants name exactly one record:** a customer, a lead, a quotation or an order (`num_nonnulls(...) = 1`). `customer_links` has `quotation_id` and `order_id` besides `customer_id` and `lead_id`.
+3. **The signed-in chat moved from C3 to C4, and lives on `/my/[shop]`, not in the embedded widget.** Browsers do not send the BizPilot session cookie into a cross-site iframe, so a signed-in chat inside the shop's website is not possible. C3 did the guest part only: a phone match is marked "Phone not verified".
+4. **A chat lead is tied to the shop's customer record only through an invitation.** A customer who holds only a quotation or pay link chats as a new lead of their own, so a forwarded link cannot make a stranger look like that customer.
+5. **Customer documents reuse the public link functions.** `bizpilot_customer_document` finds the shop's newest live link for a document the customer's grants cover, and the API passes it to the existing public quotation and pay functions in the same transaction. Accept and payment rules stay in one place; no link reaches the browser; without a live link there is nothing to open.
+6. **Role matrix:** a separate section instead of a "Customer" column, because a customer holds none of the staff permissions.
+
+### Next migration
+
+Staging is at **0030**. Never edit 0022–0030; the next change is **0031**.
+
+### Not done (by design)
+
+Phone OTP, orders or a cart from the customer area, shared (Redis) rate limits for several API instances, and a signed-in chat inside the embedded widget. See the threat review's "Deliberately not built".
+
+---
+
 
 ## Context
 
@@ -21,7 +54,7 @@ On staging, signing up always leads to "Create your business". An account withou
 - Each shop is separate, not a marketplace. One customer account can link to several shops. Each shop sees only its own customers.
 
 **Rules for the friend:**
-- **Staging is now at migration 0026.** Never edit 0022–0026 again. Every change goes in a new migration, starting at **0027**.
+- **Staging is now at migration 0026.** Never edit 0022–0026 again. Every change goes in a new migration, starting at **0027**. *(Superseded: staging is at 0030; see Outcome.)*
 - Commit as HATECODER, with no AI attribution lines.
 - Open one PR per phase, with CI green. Merge only after review.
 
