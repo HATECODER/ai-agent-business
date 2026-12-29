@@ -94,7 +94,9 @@ export function WidgetChat({ widgetKey, config, siteKey, passedOrigin }: { widge
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [lines, busy]);
 
   async function openSession(): Promise<string | null> {
-    const ancestor = (location as unknown as { ancestorOrigins?: DOMStringList }).ancestorOrigins?.[0];
+    // Opened as a page of its own (the shop's chat link), the chat is on BizPilot itself.
+    const alone = window.top === window;
+    const ancestor = alone ? location.origin : (location as unknown as { ancestorOrigins?: DOMStringList }).ancestorOrigins?.[0];
     const { payload } = await call<{ token?: string }>("session", { key: widgetKey, origin: hostOrigin(ancestor, passedOrigin), turnstile_token: human });
     if (payload.token) { keep(payload.token); return payload.token; }
     setError(payload.detail ?? "The chat could not start.");

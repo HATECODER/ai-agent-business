@@ -5,7 +5,7 @@ import { loadPage } from "@/lib/bff";
 import { hasCompleteBffConfiguration, readBffConfig } from "@/lib/bff-config";
 import type { WidgetSettings } from "@/lib/widget";
 
-export const metadata: Metadata = { title: "Website chat · BizPilot" };
+export const metadata: Metadata = { title: "Customer chat · BizPilot" };
 
 export const dynamic = "force-dynamic";
 

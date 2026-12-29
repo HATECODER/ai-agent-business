@@ -73,5 +73,14 @@ export function parseWidgetSettings(body: Record<string, unknown>): WidgetSettin
   return { enabled, allowed_origins: origins, greeting_en: en, greeting_bn: bn, daily_message_cap: cap as number, record_version: version as number };
 }
 
+/** The address of a shop's own chat page on BizPilot, to share on Facebook, WhatsApp or anywhere. */
+export const chatLink = (appUrl: string, key: string): string => `${appUrl}/w/${key}`;
+
+/** Split the saved addresses into "BizPilot's own chat page is on" and the shop's websites. */
+export function splitOrigins(origins: string[], appUrl: string): { hosted: boolean; websites: string[] } {
+  const own = appUrl.toLowerCase();
+  return { hosted: own !== "" && origins.includes(own), websites: origins.filter(origin => origin !== own) };
+}
+
 export const embedSnippet = (appUrl: string, key: string): string =>
   `<script src="${appUrl}/widget.js" data-bizpilot-key="${key}" async></script>`;

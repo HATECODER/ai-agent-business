@@ -69,7 +69,8 @@
 .profile-form { max-width: 780px; padding: 24px; margin-bottom: 18px; display: grid; gap: 14px; }
 .profile-form h2 { margin: 0; font-size: var(--text-lg); }
 .profile-form h3 { margin: 8px 0 0; font-size: var(--text-md); }
-.profile-form > label, .profile-form fieldset > label:not(.profile-field):not(.checkbox-label) { display: grid; gap: 6px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.profile-form > label:not(.checkbox-label), .profile-form fieldset > label:not(.profile-field):not(.checkbox-label) { display: grid; gap: 6px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.profile-form > .checkbox-label { white-space: normal; }
 .profile-form fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 16px; }
 .profile-form legend { padding: 0; margin-bottom: 4px; font-size: var(--text-lg); font-weight: 700; color: var(--ink); }
 .profile-field { display: grid; gap: 6px; font-size: var(--text-sm); }

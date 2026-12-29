@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import test from "node:test";
 
-import { embedSnippet, frameAncestors, hostOrigin, mergeLines, parseWidgetSettings, visitorAddress, widgetCall, widgetKeyFromPath } from "./widget.ts";
+import { chatLink, embedSnippet, frameAncestors, hostOrigin, mergeLines, parseWidgetSettings, splitOrigins, visitorAddress, widgetCall, widgetKeyFromPath } from "./widget.ts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const KEY = "k".repeat(22);
@@ -65,4 +65,14 @@ test("settings are checked before they are saved", () => {
   assert.deepEqual(parseWidgetSettings({ ...body, public_key: "mine" }), body);
   assert.equal(parseWidgetSettings({ ...body, allowed_origins: Array(6).fill("https://a.example") }), null);
   assert.equal(parseWidgetSettings({ ...body, daily_message_cap: 1.5 }), null);
+});
+
+test("the shop's chat link is BizPilot's own address, kept apart from its websites", () => {
+  const app = "https://app.example";
+  assert.equal(chatLink(app, KEY), `${app}/w/${KEY}`);
+  assert.deepEqual(splitOrigins([app, "https://shop.example"], app), { hosted: true, websites: ["https://shop.example"] });
+  assert.deepEqual(splitOrigins(["https://shop.example"], app), { hosted: false, websites: ["https://shop.example"] });
+  assert.deepEqual(splitOrigins([], ""), { hosted: false, websites: [] });
+  // Only a page that is not in a frame may say it is BizPilot's own.
+  assert.match(read("../components/WidgetChat.tsx"), /const alone = window\.top === window;\s+const ancestor = alone \? location\.origin/);
 });

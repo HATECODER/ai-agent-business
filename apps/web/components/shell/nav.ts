@@ -35,7 +35,7 @@ export const NAV_GROUPS: NavGroup[] = [
   ] },
   { label: "Settings", items: [
     { id: "profile", href: "/profile", label: "Business profile", icon: Store },
-    { id: "widget", href: "/settings/widget", label: "Website chat", icon: MessageSquareText },
+    { id: "widget", href: "/settings/widget", label: "Customer chat", icon: MessageSquareText },
     { id: "members", href: "/members", label: "Members", icon: Users },
     { id: "audit", href: "/audit", label: "Activity", icon: History },
   ] },
